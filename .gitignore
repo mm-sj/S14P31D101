@@ -429,6 +429,7 @@ runs/
 build/
 install/
 log/
+embedded/ros2_ws/.colcon/
 
 # ROS bag directories and metadata
 rosbag*/
