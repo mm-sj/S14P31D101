@@ -1,0 +1,12 @@
+# 모든 파일 LF로 고정
+* text=auto eol=lf
+
+# 바이너리 파일은 변환 제외
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pt binary
+*.onnx binary
+*.bag binary

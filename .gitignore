@@ -419,8 +419,44 @@ data/
 
 # RealSense 녹화 파일
 *.bag
+*.db3
+*.mcap
 
 # YOLOv8 학습 결과
 runs/
+
+# ROS 2 build artifacts
+build/
+install/
+log/
+
+# ROS bag directories and metadata
+rosbag*/
+*.bag.active
+*.db3-shm
+*.db3-wal
+
+# Calibration policy
+embedded/calibration/local/*
+!embedded/calibration/local/.gitkeep
+embedded/calibration/**/*.local.*
+embedded/config/teleop/teleop.env
+
+# Large ML artifacts
+checkpoints/
+datasets/
+artifacts/
+wandb/
+mlruns/
+
+# Common model weights
+*.ckpt
+*.pth
+*.safetensors
+
+# Local caches and temp outputs
+.cache/
+tmp/
+temp/
 
 # End of https://www.toptal.com/developers/gitignore/api/windows,macos,linux,node,visualstudiocode,python
