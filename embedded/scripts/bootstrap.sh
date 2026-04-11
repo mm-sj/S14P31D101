@@ -43,6 +43,8 @@ cat <<'EOF'
 설치 동기화가 끝났습니다.
 
 다음 단계:
+  ./scripts/install_ros2_jazzy.sh
+  ./scripts/check_ros2.sh
   ./scripts/check_hw.sh
   cp config/teleop/teleop.env.example config/teleop/teleop.env
   ./scripts/run_teleop.sh
