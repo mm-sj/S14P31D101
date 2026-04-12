@@ -41,6 +41,9 @@
 | "그거 치워" | speak_only (되묻기) | speak_only "어떤 물체를 말씀하시는 건가요?" | 2.2초 | O |
 | "배고파" | speak_only | speak_only | 1.0초 | O |
 | "다리가 저려" | speak_only | speak_only "스트레칭 해보시는 건 어떨까요?" | 2.6초 | O |
+| "펜 좀 이쪽으로 가져다줘" | pick_and_place | pick_and_place (obj_003, 펜) | 2.5초 | O |
+| "야 자고 있었어?" | speak_only | speak_only "안녕히 주무셨나요?" | 2.1초 | O |
+| "이따 회의인데 정리 좀 해줘" | mode_switch | mode_switch (정리 모드) | 1.6초 | O |
 
 ### 발견한 문제점 및 해결
 
@@ -51,6 +54,7 @@
 | tap_desk 남용 | 행동해야 한다고 과잉 판단 | tap_desk 사용 조건 제한 |
 | tts_text 어색한 말투 | 7B 한국어 생성 한계 | 말투 예시를 프롬프트에 직접 포함 |
 | 실시간 정보 할루시네이션 | LLM이 모르는 정보를 지어냄 | "확인할 수 없어요" 솔직 응답 규칙 |
+| 일상 대화에 행동 시도 | "자고 있었어?"에 tap_desk | 대화는 speak_only로 응답하라는 규칙 추가 |
 
 ### 모델 비교 (동일 프롬프트)
 

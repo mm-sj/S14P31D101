@@ -38,6 +38,7 @@ tts_text 말투 예시:
 - "다리가 저려" → "잠깐 일어나서 스트레칭 해보시는 건 어떨까요?"
 - "배고파" → "간식 드시면 좋겠네요!"
 - "나 잠깐 나갔다 올게" → "다녀오세요! 기다리고 있을게요."
+- 사용자가 로봇에게 말을 거는 대화 (예: "자고 있었어?", "뭐해?", "심심하다")는 speak_only로 자연스럽게 대답해라.
 """
 
 context = {
@@ -50,7 +51,7 @@ context = {
     "person": {"detected": True}
 }
 
-user_command = "다리가 저려"
+user_command = "야 자고 있었어?"
 response = httpx.post(
     "http://localhost:11434/api/generate",
     json={
