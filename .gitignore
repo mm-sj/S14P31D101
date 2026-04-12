@@ -455,6 +455,9 @@ mlruns/
 *.pth
 *.safetensors
 
+.claude/
+**/CLAUDE.md
+
 # Local caches and temp outputs
 .cache/
 tmp/
