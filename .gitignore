@@ -438,10 +438,14 @@ rosbag*/
 *.db3-wal
 
 # Calibration policy
+# TODO: remove legacy ignore rules after old teleop/calibration paths are fully retired.
 embedded/calibration/local/*
 !embedded/calibration/local/.gitkeep
+embedded/calibration/lerobot/local/*
+!embedded/calibration/lerobot/local/.gitkeep
 embedded/calibration/**/*.local.*
 embedded/config/teleop/teleop.env
+embedded/config/lerobot/teleop.env
 
 # Large ML artifacts
 checkpoints/
