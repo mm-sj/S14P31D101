@@ -33,12 +33,12 @@ if [[ "${CONDA_DEFAULT_ENV:-}" != "lerobot" ]]; then
   echo "info: conda 'lerobot' 환경이 아닙니다. uv가 자체 .venv를 사용하므로 대부분 문제없습니다."
 fi
 
-if ! grep -q 'lerobot @ git+https://github.com/huggingface/lerobot@v0.4.4' pyproject.toml; then
+if ! grep -Fq 'lerobot[feetech] @ git+https://github.com/huggingface/lerobot@v0.4.4' pyproject.toml; then
   cat <<'EOF'
-warning: pyproject.toml에 LeRobot git pin이 아직 반영되지 않았습니다.
+warning: pyproject.toml에 LeRobot Feetech 의존성이 아직 반영되지 않았습니다.
 
 권장 명령:
-  uv add "lerobot @ git+https://github.com/huggingface/lerobot@v0.4.4"
+  uv add "lerobot[feetech] @ git+https://github.com/huggingface/lerobot@v0.4.4"
   uv lock
 
 그 뒤 다시 이 스크립트를 실행하세요.
@@ -49,6 +49,9 @@ uv sync --locked
 
 cat <<'EOF'
 설치 동기화가 끝났습니다.
+
+- 이 스크립트는 `uv sync --locked` 를 실행합니다.
+- 현재 lockfile 기준으로 `lerobot[feetech]` 와 `feetech-servo-sdk` (`scservo_sdk`) 까지 함께 설치합니다.
 
 다음 단계:
   python3 --version   # 팀 표준: 3.10
