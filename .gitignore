@@ -441,7 +441,7 @@ rosbag*/
 embedded/calibration/lerobot/local/*
 !embedded/calibration/lerobot/local/.gitkeep
 embedded/calibration/**/*.local.*
-embedded/config/lerobot/teleop.env
+embedded/outputs/
 
 # Large ML artifacts
 checkpoints/
