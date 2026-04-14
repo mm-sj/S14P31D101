@@ -1,2 +1,3 @@
 be/.venv
 be/__pycache__
+fe/node_modules
