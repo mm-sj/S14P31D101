@@ -1,177 +1,152 @@
 # 06. 웹 API & 대시보드
 
-## 대시보드 핵심 기능 (8개)
+담당: **오창민** (FE 80SP) + **박소연/김강연** (BE)
 
-| 기능 | 설명 |
+## 1. 프론트엔드 스택
+
+| 기술 | 용도 |
 |---|---|
-| **긴급 정지 (E-Stop)** | 화면 상단 고정 빨간 버튼. 즉시 팔 중단 + 서보 토크 OFF |
-| 모드 선택 | 집중/영화/게임/퇴근 모드 카드 원터치 전환 |
-| 디지털 트윈 | D456 3D 맵 + URDF 기반 로봇팔 관절 실시간 시각화 |
-| 로봇 상태 | 현재 두뇌(7B/14B), 팔 상태, 태스크, 모드 |
-| 개인 누적 리포트 | 거북목/바른자세/집중 시간, 일별/주별 트렌드 |
-| 물체 등록 관리 | 이름, 사진, 원래 자리 등록/수정/삭제 (음성 등록이 메인) |
-| 카메라 뷰 | D456 + 손목캠 실시간 MJPEG 스트리밍 |
-| 두뇌 전환 | 7B ↔ 14B ↔ Claude API 스왑 버튼 |
+| React + Vite | 기반 프레임워크 |
+| Zustand | 전역 상태 (robot.d.ts 타입 정의) |
+| Tailwind v4 + shadcn | 스타일 |
+| Axios | REST API 클라이언트 |
+| WebSocket | 실시간 상태 수신 |
+| Three.js (R3F) | 3D 디지털 트윈 |
+| urdf-loader | SO-ARM101 URDF 렌더링 |
+| Recharts | 자세 히스토리 차트 |
 
-### 카메라 스트리밍 URL
+## 2. FE 개발 우선순위
 
-| 카메라 | URL |
-|---|---|
-| D456 RGB | `http://{JETSON1_IP}:8080/video_feed/d456` |
-| 손목캠 L | `http://{JETSON2_IP}:8080/video_feed/wrist_l` |
-| 손목캠 R | `http://{JETSON2_IP}:8080/video_feed/wrist_r` |
-
-> 프론트: `<img src="http://.../video_feed/d456">`로 수신
-
-## 모드 전환
-
-| mode | 음성 예시 | 로봇 동작 |
+| 순위 | 기능 | Week |
 |---|---|---|
-| `focus` | "공부할래", "집중 모드" | 정리 → 물병 앞으로 → 자세 감시 ON |
-| `movie` | "영화 볼래", "넷플릭스" | 간식 앞으로 → 수건 덮기 → 감시 OFF |
-| `game` | "게임 할래" | 불필요 치우기 → 음료 앞으로 |
-| `leave` | "끝났어", "퇴근" | 전체 정리 → 수건 덮기 → 대기 |
+| 0 | **E-Stop WS + REST** | 1~2 |
+| 1 | Zustand 전역 상태 + 타입 | 1 |
+| 2 | 로봇 상태 텔레메트리 (WS) | 2 |
+| 3 | 모드 + 두뇌 전환 UI | 2 |
+| 4 | R3F Canvas + URDF 마운트 | 3 |
+| 5 | 관절 실시간 바인딩 (WS) | 4 |
+| 6 | 물체 등록 CRUD UI | 5 |
+| 7 | 자세 히스토리 차트 | 6 |
+| 8 | 랜딩 페이지 + 시연 QA | 7 |
 
-트리거: 웹 원터치(메인) / 음성 자유 발화(LLM 의도 파악) / 자동 제안(시간 기반 TTS)
+## 3. REST API 엔드포인트
 
-### POST /api/mode/switch
+### E-Stop
 
-```json
-{ "mode": "focus" }
+```
+POST /api/e-stop
+→ { "status": "stopped" }
+
+POST /api/e-stop/resume
+→ { "status": "resumed" }
 ```
 
-Response:
+### 두뇌 전환
+
+```
+POST /api/brain/switch
+Body: { "provider": "local" | "galaxy" | "claude" }
+→ { "provider": "galaxy", "model": "llama3.1:14b", "status": "switched" }
+```
+
+### 모드 전환
+
+```
+POST /api/mode/switch
+Body: { "mode": "focus" | "movie" | "game" | "off" }
+→ { "mode": "focus", "status": "activated", "task_queue": [...] }
+```
+
+### 물체 등록 CRUD
+
+```
+GET    /api/objects          → 전체 등록 물체 목록
+POST   /api/objects/register → 새 물체 등록 (D456 자동 촬영 or 수동)
+PUT    /api/objects/{id}     → 원위치 갱신
+DELETE /api/objects/{id}     → 등록 해제
+
+POST /api/objects/voice-register
+Body: { "trigger": "learn" | "capture", "obj_name": "my_mug" }
+```
+
+### 자세 히스토리
+
+```
+GET /api/posture/history?period=day|week
+→ { "records": [{ "timestamp": "...", "bad_ratio": 0.34, "alert_count": 2 }] }
+```
+
+### 카메라 스트리밍
+
+```
+GET /video_feed/top_view    → D456 RGB MJPEG
+GET /video_feed/wrist_l     → 손목캠 L MJPEG
+GET /video_feed/wrist_r     → 손목캠 R MJPEG
+```
+
+## 4. WebSocket 메시지 (실시간)
+
+### 서버 → 클라이언트
+
 ```json
-{
+// 로봇 상태
+{ "type": "robot_status",
+  "arm_state": { "L": "moving", "R": "idle" },
+  "current_task": "pick_and_place_cup",
   "mode": "focus",
-  "status": "switching",
-  "task_queue": [
-    { "action": "pick_and_place", "target_object": "obj_003", "arm": "L" },
-    { "action": "push", "target_object": "obj_bottle", "arm": "R" }
-  ],
-  "settings": { "neck_alert_enabled": true, "drowsy_alert_enabled": true, "auto_cleanup_enabled": false },
-  "tts_text": "집중 모드로 전환할게요!"
-}
+  "brain": "local",
+  "e_stop": false }
+
+// 관절 데이터 (디지털 트윈용)
+{ "type": "joint_state",
+  "arm": "L",
+  "joints": [0.1, -0.3, 1.2, 0.0, 0.5, -0.2],
+  "timestamp": "2026-04-13T09:00:00Z" }
+
+// 인식 결과 스트림
+{ "type": "perception_stream",
+  "objects": [...],
+  "posture": {...} }
 ```
 
-## 물체 등록 API
-
-### POST /api/objects — 물체 등록
+### 클라이언트 → 서버
 
 ```json
-{
-  "name": "컵",
-  "class_id": 0,
-  "home_position": { "x": 0.40, "y": 0.10, "z": 0.05 },
-  "displacement_threshold": 0.1,
-  "auto_update_home": true
-}
+// E-Stop
+{ "type": "e_stop" }
+
+// 태스크 취소
+{ "type": "cancel_task" }
 ```
 
-### GET /api/objects — 목록 조회
+## 5. 디지털 트윈 구현 (R3F)
 
-| 필드 | 설명 |
-|---|---|
-| `registered_method` | "preset" / "voice" / "quick" / "web" |
-| `learning_status` | "unnecessary" / "pending" / "training" / "complete" |
-
-### POST /api/objects/voice-register — 음성 등록 (메인 경로)
-
-```json
-{ "name": "텀블러", "trigger": "voice" }
+```
+Week 3: R3F Canvas + 책상 평면 정적 렌더링
+Week 3: urdf-loader로 SO-ARM101 URDF 마운트
+Week 4: Zustand에서 joint_state WS 수신 → 3D 모델 실시간 반영
+Week 6: 성능 최적화 (drei/Perf, FPS 60+ 목표)
 ```
 
-### POST /api/objects/quick-register — 간편 등록
-
-```json
-{ "name": "태블릿 거치대" }
+```jsx
+// 관절 바인딩 핵심
+const joints = useRobotStore(state => state.joints.L)
+useFrame(() => {
+  jointRefs.forEach((ref, i) => {
+    if (ref.current) ref.current.rotation.z = joints[i]
+  })
+})
 ```
 
-D456 자동 스캔 → 기존 물체와 비교 → 새 물체 후보 제시 → 선택 시 position_3d = home_position
-
-### 원위치 자동 갱신 (auto_update_home)
-
-| 조건 | 동작 |
-|---|---|
-| 물체 이탈 + 사용자 자리에 있음 + 10분 유지 | 새 위치를 home_position으로 갱신 |
-| 물체 이탈 + 자리 비움 | 갱신 안 함 → 기존 원위치로 복구 |
-
-## 로봇 상태 API
-
-### GET /api/robot/status
-
-```json
-{
-  "brain": { "provider": "jetson_7b", "model": "qwen2.5-7b-q4", "latency_ms": 850 },
-  "arms": {
-    "L": { "state": "idle", "current_task": null },
-    "R": { "state": "executing", "current_task": "push_bottle" }
-  },
-  "perception": { "objects_count": 3, "person_detected": true, "neck_angle": 22.5, "focus_duration_min": 45 },
-  "system": { "jetson1_mem_used_gb": 3.2, "jetson2_mem_used_gb": 6.8, "uptime_min": 45 }
-}
-```
-
-## 긴급 정지 API
-
-### POST /api/e-stop
-
-```json
-{ "source": "web" }
-→ { "status": "e_stopped", "timestamp": "..." }
-```
-
-### POST /api/e-stop/resume
-
-```json
-{ "confirm": true }
-→ { "status": "resuming", "steps": ["servo_torque_on", "homing", "idle"] }
-```
-
-## 두뇌 교체 API
-
-### POST /api/brain/switch
-
-```json
-{ "provider": "remote", "url": "http://192.168.0.100:11434/api/generate", "model": "qwen2.5:14b-q4" }
-```
-
-## 자세 히스토리 (개발 우선순위 최하)
-
-### GET /api/posture/history?date=2026-04-15
-
-```json
-{
-  "date": "2026-04-15",
-  "summary": { "good_posture_min": 180, "bad_posture_min": 45, "alerts_count": 3 }
-}
-```
-
-## 프론트↔백엔드 개발 우선순위
-
-| 순위 | 기능 | 이유 |
-|---|---|---|
-| 0 | E-Stop (REST + WebSocket) | 안전 필수 |
-| 1 | 로봇 상태 (WebSocket) | 핵심 관제 |
-| 2 | 모드 전환 (REST) | 시연 필수 |
-| 3 | 디지털 트윈 (WebSocket) | 시연 임팩트 |
-| 4 | 카메라 뷰 (MJPEG) | 시연 보조 |
-| 5 | 물체 등록 (REST) | 자동 정리 전제 |
-| 6 | 두뇌 전환 (REST) | 시연 3 |
-| 7 | 누적 리포트 (REST) | 마지막 주차 |
-
-## 환경변수 (.env)
+## 6. 환경변수 설정 (.env)
 
 ```bash
-# 네트워크
-JETSON1_IP=192.168.1.1
-JETSON2_IP=192.168.1.2
-WS_PORT=8765
-
-# 하드웨어 포트
-BUSLINKER_L_PORT=/dev/ttyACM0
-BUSLINKER_R_PORT=/dev/ttyACM1
-WRIST_CAM_L_INDEX=0
-WRIST_CAM_R_INDEX=1
-D456_SERIAL=
+BRAIN_PROVIDER=local          # local | galaxy | claude
+BRAIN_HOST=192.168.10.2       # 2호기 IP (local 시)
+# BRAIN_HOST=192.168.10.3     # 갤럭시북 IP (galaxy 시)
+JETSON1_IP=192.168.10.1
+JETSON2_IP=192.168.10.2
+CAMERA_PORT=8080
+API_PORT=8000
+WS_PORT=8001
 ```

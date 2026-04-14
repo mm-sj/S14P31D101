@@ -18,32 +18,41 @@ EOF
   exit 1
 fi
 
-PY_VERSION="$(python --version 2>/dev/null || true)"
+PY_VERSION="$(python3 --version 2>/dev/null || python --version 2>/dev/null || true)"
 echo "Current Python: ${PY_VERSION:-not found}"
+
+if [[ "$PY_VERSION" != Python\ 3.10* ]]; then
+  cat <<'EOF'
+warning: 팀 표준 Python 버전은 3.10입니다.
+warning: Jetson Orin Nano / Ubuntu 22.04 / ROS 2 Humble 기준으로 환경을 맞추고 있습니다.
+warning: 다른 Python 버전에서도 일부 동작할 수 있지만, lockfile 및 wheel 호환성 검증 기준은 3.10입니다.
+EOF
+fi
 
 if [[ "${CONDA_DEFAULT_ENV:-}" != "lerobot" ]]; then
   echo "info: conda 'lerobot' 환경이 아닙니다. uv가 자체 .venv를 사용하므로 대부분 문제없습니다."
 fi
 
-if ! grep -q 'lerobot @ git+https://github.com/huggingface/lerobot@4eecbad3' pyproject.toml; then
+if ! grep -q 'lerobot @ git+https://github.com/huggingface/lerobot@v0.4.4' pyproject.toml; then
   cat <<'EOF'
 warning: pyproject.toml에 LeRobot git pin이 아직 반영되지 않았습니다.
 
 권장 명령:
-  uv add "lerobot @ git+https://github.com/huggingface/lerobot@4eecbad3"
+  uv add "lerobot @ git+https://github.com/huggingface/lerobot@v0.4.4"
   uv lock
 
 그 뒤 다시 이 스크립트를 실행하세요.
 EOF
 fi
 
-uv sync
+uv sync --locked
 
 cat <<'EOF'
 설치 동기화가 끝났습니다.
 
 다음 단계:
-  ./scripts/install_ros2_jazzy.sh
+  python3 --version   # 팀 표준: 3.10
+  ./scripts/install_ros2_humble.sh
   ./scripts/check_ros2.sh
   ./scripts/check_hw.sh
   cp config/teleop/teleop.env.example config/teleop/teleop.env

@@ -5,11 +5,11 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WS_DIR="$ROOT_DIR/ros2_ws"
 SRC_DIR="$WS_DIR/src"
-ROS_SETUP="/opt/ros/jazzy/setup.bash"
+ROS_SETUP="/opt/ros/humble/setup.bash"
 
 if [[ ! -f "$ROS_SETUP" ]]; then
-  echo "ROS2 Jazzy setup 파일이 없습니다: $ROS_SETUP"
-  echo "먼저 ./scripts/install_ros2_jazzy.sh 를 실행하세요."
+  echo "ROS2 Humble setup 파일이 없습니다: $ROS_SETUP"
+  echo "먼저 ./scripts/install_ros2_humble.sh 를 실행하세요."
   exit 1
 fi
 
