@@ -642,7 +642,7 @@ name = "embedded"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "lerobot" },
+    { name = "lerobot", extra = ["feetech"] },
     { name = "mediapipe" },
     { name = "numpy" },
     { name = "open3d" },
@@ -655,7 +655,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "lerobot", git = "https://github.com/huggingface/lerobot?rev=v0.4.4" },
+    { name = "lerobot", extras = ["feetech"], git = "https://github.com/huggingface/lerobot?rev=v0.4.4" },
     { name = "mediapipe", specifier = ">=0.10.33" },
     { name = "numpy", specifier = ">=2.0.0,<2.3.0" },
     { name = "open3d", specifier = ">=0.19.0" },
@@ -701,6 +701,15 @@ sdist = { url = "https://files.pythonhosted.org/packages/20/b5/23b216d9d985a9566
 wheels = [
     { url = "https://files.pythonhosted.org/packages/cb/a8/20d0723294217e47de6d9e2e40fd4a9d2f7c4b6ef974babd482a59743694/fastjsonschema-2.21.2-py3-none-any.whl", hash = "sha256:1c797122d0a86c5cace2e54bf4e819c36223b552017172f32c5c024a6b77e463", size = 24024, upload-time = "2025-08-14T18:49:34.776Z" },
 ]
+
+[[package]]
+name = "feetech-servo-sdk"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pyserial" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5f/8e/c53d6f9a8bf3a86a635b58eeb675723f1b040f1665a0681467756c8989aa/feetech-servo-sdk-1.0.0.tar.gz", hash = "sha256:d4d3832e4b1b22a8222133a414db9f868224c2fb639426a1b11d96ddfe84e69c", size = 8392, upload-time = "2022-11-08T03:44:45.269Z" }
 
 [[package]]
 name = "filelock"
@@ -1222,6 +1231,11 @@ dependencies = [
     { name = "torchcodec", marker = "(platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'armv7l' and sys_platform == 'linux') or (platform_machine != 'x86_64' and sys_platform == 'darwin') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32')" },
     { name = "torchvision" },
     { name = "wandb" },
+]
+
+[package.optional-dependencies]
+feetech = [
+    { name = "feetech-servo-sdk" },
 ]
 
 [[package]]
