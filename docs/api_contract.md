@@ -1,0 +1,543 @@
+# Jabis API 계약 문서
+
+> BE(FastAPI) ↔ 2호기(LeRobot/Python) 간 REST/WebSocket 통신 규격
+>
+> 최종 수정일: 2026.04.14
+
+---
+
+## 목차
+
+1. [통신 구조 개요](#1-통신-구조-개요)
+2. [공통 규격](#2-공통-규격)
+3. [로봇 상태 메시지 (2호기 → BE)](#3-로봇-상태-메시지-2호기--be)
+4. [로봇 명령 메시지 (BE → 2호기)](#4-로봇-명령-메시지-be--2호기)
+5. [REST API ↔ 2호기 매핑 테이블](#5-rest-api--2호기-매핑-테이블)
+6. [에러 코드 및 응답 포맷](#6-에러-코드-및-응답-포맷)
+
+---
+
+## 1. 통신 구조 개요
+
+```
+웹 대시보드 ←── REST/WS ──→ BE (FastAPI) ←── REST/WS ──→ 2호기 (LeRobot Python)
+                                                  LAN 직결 (1Gbps)
+```
+
+- **BE ↔ 2호기**: REST (명령/조회) + WebSocket (실시간 상태 스트리밍)
+- **ROS2 미사용**: LeRobot이 Python으로 직접 서보 제어, LAN 직결이므로 ROS 불필요
+- 2호기에 경량 HTTP/WS 서버(FastAPI 또는 uvicorn)를 띄워 BE와 통신
+
+---
+
+## 2. 공통 규격
+
+### 2.1 공통 응답 래퍼
+
+모든 REST 응답은 아래 포맷을 따른다.
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": { ... }
+}
+```
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| `code` | `int` | 0이면 성공, 그 외 에러 코드 |
+| `message` | `string` | 사람이 읽을 수 있는 메시지 |
+| `data` | `object \| null` | 응답 데이터 (없으면 null) |
+
+### 2.2 WebSocket 메시지 래퍼
+
+```json
+{
+  "type": "메시지_타입",
+  "timestamp": "2026-04-14T09:15:00.123Z",
+  "data": { ... }
+}
+```
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| `type` | `string` | 메시지 종류 식별자 |
+| `timestamp` | `string` | ISO 8601 (ms 포함) |
+| `data` | `object` | 메시지 본문 |
+
+---
+
+## 3. 로봇 상태 메시지 (2호기 → BE)
+
+2호기에서 BE로 WebSocket을 통해 실시간 전송한다.
+
+### 3.1 관절 상태 (joint_state)
+
+디지털 트윈 렌더링용. 주기: **50ms (20Hz)**
+
+```json
+{
+  "type": "joint_state",
+  "timestamp": "2026-04-14T09:15:00.123Z",
+  "data": {
+    "left": {
+      "angles": [0.0, -15.2, 30.1, -5.0, 10.3, -2.1],
+      "gripper": 0.85
+    },
+    "right": {
+      "angles": [0.0, 12.5, -28.3, 8.2, -6.7, 1.4],
+      "gripper": 0.0
+    }
+  }
+}
+```
+
+| 필드 | 타입 | 단위 | 설명 |
+|------|------|------|------|
+| `left.angles` | `float[6]` | degree | 왼팔 관절 각도 (base → wrist) |
+| `left.gripper` | `float` | 0.0~1.0 | 0=완전 닫힘, 1=완전 열림 |
+| `right.angles` | `float[6]` | degree | 오른팔 관절 각도 |
+| `right.gripper` | `float` | 0.0~1.0 | 그리퍼 개폐 |
+
+### 3.2 태스크 상태 (task_status)
+
+태스크 진행 상황 업데이트. 상태 변경 시 전송.
+
+```json
+{
+  "type": "task_status",
+  "timestamp": "2026-04-14T09:15:00.123Z",
+  "data": {
+    "task_id": "task_20260414_001",
+    "action": "pick_and_place",
+    "target": "컵",
+    "arm": "left",
+    "status": "executing",
+    "progress": 0.6
+  }
+}
+```
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| `task_id` | `string` | 태스크 고유 ID |
+| `action` | `string` | 동작 종류 (아래 액션 목록 참조) |
+| `target` | `string` | 대상 물체 이름 |
+| `arm` | `string` | `"left"` \| `"right"` \| `"both"` |
+| `status` | `string` | `"pending"` \| `"executing"` \| `"complete"` \| `"failed"` \| `"cancelled"` |
+| `progress` | `float` | 0.0~1.0 진행률 |
+
+### 3.3 태스크 큐 업데이트 (task_queue_update)
+
+모드 전환 등 여러 태스크 순차 실행 시 전체 큐 상태 전송.
+
+```json
+{
+  "type": "task_queue_update",
+  "timestamp": "2026-04-14T09:15:00.123Z",
+  "data": {
+    "mode": "focus",
+    "tasks": [
+      { "index": 1, "action": "pick_and_place", "target": "컵", "status": "complete" },
+      { "index": 2, "action": "push", "target": "물병", "status": "executing", "progress": 0.6 },
+      { "index": 3, "action": "set_mode", "target": "neck_alert", "status": "pending" }
+    ],
+    "overall_progress": 0.5
+  }
+}
+```
+
+### 3.4 액션 대기 알림 (action_pending)
+
+자율 트리거 판단 후 실행 전 3초 유예 알림. 웹에서 토스트 + 취소 버튼 표시용.
+
+```json
+{
+  "type": "action_pending",
+  "timestamp": "2026-04-14T10:30:00.000Z",
+  "data": {
+    "task_id": "task_20260414_002",
+    "action": "push",
+    "target": "물병",
+    "reason": "거북목 30° 30분 지속 감지",
+    "countdown_sec": 3
+  }
+}
+```
+
+---
+
+## 4. 로봇 명령 메시지 (BE → 2호기)
+
+BE에서 2호기로 REST API 호출로 전달한다.
+
+### 4.1 액션 명령
+
+**`POST /robot/command`**
+
+```json
+{
+  "action": "pick_and_place",
+  "target": "컵",
+  "arm": "left",
+  "params": {
+    "destination": "원위치",
+    "speed_limit": 1.0
+  }
+}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+|------|------|------|------|
+| `action` | `string` | O | 실행할 동작 (아래 액션 카테고리 참조) |
+| `target` | `string` | O | 대상 물체 |
+| `arm` | `string` | X | `"left"` \| `"right"` \| `"both"` (미지정 시 2호기 판단) |
+| `params` | `object` | X | 동작별 추가 파라미터 |
+| `params.destination` | `string` | X | 목적지 (pick_and_place 시) |
+| `params.speed_limit` | `float` | X | 속도 배율 0.0~1.0 (fragile 물체 시 0.5) |
+| `params.policy_name` | `string` | X | custom 액션 시 사용할 학습된 정책 이름 |
+| `params.description` | `string` | X | custom 액션 설명 (웹 UI 표시용) |
+
+**액션 카테고리:**
+
+기본 제공 카테고리와 `custom`을 통한 확장을 지원한다.
+
+- **LLM(올라마)은 기본 카테고리만 선택 가능** — 검증 하네스에서 기본 카테고리 외 출력은 거부됨
+- **`custom`은 LLM 판단용이 아님** — 개발자가 새 ACT 정책을 학습한 뒤 수동 등록하거나, 웹 관리자 화면에서 추가하는 용도
+- 새로운 정책 추가 시 BE/FE 코드 수정 없이 `custom` + `policy_name`으로 호출 가능
+
+| action | 설명 | arm 기본값 | 예시 |
+|--------|------|-----------|------|
+| `pick_and_place` | 물체를 집어서 이동 | 자동 판단 | 컵 정리, 가방에 물건 넣기 |
+| `push` | 물체를 밀기 | 자동 판단 | 물병을 사용자 앞으로 |
+| `mount` | 거치/부착 | 자동 판단 | 폰 거치대에 부착 |
+| `tap` | 두드리기 | 자동 판단 | 졸음 깨우기 |
+| `cover` | 덮기 (bimanual) | `both` | 키보드에 수건 덮기 |
+| `uncover` | 걷기 (bimanual) | `both` | 수건 걷기 |
+| `pour` | 따르기 | 자동 판단 | 물 따르기 |
+| `home` | 홈 포지션 복귀 | `both` | — |
+| `speak_only` | 물리 동작 없이 TTS만 | — | 보호 물체 거부 시 |
+| `custom` | 학습된 커스텀 정책 실행 | 자동 판단 | 새로 학습한 동작 |
+
+**custom 액션 예시:**
+
+```json
+{
+  "action": "custom",
+  "target": "폰",
+  "params": {
+    "policy_name": "phone_mount_v2",
+    "description": "폰 거치대에 부착"
+  }
+}
+```
+
+**응답:**
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "task_id": "task_20260414_003"
+  }
+}
+```
+
+### 4.2 긴급 정지 / 복귀
+
+#### 긴급 정지
+
+**`POST /robot/e-stop`**
+
+요청 본문 없음. 호출 즉시 긴급 정지 실행 (서보 토크 OFF, 태스크 큐 전체 취소).
+
+**응답:**
+
+```json
+{
+  "code": 0,
+  "message": "e_stop executed",
+  "data": null
+}
+```
+
+#### 긴급 정지 복귀
+
+**`POST /robot/e-stop/resume`**
+
+요청 본문 없음. 서보 토크 ON, 홈 포지션 복귀.
+
+**응답:**
+
+```json
+{
+  "code": 0,
+  "message": "e_stop resumed",
+  "data": null
+}
+```
+
+**resume 호출 경로:**
+- **음성**: "복귀" → 1호기 키워드 감지 → 2호기 `/robot/e-stop/resume` 직접 호출
+- **웹**: 대시보드 복귀 버튼 → BE `/api/robot/e-stop/resume` → 2호기 `/robot/e-stop/resume`
+
+**참고:**
+- E-Stop 이벤트(정지/복귀 모두)는 동작 이력에 반드시 기록된다.
+- 정지 후 resume을 호출하기 전까지 로봇은 정지 상태를 유지한다.
+```
+
+### 4.3 액션 승인/취소
+
+**`POST /robot/action-confirm`**
+
+```json
+{
+  "task_id": "task_20260414_002",
+  "decision": "cancel"
+}
+```
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| `task_id` | `string` | action_pending으로 받은 태스크 ID |
+| `decision` | `string` | `"cancel"` \| `"confirm"` |
+
+### 4.4 태스크 제어
+
+**`POST /robot/task/control`**
+
+```json
+{
+  "task_id": "task_20260414_003",
+  "action": "pause"
+}
+```
+
+| action 값 | 설명 |
+|-----------|------|
+| `pause` | 현재 태스크 일시 정지 |
+| `resume` | 일시 정지 해제 |
+| `skip` | 현재 태스크 건너뛰기 |
+| `cancel_all` | 큐 전체 취소 |
+
+---
+
+## 5. REST API ↔ 2호기 매핑 테이블
+
+### 5.1 웹 → BE → 2호기 (명령 방향)
+
+#### 상태 확인
+
+| BE 엔드포인트 | 메서드 | 2호기 엔드포인트 | 설명 |
+|--------------|--------|-----------------|------|
+| `/api/robot/health` | GET | `/robot/health` | 로봇 연결 상태 확인 (connected, uptime) |
+| `/api/robot/state` | GET | `/robot/state` | 현재 전체 상태 스냅샷 (웹 새로고침/재연결 시 동기화용) |
+
+`/api/robot/health` 응답:
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "connected": true,
+    "uptime_sec": 3600
+  }
+}
+```
+
+`/api/robot/state` 응답:
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "mode": "focus",
+    "joint_state": { "left": { ... }, "right": { ... } },
+    "task_queue": [ ... ],
+    "e_stopped": false
+  }
+}
+```
+
+#### 로봇 제어
+
+> **동시 명령 처리 정책**: 태스크 실행 중 새 명령이 들어오면 큐에 추가(대기)된다. 단, E-Stop은 큐 무시하고 즉시 실행된다.
+
+| BE 엔드포인트 | 메서드 | 2호기 엔드포인트 | 설명 |
+|--------------|--------|-----------------|------|
+| `/api/robot/command` | POST | `/robot/command` | 액션 명령 |
+| `/api/robot/e-stop` | POST | `/robot/e-stop` | 긴급 정지 |
+| `/api/robot/e-stop/resume` | POST | `/robot/e-stop/resume` | 정지 복귀 + 홈 이동 |
+| `/api/robot/action-confirm` | POST | `/robot/action-confirm` | 액션 승인/취소 |
+| `/api/robot/task/control` | POST | `/robot/task/control` | 일시정지/건너뛰기/중단 |
+
+#### 모드
+
+| BE 엔드포인트 | 메서드 | 2호기 엔드포인트 | 설명 |
+|--------------|--------|-----------------|------|
+| `/api/robot/mode` | GET | `/robot/mode` | 현재 모드 조회 |
+| `/api/robot/mode` | POST | `/robot/mode` | 모드 전환 (집중/휴식/영화 등) |
+
+#### 물체
+
+웹에서 물체의 안전 플래그(protected, fragile 등)를 수정하면, BE가 DB에 저장한 뒤 2호기에 동기화한다. 2호기의 검증 하네스가 이 플래그를 참조하여 액션을 허용/거부하므로, 플래그 변경 시 반드시 2호기에 반영되어야 한다.
+
+| BE 엔드포인트 | 메서드 | 2호기 엔드포인트 | 설명 |
+|--------------|--------|-----------------|------|
+| `/api/objects` | GET | — | 등록된 물체 목록 조회 (BE DB) |
+| `/api/objects` | POST | `/robot/objects/sync` | 물체 신규 등록 + 2호기 동기화 |
+| `/api/objects/{id}` | PUT | `/robot/objects/sync` | 물체 플래그 수정 + 2호기 동기화 |
+| `/api/objects/detected` | GET | (→ 1호기) | 현재 감지된 물체 목록 (1호기 YOLO 최신 결과) |
+
+#### 금지 구역 (No-Go Zone)
+
+웹 3D 뷰에서 설정한 진입 금지 영역. 물체와 동일하게 BE DB 저장 후 2호기에 동기화하며, 2호기 충돌 방지 레이어가 해당 구역을 참조하여 경로를 거부/우회한다.
+
+| BE 엔드포인트 | 메서드 | 2호기 엔드포인트 | 설명 |
+|--------------|--------|-----------------|------|
+| `/api/no-go-zones` | GET | — | 구역 목록 조회 (BE DB) |
+| `/api/no-go-zones` | POST | `/robot/no-go-zones/sync` | 구역 등록 + 2호기 동기화 |
+| `/api/no-go-zones/{id}` | DELETE | `/robot/no-go-zones/sync` | 구역 삭제 + 2호기 동기화 |
+
+#### 설정 (→ 1호기)
+
+| BE 엔드포인트 | 메서드 | 전달 대상 | 설명 |
+|--------------|--------|----------|------|
+| `/api/settings/keywords` | GET/POST | 1호기 | 웨이크워드, E-Stop, 확인/취소 키워드 |
+| `/api/settings/thresholds` | GET/PUT | 1호기 | 자세/졸음/자리비움 임계값 |
+| `/api/settings/tts` | GET/PUT | 1호기 | 음성 스타일, 속도, 볼륨 |
+
+#### 이력
+
+| BE 엔드포인트 | 메서드 | 설명 |
+|--------------|--------|------|
+| `/api/history` | GET | 동작 이력 조회 (날짜별) |
+| `/api/history/summary` | GET | 요약 통계 |
+| `/api/history/export` | GET | CSV 다운로드 |
+
+### 5.2 2호기 → BE → 웹 (상태 방향)
+
+| 2호기 데이터 | 전송 방식 | BE → 웹 전달 | 설명 |
+|-------------|-----------|-------------|------|
+| 관절 상태 | WebSocket `joint_state` | WebSocket 릴레이 | 디지털 트윈 (20Hz) |
+| 태스크 상태 | WebSocket `task_status` | WebSocket 릴레이 | 개별 태스크 진행률 |
+| 태스크 큐 | WebSocket `task_queue_update` | WebSocket 릴레이 | 전체 큐 상태 |
+| 액션 대기 알림 | WebSocket `action_pending` | WebSocket 릴레이 | 3초 유예 알림 |
+| 동작 이력 | `GET /robot/history` | `GET /api/history` | REST 조회 |
+
+### 5.3 1호기 → 2호기 (센서/인식 방향)
+
+> BE를 거치지 않는 직접 통신 (LAN)
+
+| 1호기 데이터 | 전송 방식 | 설명 |
+|-------------|-----------|------|
+| STT 결과 | `POST /robot/stt-result` | 음성 → 텍스트 변환 결과 |
+| 물체 감지 | `POST /robot/perception` | YOLO 감지 물체 목록 + 좌표 |
+| 사람 접근 알림 | `POST /robot/perception` | 거리별 proximity_alert |
+| 자세/졸음 트리거 | `POST /robot/trigger` | 거북목, 졸음, 자리비움 등 |
+| E-Stop (음성) | `POST /robot/e-stop` | "멈춰" 키워드 감지 시 |
+| E-Stop 복귀 (음성) | `POST /robot/e-stop/resume` | "복귀" 키워드 감지 시 |
+| 스캔 응답 | `POST /robot/scan-result` | 2호기 요청에 대한 스캔 결과 |
+
+---
+
+## 6. 에러 코드 및 응답 포맷
+
+### 6.1 에러 코드 체계
+
+| 범위 | 카테고리 | 설명 |
+|------|---------|------|
+| `0` | 성공 | 정상 처리 |
+| `1000~1099` | 로봇 하드웨어 | 서보, 그리퍼, 통신 |
+| `1100~1199` | 로봇 동작 | 실행 실패, 그립 실패, 충돌 |
+| `1200~1299` | 안전 | 보호 물체, 금지 구역, 접근 감지 |
+| `2000~2099` | 비전/센서 | 카메라, 감지 실패 |
+| `3000~3099` | LLM/판단 | 추론 실패, 검증 거부 |
+| `4000~4099` | 통신 | 타임아웃, 연결 끊김 |
+| `9000~9099` | 시스템 | 내부 오류 |
+
+### 6.2 주요 에러 코드
+
+| 코드 | 이름 | 설명 | HTTP |
+|------|------|------|------|
+| `0` | `OK` | 성공 | 200 |
+| `1100` | `GRIP_FAILED` | 물체 그립 실패 | 200 |
+| `1101` | `MOTION_TIMEOUT` | 동작 시간 초과 | 200 |
+| `1102` | `COLLISION_DETECTED` | 팔 간 충돌 감지 | 200 |
+| `1200` | `PROTECTED_OBJECT` | 보호 설정된 물체 | 200 |
+| `1201` | `NO_GO_ZONE` | 금지 구역 진입 거부 | 200 |
+| `1202` | `PROXIMITY_STOP` | 사람 접근으로 정지 | 200 |
+| `2000` | `OBJECT_NOT_FOUND` | 대상 물체 미감지 | 200 |
+| `2001` | `CAMERA_ERROR` | 카메라 연결 실패 | 200 |
+| `3000` | `LLM_PARSE_FAILED` | LLM 응답 파싱 실패 | 200 |
+| `3001` | `VALIDATION_REJECTED` | 검증 하네스 거부 | 200 |
+| `4000` | `ROBOT_TIMEOUT` | 2호기 응답 없음 | 504 |
+| `4001` | `ROBOT_DISCONNECTED` | 2호기 연결 끊김 | 503 |
+| `9000` | `INTERNAL_ERROR` | 내부 서버 오류 | 500 |
+
+### 6.3 에러 응답 예시
+
+```json
+{
+  "code": 1200,
+  "message": "보호 설정된 물체입니다: 노트북",
+  "data": {
+    "object_id": "obj_laptop",
+    "action_attempted": "pick_and_place",
+    "fallback": "speak_only"
+  }
+}
+```
+
+```json
+{
+  "code": 1100,
+  "message": "물체 그립 실패 (1/3 재시도)",
+  "data": {
+    "task_id": "task_20260414_003",
+    "retry_count": 1,
+    "max_retries": 3
+  }
+}
+```
+
+---
+
+## 부록: 물체 속성 포맷
+
+`PUT /api/objects/{object_id}` 및 `POST /robot/objects/sync`에서 사용.
+
+```json
+{
+  "object_id": "obj_laptop",
+  "name": "노트북",
+  "flags": {
+    "protected": true,
+    "fragile": false,
+    "temporary": false,
+    "heavy": false
+  }
+}
+```
+
+| 플래그 | 타입 | 기본값 | 효과 |
+|--------|------|--------|------|
+| `protected` | `bool` | `false` | 해당 물체 대상 action 전부 거부 |
+| `fragile` | `bool` | `false` | speed_limit: 0.5 강제 적용 |
+| `temporary` | `bool` | `false` | 자동 정리 대상에서 제외 |
+| `heavy` | `bool` | `false` | 단팔 action 거부, bimanual만 허용 |
+
+---
+
+## 변경 이력
+
+| 날짜 | 변경 내용 |
+|------|----------|
+| 2026.04.14 | API 계약 문서 초안 — 상태/명령 포맷, 매핑 테이블, 에러 코드 |
+| 2026.04.14 | robot_mode 제거 (task_status로 통합), 액션 카테고리 + custom 확장 구조 도입 |
+| 2026.04.14 | pre_action → action_pending/action-confirm 네이밍 변경, e-stop/resume 엔드포인트 분리 |
+| 2026.04.14 | 시나리오 리뷰 반영 — health/state, 물체 등록/감지, 동시 명령 정책 추가 |
