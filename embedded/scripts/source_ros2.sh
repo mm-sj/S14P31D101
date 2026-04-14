@@ -16,8 +16,11 @@ if [[ ! -f "$ROS_SETUP" ]]; then
 fi
 
 export AMENT_TRACE_SETUP_FILES="${AMENT_TRACE_SETUP_FILES:-}"
+# ROS setup 스크립트가 초기화되지 않은 변수를 참조할 수 있어 set -u 를 일시 해제
+set +u
 # shellcheck disable=SC1090
 source "$ROS_SETUP"
+set -u
 
 if [[ -f "$WS_SETUP" ]]; then
   # shellcheck disable=SC1090
