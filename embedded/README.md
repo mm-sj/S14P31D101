@@ -44,6 +44,13 @@ embedded/
     src/
 ```
 
+LeRobot 실행 경로는 아래 한 벌만 사용합니다.
+
+- 실행 스크립트: `./scripts/lerobot/run_teleop.sh`
+- 하드웨어 점검: `./scripts/lerobot/check_hw.sh`
+- 설정 파일: `config/lerobot/teleop.env`
+- calibration: `calibration/lerobot/shared/`
+
 ## 팀 기본 흐름
 
 1. Python 3.10 확인

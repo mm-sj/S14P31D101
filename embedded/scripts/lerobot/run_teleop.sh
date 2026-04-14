@@ -4,8 +4,6 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="$ROOT_DIR/config/lerobot/teleop.env"
-# TODO: remove legacy config/teleop fallback after all active branches migrate.
-LEGACY_ENV_FILE="$ROOT_DIR/config/teleop/teleop.env"
 DEFAULT_CALIBRATION_DIR="$ROOT_DIR/calibration/lerobot/shared"
 
 cd "$ROOT_DIR"
@@ -14,12 +12,6 @@ if ! command -v uv >/dev/null 2>&1; then
   echo "uv command not found."
   echo "먼저 uv를 설치한 뒤 ./scripts/bootstrap.sh 를 실행하세요."
   exit 1
-fi
-
-if [[ ! -f "$ENV_FILE" && -f "$LEGACY_ENV_FILE" ]]; then
-  echo "[deprecated] legacy teleop 설정을 사용합니다: $LEGACY_ENV_FILE"
-  echo "[deprecated] 새 경로는 config/lerobot/teleop.env 입니다."
-  ENV_FILE="$LEGACY_ENV_FILE"
 fi
 
 if [[ ! -f "$ENV_FILE" ]]; then

@@ -8,6 +8,9 @@
 - 설정 파일: `embedded/config/lerobot/`
 - calibration: `embedded/calibration/lerobot/`
 
+이 문서 기준으로 LeRobot 실행 경로는 위 세 군데만 사용합니다.
+예전 `scripts/run_teleop.sh`, `config/teleop/` 경로는 더 이상 쓰지 않습니다.
+
 ## 사전 조건
 
 1. `./scripts/bootstrap.sh`
