@@ -7,11 +7,11 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ROS_SETUP="/opt/ros/jazzy/setup.bash"
+ROS_SETUP="/opt/ros/humble/setup.bash"
 WS_SETUP="$ROOT_DIR/ros2_ws/install/setup.bash"
 
 if [[ ! -f "$ROS_SETUP" ]]; then
-  echo "ROS2 Jazzy가 설치되지 않았습니다: $ROS_SETUP"
+  echo "ROS2 Humble이 설치되지 않았습니다: $ROS_SETUP"
   return 1
 fi
 
