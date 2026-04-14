@@ -1,11 +1,22 @@
 services:
-  backend-server:
+  backend:
     build:
-      context: .
+      context: ./be
       dockerfile: Dockerfile
     ports:
       - "8000:8000"
     volumes:
       - ./be:/app
       - /app/.venv
-    restart: always
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./fe
+      dockerfile: Dockerfile
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./fe:/app
+      - /app/node_modules
+    restart: unless-stopped

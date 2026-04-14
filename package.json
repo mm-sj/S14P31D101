@@ -8,7 +8,7 @@
   },
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "prepare": "husky"
+    "prepare": "node -e \"try{require('husky')}catch(e){}\""
   },
   "repository": {
     "type": "git",
