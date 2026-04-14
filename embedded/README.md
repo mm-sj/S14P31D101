@@ -71,6 +71,8 @@ LeRobot 실행 경로는 아래 한 벌만 사용합니다.
    uv sync --locked
    ```
 
+   이 단계는 `lerobot[feetech]` 와 `feetech-servo-sdk` (`scservo_sdk`) 까지 함께 설치하는 기준입니다.
+
 3. ROS2 Humble 설치
 
    ```bash
@@ -90,6 +92,9 @@ LeRobot 실행 경로는 아래 한 벌만 사용합니다.
    cp config/lerobot/teleop.env.example config/lerobot/teleop.env
    ./scripts/lerobot/run_teleop.sh
    ```
+
+   `teleop.env.example` 의 `/dev/ttyACM0`, `/dev/ttyACM1` 는 예시값입니다.
+   반드시 `./scripts/lerobot/check_hw.sh` 로 실제 리더/팔로워 포트를 확인한 뒤 수정하세요.
 
 6. `ros2_ws/src` 아래에 ROS2 패키지가 생기면 오버레이 워크스페이스 빌드
 
