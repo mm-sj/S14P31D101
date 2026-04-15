@@ -15,3 +15,6 @@ dependencies = [
     "ultralytics==8.4.34",
     "websockets>=16.0",
 ]
+
+[tool.uv]
+exclude-dependencies = ["opencv-python-headless"]
