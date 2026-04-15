@@ -1,6 +1,6 @@
-# DeskMate API & Type Specification (FE Context)
+# Jabis API & Type Specification (FE Context)
 
-이 문서는 DeskMate 프론트엔드 개발을 위한 AI 컨텍스트 문서입니다. 프론트엔드 코드를 생성할 때 아래 규칙과 API 명세를 반드시 엄수하세요.
+이 문서는 Jabis 프론트엔드 개발을 위한 AI 컨텍스트 문서입니다. 프론트엔드 코드를 생성할 때 아래 규칙과 API 명세를 반드시 엄수하세요.
 
 ## 🚨 [AI 필수 준수 규칙]
 1. **Naming Convention**: 백엔드 API 응답은 `snake_case`이지만, 프론트엔드 내부 TypeScript 인터페이스 및 변수명은 반드시 `camelCase`로 변환하여 사용합니다. (Axios Interceptor 또는 컴포넌트 레벨에서 매핑)
