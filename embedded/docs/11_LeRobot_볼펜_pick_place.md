@@ -47,6 +47,8 @@ teleop 자체가 아직 안 됐다면 먼저 [10_LeRobot_브링업.md](/home/gun
 - `side`
   - 그리퍼 근처 접근이 보이는 측면 각도
 
+같은 카메라를 **record와 미리보기에서 동시에** 써야 하면, RealSense는 relay가 필요합니다. 기본 RealSense SDK 장치는 exclusive lock 이라 `lerobot-record` 와 별도 viewer 가 같은 장치를 동시에 직접 열 수 없습니다.
+
 처음에는 아래 조건으로 고정합니다.
 
 - 해상도: `640x480`
@@ -119,6 +121,50 @@ CAMERA_MODE=front_side
   - 목표 episode 수
 - `PUSH_TO_HUB=false`
   - 이번 단계에서는 Hub 업로드 안 함
+
+### 4-3. 같은 PC에서 RealSense 를 보면서 수집하기
+
+RealSense 를 학습 데이터에도 넣고, 동시에 네가 같은 영상을 보면서 teleop 하려면 아래처럼 구성합니다.
+
+1. RealSense relay 실행
+
+```bash
+./scripts/lerobot/run_realsense_relay.sh
+```
+
+2. 별도 미리보기 창 실행
+
+```bash
+./scripts/lerobot/preview_front.sh
+```
+
+3. `teleop.env` 의 `ROBOT_CAMERAS` 를 ZMQ consumer 기준으로 설정
+
+```dotenv
+ROBOT_CAMERAS='{ front: {type: zmq, server_address: "127.0.0.1", port: 5555, camera_name: "front", width: 640, height: 480, fps: 15}, side: {type: opencv, index_or_path: "/dev/video0", width: 640, height: 480, fps: 30, fourcc: "MJPG", backend: 200}}'
+```
+
+이 구조에서는:
+
+- `realsense_relay.py` 가 RealSense 장치를 **유일하게** 엽니다.
+- `preview_front.sh` 는 같은 ZMQ 스트림을 구독해서 보여줍니다.
+- `record_pen.sh` / `run_teleop.sh` 도 같은 ZMQ 스트림을 camera input 으로 사용합니다.
+
+즉 사람과 LeRobot 이 같은 front 영상을 보게 됩니다.
+
+매번 relay 와 preview 를 따로 올리기 불편하면 아래 래퍼를 써도 됩니다.
+
+```bash
+./scripts/lerobot/record_with_preview.sh
+```
+
+- 내부적으로 `run_realsense_relay.sh` -> `preview_front.sh` -> `record_pen.sh` 순서로 자동 실행합니다.
+- 종료하면 preview 와 relay 도 같이 정리합니다.
+- preview 없이 기록만 하고 싶으면:
+
+```bash
+START_PREVIEW=false ./scripts/lerobot/record_with_preview.sh
+```
 
 ## 5. 성공 기준
 

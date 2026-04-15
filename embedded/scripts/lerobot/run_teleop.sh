@@ -36,7 +36,8 @@ export HF_LEROBOT_CALIBRATION="${HF_LEROBOT_CALIBRATION:-$DEFAULT_CALIBRATION_DI
 CMD=(
   uv
   run
-  lerobot-teleoperate
+  python
+  scripts/lerobot/teleoperate_with_zmq.py
   "--robot.type=${ROBOT_TYPE}"
   "--robot.port=${ROBOT_PORT}"
   "--robot.id=${ROBOT_ID}"
