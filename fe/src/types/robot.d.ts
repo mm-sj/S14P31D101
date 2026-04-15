@@ -1,0 +1,173 @@
+// ──────────────────────────────────────────────
+// Jabis — 프론트엔드 타입 정의
+// 백엔드 snake_case → 프론트엔드 camelCase 매핑 완료
+// 물리 단위: 거리(m), 각도(rad) — UI 표시 시에만 degree 변환
+// ──────────────────────────────────────────────
+
+// ─── 공통 ────────────────────────────────────
+
+/** 공통 REST API 응답 래퍼 */
+export interface ApiResponse<T> {
+  code: number;
+  message: string;
+  data: T | null;
+}
+
+// ─── 로봇 상태 ───────────────────────────────
+
+/** 로봇 동작 모드 */
+export type RobotMode = 'idle' | 'focus' | 'movie' | 'game' | 'outing';
+
+/** 단일 팔의 관절 상태 */
+export interface ArmJointState {
+  /** 6축 관절 각도 배열 (단위: rad) */
+  angles: number[];
+  /** 그리퍼 개폐 값 (0 = 완전 닫힘, 1 = 완전 열림) */
+  gripper: number;
+}
+
+/** 양팔 관절 상태 */
+export interface JointState {
+  left: ArmJointState;
+  right: ArmJointState;
+}
+
+/** 로봇 전체 상태 (GET /api/robot/state) */
+export interface RobotState {
+  mode: RobotMode;
+  jointState: JointState;
+  taskQueue: TaskQueueItem[];
+  /** 긴급 정지 여부 */
+  eStopped: boolean;
+}
+
+/** 태스크 큐 아이템 (taskQueue 내부 요소) */
+export interface TaskQueueItem {
+  taskId: string;
+  action: string;
+  status: 'pending' | 'running' | 'done' | 'cancelled';
+}
+
+// ─── 비전 / 인식 ─────────────────────────────
+
+/** YOLO 인식 물체 (detections 배열 요소) */
+export interface Detection {
+  /** 인식 클래스 ID */
+  classId: number;
+  /** 클래스 라벨 */
+  label: string;
+  /** 인식 신뢰도 (0–1) */
+  confidence: number;
+  /** 바운딩 박스 [x, y, w, h] (단위: px — 원본 이미지 기준) */
+  bbox: [number, number, number, number];
+}
+
+/** 자세 분석 결과 (posture) */
+export interface PostureState {
+  /** 현재 거북목 여부 */
+  isTurtleNeck: boolean;
+  /** 목 기울기 각도 (단위: rad) */
+  neckAngle: number;
+  /** 자세 상태 라벨 */
+  status: 'good' | 'warning' | 'bad';
+}
+
+/** 졸음 감지 결과 (drowsiness) */
+export interface DrowsinessState {
+  /** 졸음 감지 여부 */
+  isDrowsy: boolean;
+  /** EAR(Eye Aspect Ratio) 값 */
+  earValue: number;
+  /** 눈 감김 지속 시간 (단위: 초) */
+  closedDuration: number;
+}
+
+// ─── 물체 관리 ───────────────────────────────
+
+/** 등록된 물체 (GET /api/objects) */
+export interface RobotObject {
+  id: number;
+  name: string;
+  classId: number;
+  /** 홈 좌표 X (단위: m) */
+  homeX: number;
+  /** 홈 좌표 Y (단위: m) */
+  homeY: number;
+  /** 홈 좌표 Z (단위: m) */
+  homeZ: number;
+  /** 변위 임계값 (단위: m) */
+  displacementThreshold: number;
+  protected: boolean;
+  fragile: boolean;
+  temporary: boolean;
+  heavy: boolean;
+  /** ISO 8601 */
+  createdAt: string;
+}
+
+// ─── AI 판단 ─────────────────────────────────
+
+/** AI 판단 응답 (Reason Response) */
+export interface ReasonResponse {
+  action: string;
+  targetObject: string | null;
+  arm: 'L' | 'R' | 'both';
+  destination: 'home' | 'user' | 'trash' | null;
+  ttsText: string;
+  priority: number;
+}
+
+// ─── 시스템 / 연결 ───────────────────────────
+
+/** 하트비트 정보 */
+export interface HeartbeatInfo {
+  /** 마지막 수신 타임스탬프 (ms) */
+  lastReceivedAt: number;
+  /** 서버 가동 시간 (단위: 초) */
+  uptimeSec: number;
+}
+
+/** 시스템 연결 상태 (GET /api/robot/health) */
+export interface SystemHealth {
+  connected: boolean;
+  uptimeSec: number;
+}
+
+// ─── 스토어 상태 타입 ────────────────────────
+
+/** useRobotStore 상태 */
+export interface RobotStoreState {
+  mode: RobotMode;
+  jointState: JointState;
+  eStopped: boolean;
+
+  setMode: (mode: RobotMode) => void;
+  setJointState: (jointState: JointState) => void;
+  setEStopped: (eStopped: boolean) => void;
+  /** 부분 업데이트: 좌측 팔만 */
+  setLeftArm: (arm: ArmJointState) => void;
+  /** 부분 업데이트: 우측 팔만 */
+  setRightArm: (arm: ArmJointState) => void;
+}
+
+/** usePerceptionStore 상태 */
+export interface PerceptionStoreState {
+  detections: Detection[];
+  posture: PostureState;
+  drowsiness: DrowsinessState;
+
+  setDetections: (detections: Detection[]) => void;
+  setPosture: (posture: PostureState) => void;
+  setDrowsiness: (drowsiness: DrowsinessState) => void;
+}
+
+/** useSystemStore 상태 */
+export interface SystemStoreState {
+  websocketConnected: boolean;
+  heartbeat: HeartbeatInfo;
+  eStopped: boolean;
+
+  setWebsocketConnected: (connected: boolean) => void;
+  setHeartbeat: (heartbeat: HeartbeatInfo) => void;
+  setEStopped: (eStopped: boolean) => void;
+}
