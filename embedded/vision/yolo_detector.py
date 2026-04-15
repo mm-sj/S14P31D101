@@ -1,9 +1,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TypedDict
 
 import numpy as np
 from ultralytics import YOLO
+
+
+class RegisteredObject(TypedDict):
+    name: str
+    class_id: int
+    home_position: dict[str, float]
+    threshold: float
 
 
 @dataclass
@@ -47,7 +55,7 @@ class YoloDetector:
         self._model: YOLO = self._load_model(self.NORMAL)
 
         # object_id → home_position 매핑 (등록된 물체)
-        self._registry: dict[str, dict] = {}
+        self._registry: dict[str, RegisteredObject] = {}
 
     # ------------------------------------------------------------------
     # 모델 관리
@@ -89,7 +97,7 @@ class YoloDetector:
             "name": name,
             "class_id": class_id,
             "home_position": home_position,
-            "threshold": displacement_threshold or self._displacement_threshold,
+            "threshold": displacement_threshold if displacement_threshold is not None else self._displacement_threshold,
         }
 
     def unregister_object(self, object_id: str) -> None:
@@ -114,6 +122,7 @@ class YoloDetector:
         """
         results = self._model(color_image, conf=self._confidence, verbose=False)
         detections: list[DetectedObject] = []
+        matched_ids: set[str] = set()
 
         if not results or not results[0].boxes:
             return detections
@@ -128,7 +137,7 @@ class YoloDetector:
             position_3d = None
             if depth_frame is not None:
                 cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-                distance = depth_frame.get_distance(cx, cy)
+                distance = self._get_stable_distance(depth_frame, cx, cy)
                 if distance > 0 and depth_intrinsics is not None:
                     import pyrealsense2 as rs
 
@@ -145,8 +154,10 @@ class YoloDetector:
 
             # 등록된 물체 매칭 + 변위 판정
             matched_id, home_pos, displaced = self._match_registered(
-                cls_id, position_3d
+                cls_id, position_3d, exclude=matched_ids
             )
+            if matched_id:
+                matched_ids.add(matched_id)
 
             detections.append(
                 DetectedObject(
@@ -176,15 +187,37 @@ class YoloDetector:
     # 내부 헬퍼
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _get_stable_distance(depth_frame, cx: int, cy: int, radius: int = 3) -> float:
+        """중심 주변 픽셀의 중앙값으로 안정적인 거리 반환."""
+        w = depth_frame.get_width()
+        h = depth_frame.get_height()
+        distances = []
+        for dy in range(-radius, radius + 1):
+            for dx in range(-radius, radius + 1):
+                nx, ny = cx + dx, cy + dy
+                if 0 <= nx < w and 0 <= ny < h:
+                    d = depth_frame.get_distance(nx, ny)
+                    if d > 0:
+                        distances.append(d)
+        if not distances:
+            return 0.0
+        distances.sort()
+        return distances[len(distances) // 2]
+
     def _match_registered(
-        self, cls_id: int, position_3d: dict[str, float] | None
+        self, cls_id: int, position_3d: dict[str, float] | None,
+        exclude: set[str] | None = None,
     ) -> tuple[str | None, dict[str, float] | None, bool]:
         """등록된 물체 중 class_id가 같고 가장 가까운 것을 매칭."""
         best_id = None
         best_home = None
         best_dist = float("inf")
+        exclude = exclude or set()
 
         for obj_id, info in self._registry.items():
+            if obj_id in exclude:
+                continue
             if info["class_id"] != cls_id:
                 continue
 
