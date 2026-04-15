@@ -91,6 +91,30 @@ goto_rest() {
     --follower-rest-pose "$FOLLOWER_REST_POSE"
 }
 
+: "${EPISODE_REMINDER_INTERVAL_S:=5}"
+: "${EPISODE_WARN_AFTER_S:=20}"
+
+episode_timer() {
+  local start_ts=$SECONDS
+  local next_tick="${EPISODE_REMINDER_INTERVAL_S}"
+  local warned=false
+
+  while true; do
+    sleep 1
+    local elapsed=$((SECONDS - start_ts))
+
+    if (( EPISODE_REMINDER_INTERVAL_S > 0 )) && (( elapsed >= next_tick )); then
+      echo "[timer] ${elapsed}s 경과"
+      next_tick=$((next_tick + EPISODE_REMINDER_INTERVAL_S))
+    fi
+
+    if [[ "$warned" == "false" ]] && (( EPISODE_WARN_AFTER_S > 0 )) && (( elapsed >= EPISODE_WARN_AFTER_S )); then
+      echo "[warn] ${elapsed}s 경과. 너무 길어지면 ← 로 이번 episode 폐기 권장"
+      warned=true
+    fi
+  done
+}
+
 FINAL_PARK_DONE=false
 final_park() {
   if [[ "$FINAL_PARK_DONE" == "true" ]]; then
@@ -152,11 +176,42 @@ for ((i=1; i<=NUM_EPISODES; i++)); do
   fi
 
   echo "--- record ---"
+  echo "[info] prep 완료. 지금부터 카메라 warmup + lerobot-record 초기화가 진행됩니다."
+  echo "[info] 실제 기록 시작 시점은 아래에 '=== 실제 기록 시작 ===' 배너가 뜨는 순간입니다."
   CMD=("${BASE_CMD[@]}" "$RESUME_FLAG")
   printf 'Running:'
   printf ' %q' "${CMD[@]}"
   printf '\n'
-  if ! "${CMD[@]}"; then
+  set +e
+  log_dir="$(mktemp -d)"
+  log_pipe="$log_dir/record.pipe"
+  mkfifo "$log_pipe"
+  "${CMD[@]}" >"$log_pipe" 2>&1 &
+  cmd_pid=$!
+  timer_pid=""
+  while IFS= read -r line; do
+    printf '%s\n' "$line"
+    if [[ "$line" == *"Recording episode "* ]]; then
+      echo
+      echo "==================================="
+      echo "=== 실제 기록 시작 ==="
+      echo "==================================="
+      echo
+      if [[ -z "$timer_pid" ]]; then
+        episode_timer &
+        timer_pid=$!
+      fi
+    fi
+  done <"$log_pipe"
+  wait "$cmd_pid"
+  cmd_status=$?
+  if [[ -n "$timer_pid" ]] && kill -0 "$timer_pid" 2>/dev/null; then
+    kill "$timer_pid" 2>/dev/null || true
+    wait "$timer_pid" 2>/dev/null || true
+  fi
+  rm -rf "$log_dir"
+  set -e
+  if [[ $cmd_status -ne 0 ]]; then
     echo "[warn] lerobot-record 종료 코드 != 0, 루프 중단"
     break
   fi
