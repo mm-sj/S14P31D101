@@ -1,6 +1,7 @@
 import json
+import re
 import os
-import httpx
+from openai import AsyncOpenAI
 from app.core.brain.base import BaseBrain
 from app.core.schemas import ReasonRequest, ReasonResponse
 
@@ -27,26 +28,35 @@ pick_and_place, push, tap_desk, wave, phone_mount, speak_only, idle
 - JSON 외 다른 텍스트 출력 금지"""
 
 
+def _extract_json(text: str) -> dict:
+    """```json ... ``` 블록이 있으면 추출, 없으면 그대로 파싱"""
+    match = re.search(r"```json\s*(.*?)\s*```", text, re.DOTALL)
+    if match:
+        return json.loads(match.group(1))
+    return json.loads(text)
+
+
 class CloudBrain(BaseBrain):
+    def __init__(self):
+        api_key = os.environ.get("GMS_KEY")
+        if not api_key:
+            raise ValueError("GMS_KEY가 .env에 설정되지 않았습니다.")
+        self.client = AsyncOpenAI(
+            api_key=api_key,
+            base_url="https://gms.ssafy.io/gmsapi/api.openai.com/v1",
+        )
+
     async def reason(self, req: ReasonRequest) -> ReasonResponse:
         prompt = f"context: {json.dumps(req.context, ensure_ascii=False)}\ncommand: {req.command.text}"
 
-        async with httpx.AsyncClient(timeout=30) as client:
-            res = await client.post(
-                "https://api.anthropic.com/v1/messages",
-                headers={
-                    "x-api-key": os.environ["ANTHROPIC_API_KEY"],
-                    "anthropic-version": "2023-06-01",
-                    "content-type": "application/json",
-                },
-                json={
-                    "model": "claude-sonnet-4-20250514",
-                    "max_tokens": 1024,
-                    "system": SYSTEM_PROMPT,
-                    "messages": [{"role": "user", "content": prompt}],
-                },
-            )
-            res.raise_for_status()
-            text = res.json()["content"][0]["text"]
-            data = json.loads(text)
-            return ReasonResponse(**data)
+        res = await self.client.chat.completions.create(
+            model="gpt-4.1",
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=1024,
+        )
+        text = res.choices[0].message.content
+        data = _extract_json(text)
+        return ReasonResponse(**data)
