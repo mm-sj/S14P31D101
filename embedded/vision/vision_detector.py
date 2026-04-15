@@ -1,10 +1,25 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypedDict
 
 import numpy as np
 from ultralytics import YOLO
+
+
+def _rs_deproject(intrinsics, pixel: list, distance: float) -> list[float]:
+    """pyrealsense2를 사용한 3D 변환 (카메라 연결 시 기본값)."""
+    import pyrealsense2 as rs
+    return rs.rs2_deproject_pixel_to_point(intrinsics, pixel, distance)
+
+
+def deproject_pixel_to_point(intrinsics, pixel: list, distance: float) -> list[float]:
+    """오프라인용 3D 변환 (카메라 없이 사용)."""
+    x = (pixel[0] - intrinsics.ppx) / intrinsics.fx * distance
+    y = (pixel[1] - intrinsics.ppy) / intrinsics.fy * distance
+    z = distance
+    return [x, y, z]
 
 
 class RegisteredObject(TypedDict):
@@ -44,11 +59,13 @@ class YoloDetector:
         seg_model: str = "yolov8n-seg.pt",
         confidence: float = 0.5,
         displacement_threshold: float = 0.10,
+        deproject_fn: Callable | None = None,
     ) -> None:
         self._det_model_path = det_model
         self._seg_model_path = seg_model
         self._confidence = confidence
         self._displacement_threshold = displacement_threshold
+        self._deproject_fn = deproject_fn or _rs_deproject
 
         self._models: dict[str, YOLO] = {}
         self._mode = self.NORMAL
@@ -139,9 +156,7 @@ class YoloDetector:
                 cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
                 distance = self._get_stable_distance(depth_frame, cx, cy)
                 if distance > 0 and depth_intrinsics is not None:
-                    import pyrealsense2 as rs
-
-                    point = rs.rs2_deproject_pixel_to_point(
+                    point = self._deproject_fn(
                         depth_intrinsics, [cx, cy], distance
                     )
                     position_3d = {

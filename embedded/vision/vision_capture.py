@@ -1,11 +1,11 @@
-"""D456 캘리브레이션 데이터 캡처 스크립트.
+"""D456 프레임 캡처 스크립트.
 
 카메라에서 intrinsics를 추출하고, 테스트용 샘플 프레임을 저장합니다.
 저장된 데이터로 카메라 없이도 3D 좌표 변환 로직을 테스트할 수 있습니다.
 
 사용법:
-    python -m vision.capture_calibration          # 기본 10프레임
-    python -m vision.capture_calibration --frames 20  # 20프레임
+    python -m vision.capture_frames          # 기본 10프레임
+    python -m vision.capture_frames --frames 20  # 20프레임
 """
 
 from __future__ import annotations
@@ -128,7 +128,7 @@ def capture(num_frames: int = 10) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="D456 캘리브레이션 데이터 캡처")
+    parser = argparse.ArgumentParser(description="D456 프레임 캡처")
     parser.add_argument("--frames", type=int, default=10, help="캡처할 프레임 수 (기본: 10)")
     args = parser.parse_args()
     capture(num_frames=args.frames)
