@@ -8,8 +8,8 @@
 환경변수 BRAIN_PROVIDER 하나로 두뇌 교체:
 
 BRAIN_PROVIDER=local   → Jetson 2호기 Ollama 7B  (평상시)
-BRAIN_PROVIDER=galaxy  → 갤럭시북 Llama 14B       (Week 5+ 업그레이드)
-BRAIN_PROVIDER=claude  → Claude API Sonnet         (시연 3)
+BRAIN_PROVIDER=galaxy  → 갤럭시북 Gemma 4 E4B      (Week 5+ 업그레이드)
+BRAIN_PROVIDER=cloud   → GMS API                    (시연 3)
 ```
 
 > 팔 제어 코드, 비전 코드, 프론트엔드 코드 **수정 없이** 두뇌만 갈아끼움
