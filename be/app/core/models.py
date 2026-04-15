@@ -37,3 +37,16 @@ class ObjectUpdate(SQLModel):
     fragile: Optional[bool] = None
     temporary: Optional[bool] = None
     heavy: Optional[bool] = None
+
+class History(SQLModel, table=True):
+    __tablename__ = "history"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    action: str
+    target: Optional[str] = None
+    arm: Optional[str] = None
+    status: str  # "success" | "failed" | "cancelled"
+    error_code: Optional[int] = None
+    error_message: Optional[str] = None
+    task_id: Optional[str] = None
