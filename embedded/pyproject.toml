@@ -6,10 +6,13 @@ readme = "README.md"
 requires-python = ">=3.10,<3.13"
 dependencies = [
     "lerobot[feetech] @ git+https://github.com/huggingface/lerobot@v0.4.4",
-    "mediapipe>=0.10.33",
+    # aarch64(Jetson)에는 PyPI 공식 wheel 없음 → 별도 설치 필요
+    "mediapipe>=0.10.33; platform_machine == 'x86_64'",
     "numpy>=2.0.0,<2.3.0",
-    "open3d>=0.19.0",
-    "opencv-python>=4.13.0.92",
+    # aarch64(Jetson)에는 PyPI 공식 wheel 없음 → 소스 빌드 또는 별도 설치 필요
+    "open3d>=0.19.0; platform_machine == 'x86_64'",
+    # Jetson에서는 CUDA 최적화된 시스템 OpenCV 사용 권장
+    "opencv-python>=4.13.0.92; platform_machine == 'x86_64'",
     "pyrealsense2>=2.57.7.10387; sys_platform == 'linux'",
     "python-dotenv>=1.2.2",
     "ultralytics==8.4.34",
