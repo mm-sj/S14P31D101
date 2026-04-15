@@ -34,25 +34,23 @@ class RegisteredObject(TypedDict):
 class DetectedObject:
     """기획서 perception.objects 한 건에 대응."""
 
-    obj_id: str
-    class_name: str
+    object_id: str
+    name: str
     class_id: int
     confidence: float
     bbox: list[int]  # [x1, y1, x2, y2]
     position_3d: dict[str, float] | None = None  # {x, y, z} 미터
-    home_zone: dict[str, float] | None = None
+    home_position: dict[str, float] | None = None
     is_displaced: bool = False
 
     def to_dict(self) -> dict:
-        """기획서 perception.objects 포맷으로 변환."""
+        """인터페이스 명세서 v7 perception.objects 포맷으로 변환."""
         return {
-            "obj_id": self.obj_id,
-            "class_name": self.class_name,
+            "object_id": self.object_id,
+            "name": self.name,
+            "confidence": self.confidence,
             "position_3d": self.position_3d,
             "is_displaced": self.is_displaced,
-            "home_zone": self.home_zone,
-            "confidence": self.confidence,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
 
@@ -198,13 +196,13 @@ class YoloDetector:
 
             detections.append(
                 DetectedObject(
-                    obj_id=matched_id or f"unknown_{cls_id}_{len(detections)}",
-                    class_name=label,
+                    object_id=matched_id or f"unknown_{cls_id}_{len(detections)}",
+                    name=label,
                     class_id=cls_id,
                     confidence=round(conf, 4),
                     bbox=[x1, y1, x2, y2],
                     position_3d=position_3d,
-                    home_zone=home_pos,
+                    home_position=home_pos,
                     is_displaced=displaced,
                 )
             )
