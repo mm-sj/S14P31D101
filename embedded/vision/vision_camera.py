@@ -93,7 +93,7 @@ def draw_detections(
             dist_cm = det.position_3d["z"] * 100
             dist_text = f" {dist_cm:.1f}cm"
 
-        text = f"{det.class_name} {det.confidence:.0%}{dist_text}"
+        text = f"{det.name} {det.confidence:.0%}{dist_text}"
         cv2.putText(image, text, (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
 
     return image
