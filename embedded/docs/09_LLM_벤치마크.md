@@ -117,3 +117,76 @@
 
 ### tegrastats 로그
 `embedded/llm/test/logs/tegrastats_20260415_155129.log` (1.3MB, interval=500ms)
+
+---
+
+## 2026-04-16 (Jetson Orin Nano 8GB, S14P31D101-131 환경변수 최적화)
+
+### 변경 사항
+130 baseline 드롭인에 아래 4개 추가:
+- `OLLAMA_FLASH_ATTENTION=1`
+- `OLLAMA_KV_CACHE_TYPE=q4_0`
+- `OLLAMA_CONTEXT_LENGTH=4096` (2048 → 4096 확장)
+- `OLLAMA_NUM_PARALLEL=1` (단일 사용자 예측성)
+
+### 튜닝 단계별 9지표 (전부 headless + idle + 동일 프롬프트)
+
+| 지표 | baseline (130) | FA=1 | FA+q4 CTX2048 | FA+q4 CTX3072 | FA+q4 CTX4096 | **final (+NP=1)** |
+|---|---|---|---|---|---|---|
+| Cold load (s) | 14.8 | 13.82 | 13.02 | 13.30 | 12.99 | **13.03** |
+| Cold total (s) | 21.8 | 18.89 | 17.50 | 16.12 | 27.16* | 20.95* |
+| Warm total (s) | 6.6 | 6.44 | 6.35 | 13.83* | 13.67* | 7.17 |
+| eval rate (tok/s) | 11.1 | 11.31 | 11.21 | 11.18 | 11.15 | 11.17 |
+| prompt eval rate (tok/s) | 148 | 170.9 | 165.3 | 172.5 | 175.3 | **171.8** |
+| 피크 RAM (MB, tegrastats) | 6255 | 6040 | 5868 | 5906 | 5873 | **5885** |
+| 피크 GR3D (%) | 99 | 99 | 99 | 99 | 99 | 99 |
+| 해제 후 RAM (MB) | 1287 | 1010 | 946 | 950 | 894 | **900** |
+| 해제 소요 (s) | ~1 | ~1 | ~1 | ~1 | ~1 | ~1 |
+
+\* total·warm 수치 변동은 응답 토큰 길이(eval_count) 편차 때문. eval rate 는 불변.
+
+### baseline → final 효과 요약
+
+| 항목 | Δ |
+|---|---|
+| 피크 RAM | **−370 MB** (6255 → 5885) |
+| 해제 후 RAM | **−387 MB** (1287 → 900) |
+| prompt eval rate | **+16%** (148 → 172 tok/s) |
+| CONTEXT | **2× 확장** (2048 → 4096) |
+| Cold load | −1.8s (14.8 → 13.0) |
+| eval rate | ≈ (11.1 → 11.2) |
+
+### 핵심 발견
+
+1. **FA=1 이 prompt eval 의 주 기여** (+15%). KV 접근 패턴 개선 효과.
+2. **q4_0 + CTX 스윕**: CTX 2048→4096 2배 늘려도 피크 RAM 변동 없음 (짧은 프롬프트 기준). KV 캐시가 q4_0 으로 4배 압축되어 CTX 상한이 사실상 무료.
+   - ⚠️ 긴 프롬프트로 KV 를 실제로 채우는 시나리오에서는 별도 재측정 필요 (132/138 과제).
+3. **q8_0 은 기각**: 첫 측정에서 Cold load +21s 페널티 관찰 (헤더 누락으로 무효 판정이긴 하나, q4_0 이 RAM 절감 더 큼 + 품질은 132 에서 평가하므로 q4_0 진행).
+4. **NUM_PARALLEL=1** 은 성능 영향 없음 — 단일 사용자 시나리오 (DeskMate) 에서는 기본값(동적)도 1 로 수렴. 값은 RAM 예측성 확보.
+
+### 최종 override.conf
+
+```ini
+[Service]
+Environment="OLLAMA_KEEP_ALIVE=0"
+Environment="OLLAMA_MAX_LOADED_MODELS=1"
+Environment="OLLAMA_NUM_PARALLEL=1"
+Environment="OLLAMA_CONTEXT_LENGTH=4096"
+Environment="OLLAMA_FLASH_ATTENTION=1"
+Environment="OLLAMA_KV_CACHE_TYPE=q4_0"
+```
+
+### 후속 티켓 영향
+
+- **132 프롬프트 검증**: q4_0 KV 양자화 품질 영향을 실제 프롬프트로 확인 필요. 저하 발견 시 KV 기본(f16) 으로 롤백 — 그래도 FA=1·CTX 4096 이득은 유지.
+- **138 워치독**: 피크 RAM 임계값 6255 → **5900 MB** 로 하향 조정 가능.
+- **137 Cold 흡수**: Cold load 13s 는 여전히 흡수 필요 규모.
+
+### tegrastats 로그 (유효 측정분)
+- `tegrastats_131__20260415_232735.log` (FA=1 only, CTX 2048)
+- `tegrastats_131_fa1_q4_ctx2048_20260416_002555.log`
+- `tegrastats_131_fa1_q4_ctx3072_20260416_002119.log`
+- `tegrastats_131_fa1_q4_ctx4096_20260416_003218.log`
+- `tegrastats_131_final_20260416_003645.log` (final 설정)
+
+무효 로그 (드롭인 `[Service]` 헤더 누락으로 env 미적용, 분석 제외): `tegrastats_131_fal_kv_q8_*.log`, `tegrastats_131_fa1_kv_q4_*.log`, `tegrastats_131_fa1_kv_q4_ctx3072_*.log`
