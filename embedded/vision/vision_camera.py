@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import cv2
 
-from vision.yolo_detector import YoloDetector, DetectedObject
+from vision.vision_detector import YoloDetector, DetectedObject
 
 
 class RealsenseCamera:
