@@ -104,10 +104,10 @@ def main() -> None:
         for det in detections:
             pos = det.position_3d
             if pos:
-                print(f"  {det.class_name} ({det.confidence:.0%}) → "
+                print(f"  {det.name} ({det.confidence:.0%}) → "
                       f"x={pos['x']:.3f}m y={pos['y']:.3f}m z={pos['z']:.3f}m")
             else:
-                print(f"  {det.class_name} ({det.confidence:.0%}) → 3D 좌표 없음")
+                print(f"  {det.name} ({det.confidence:.0%}) → 3D 좌표 없음")
 
         # 시각화
         from vision.vision_camera import draw_detections
