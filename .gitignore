@@ -130,6 +130,8 @@ web_modules/
 .env.test.local
 .env.production.local
 .env.local
+embedded/config/lerobot/teleop.env
+embedded/config/lerobot/record.env
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache
@@ -438,10 +440,10 @@ rosbag*/
 *.db3-wal
 
 # Calibration policy
-embedded/calibration/local/*
-!embedded/calibration/local/.gitkeep
+embedded/calibration/lerobot/local/*
+!embedded/calibration/lerobot/local/.gitkeep
 embedded/calibration/**/*.local.*
-embedded/config/teleop/teleop.env
+embedded/outputs/
 
 # Large ML artifacts
 checkpoints/
@@ -462,5 +464,8 @@ mlruns/
 .cache/
 tmp/
 temp/
+
+# Calibration data (captured frames + intrinsics)
+calibration_data/
 
 # End of https://www.toptal.com/developers/gitignore/api/windows,macos,linux,node,visualstudiocode,python

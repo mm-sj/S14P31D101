@@ -1,8 +1,6 @@
-# be/ 디렉토리에서 실행
-cat > be/.gitignore << 'EOF'
 __pycache__/
 *.pyc
 *.pyo
 .venv/
 .env
-EOF
+*.db

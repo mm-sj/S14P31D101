@@ -2,8 +2,9 @@
 
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_FILE="$ROOT_DIR/config/teleop/teleop.env"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ENV_FILE="$ROOT_DIR/config/lerobot/teleop.env"
+DEFAULT_CALIBRATION_DIR="$ROOT_DIR/calibration/lerobot/shared"
 
 cd "$ROOT_DIR"
 
@@ -16,12 +17,14 @@ fi
 if [[ ! -f "$ENV_FILE" ]]; then
   echo "teleop 설정 파일이 없습니다: $ENV_FILE"
   echo "예시 파일을 복사해서 채우세요:"
-  echo "  cp config/teleop/teleop.env.example config/teleop/teleop.env"
+  echo "  cp config/lerobot/teleop.env.example config/lerobot/teleop.env"
   exit 1
 fi
 
 # shellcheck disable=SC1090
 source "$ENV_FILE"
+
+export HF_LEROBOT_CALIBRATION="${HF_LEROBOT_CALIBRATION:-$DEFAULT_CALIBRATION_DIR}"
 
 : "${ROBOT_TYPE:?ROBOT_TYPE is required}"
 : "${ROBOT_PORT:?ROBOT_PORT is required}"

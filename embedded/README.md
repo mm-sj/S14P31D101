@@ -31,16 +31,25 @@ embedded/
     ros2_bridge/
     teleop/
   scripts/
+    lerobot/
   config/
+    lerobot/
     robots/
     cameras/
-    teleop/
   calibration/
-    shared/
-    local/
+    lerobot/
+      shared/
+      local/
   ros2_ws/
     src/
 ```
+
+LeRobot 실행 경로는 아래 한 벌만 사용합니다.
+
+- 실행 스크립트: `./scripts/lerobot/run_teleop.sh`
+- 하드웨어 점검: `./scripts/lerobot/check_hw.sh`
+- 설정 파일: `config/lerobot/teleop.env`
+- calibration: `calibration/lerobot/shared/`
 
 ## 팀 기본 흐름
 
@@ -62,6 +71,8 @@ embedded/
    uv sync --locked
    ```
 
+   이 단계는 `lerobot[feetech]` 와 `feetech-servo-sdk` (`scservo_sdk`) 까지 함께 설치하는 기준입니다.
+
 3. ROS2 Humble 설치
 
    ```bash
@@ -72,15 +83,18 @@ embedded/
 
    ```bash
    ./scripts/check_ros2.sh
-   ./scripts/check_hw.sh
+   ./scripts/lerobot/check_hw.sh
    ```
 
 5. teleop 설정 파일 복사 후 실행
 
    ```bash
-   cp config/teleop/teleop.env.example config/teleop/teleop.env
-   ./scripts/run_teleop.sh
+   cp config/lerobot/teleop.env.example config/lerobot/teleop.env
+   ./scripts/lerobot/run_teleop.sh
    ```
+
+   `teleop.env.example` 의 `/dev/ttyACM0`, `/dev/ttyACM1` 는 예시값입니다.
+   반드시 `./scripts/lerobot/check_hw.sh` 로 실제 리더/팔로워 포트를 확인한 뒤 수정하세요.
 
 6. `ros2_ws/src` 아래에 ROS2 패키지가 생기면 오버레이 워크스페이스 빌드
 
@@ -99,7 +113,7 @@ python3 --version
 source /opt/ros/humble/setup.bash
 ros2 doctor
 ./scripts/check_ros2.sh
-./scripts/check_hw.sh
+./scripts/lerobot/check_hw.sh
 ```
 
 ## 지원 환경
@@ -140,8 +154,10 @@ WSL2 Ubuntu 22.04라면 이 저장소의 설치 흐름을 네이티브 Ubuntu와
 
 ## 참고
 
-- `calibration/shared/` 는 팀 공용으로 확정된 값을 둡니다.
-- `calibration/local/` 는 개인/임시 장비 값을 두는 곳이며 git 추적에서 제외됩니다.
+- `scripts/lerobot/`, `config/lerobot/`, `calibration/lerobot/` 아래에 LeRobot 운영 자산을 모읍니다.
+- `calibration/lerobot/shared/` 는 팀 공용으로 확정된 값을 둡니다.
+- `calibration/lerobot/local/` 는 개인/임시 장비 값을 두는 곳이며 git 추적에서 제외됩니다.
 - `ros2_ws/` 는 팀이 커밋하는 오버레이 워크스페이스 루트이고, 기본적으로 `src/`만 추적합니다.
 - `install_ros2_humble.sh` 는 Ubuntu 22.04 (`jammy`) + ROS2 Humble 기준으로 작성되어 있습니다.
 - 예전 `install_ros2_jazzy.sh` 는 호환용 래퍼로만 남겨 두었고, 새 설치 기준은 `install_ros2_humble.sh` 입니다.
+- LeRobot 연결/teleop 절차는 `docs/10_LeRobot_브링업.md` 를 먼저 보면 됩니다.
