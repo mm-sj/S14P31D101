@@ -73,8 +73,189 @@
 
 ---
 
-## Jetson 배포 후 (예정)
+## 2026-04-15 (Jetson Orin Nano 8GB, qwen2.5:7b-instruct-q4_K_M)
 
-| 단계 | 변경사항 | 응답시간 | cold start | 비고 |
-|------|---------|---------|-----------|------|
-| - | - | - | - | Jetson Orin Nano 8GB에서 측정 예정 |
+### 환경
+- JetPack 6.2 (R36.5.0), Ollama 0.20.7
+- `OLLAMA_KEEP_ALIVE=0`, `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_CONTEXT_LENGTH=2048`
+- **Headless 필수** (GDM stop): GUI 켠 상태에선 CUDA OOM으로 모델 로드 실패
+- Idle baseline (tegrastats 기준): RAM 1287/7607 MB, GR3D 0%
+- Swap: 16GB swapfile (`/swapfile`), `vm.swappiness=10`
+
+### 측정 결과 (9개 baseline 지표)
+
+| 지표 | 값 | 비고 |
+|---|---|---|
+| Cold start (load) | **14.8s** | 첫 호출 모델 로드 시간 |
+| Cold total | **21.8s** | Cold 전체 응답 ("컵 치워줘", 74 tok) |
+| Warm total | **6.6s** | 연속 호출 ("손 흔들어봐", 64 tok, `keep_alive:5m` 임시 override) |
+| eval rate | **11.1 tok/s** | warm 기준 |
+| prompt eval rate | **148 tok/s** | cold 기준 (34 tok / 0.23s) |
+| 피크 RAM | **6255 MB** | tegrastats, 모델 로드 시 |
+| 피크 GR3D | **99%** | tegrastats, eval 구간 |
+| 해제 후 RAM | **1287 MB** | idle baseline으로 복귀 |
+| 해제 소요 시간 | **~1s** | `keep_alive:0` 호출 직후 ollama ps 빈 목록까지 |
+
+### 로컬 대비 차이
+- "컵 치워줘" 응답시간: 맥 로컬 **1.8s** vs Jetson Cold **21.8s** / Warm **6.6s**
+- 한국어 품질: 동일 (자연스러운 존댓말, 깨짐 없음)
+- Cold 오버헤드 15.2s → 후속 티켓 S14P31D101-137(Cold start 흡수)에서 다룸
+
+### 후속 티켓 baseline 연결
+- **131** 환경변수 튜닝: 위 9개 수치와 비교
+- **138** tegrastats 워치독: 피크 RAM 6255 MB, 피크 GR3D 99%를 임계값 기준
+- **140** IQ4_XS 비교: Q4_K_M baseline 대비 응답시간·eval rate·RAM 비교
+- **136** GPU 시분할: Cold 14.8s / Unload 1s 가 팔 제어 전환 예산 기준
+- **137** Cold start 흡수: Cold 21.8s vs Warm 6.6s 차이 15.2s 흡수 필요
+- **132** 프롬프트 검증: Jetson 환경 한국어 품질 기준선
+
+### 운영 주의사항
+- **Headless 필수**: `sudo systemctl stop gdm3` 이후에만 로드 성공. 로봇 배포 시 GDM 비활성화 전제
+- **GUI 동시 사용 금지**: Chromium/VSCode GUI 켜면 GPU available 3.6GB로 떨어져 `cudaMalloc failed: out of memory`
+- **gdm3 복구**: 벤치마크 후 `sudo systemctl start gdm3`
+- **Swap 효과 없음**: `cudaMalloc`은 pinned memory라 swap 회피. 메모리 확보는 GUI/브라우저 종료로만 가능
+
+### tegrastats 로그
+`embedded/llm/test/logs/tegrastats_20260415_155129.log` (1.3MB, interval=500ms)
+
+---
+
+## 2026-04-16 (Jetson Orin Nano 8GB, S14P31D101-131 환경변수 최적화)
+
+### 변경 사항
+130 baseline 드롭인에 아래 4개 추가:
+- `OLLAMA_FLASH_ATTENTION=1`
+- `OLLAMA_KV_CACHE_TYPE=q4_0`
+- `OLLAMA_CONTEXT_LENGTH=4096` (2048 → 4096 확장)
+- `OLLAMA_NUM_PARALLEL=1` (단일 사용자 예측성)
+
+### 튜닝 단계별 9지표 (전부 headless + idle + 동일 프롬프트)
+
+| 지표 | baseline (130) | FA=1 | FA+q4 CTX2048 | FA+q4 CTX3072 | FA+q4 CTX4096 | **final (+NP=1)** |
+|---|---|---|---|---|---|---|
+| Cold load (s) | 14.8 | 13.82 | 13.02 | 13.30 | 12.99 | **13.03** |
+| Cold total (s) | 21.8 | 18.89 | 17.50 | 16.12 | 27.16* | 20.95* |
+| Warm total (s) | 6.6 | 6.44 | 6.35 | 13.83* | 13.67* | 7.17 |
+| eval rate (tok/s) | 11.1 | 11.31 | 11.21 | 11.18 | 11.15 | 11.17 |
+| prompt eval rate (tok/s) | 148 | 170.9 | 165.3 | 172.5 | 175.3 | **171.8** |
+| 피크 RAM (MB, tegrastats) | 6255 | 6040 | 5868 | 5906 | 5873 | **5885** |
+| 피크 GR3D (%) | 99 | 99 | 99 | 99 | 99 | 99 |
+| 해제 후 RAM (MB) | 1287 | 1010 | 946 | 950 | 894 | **900** |
+| 해제 소요 (s) | ~1 | ~1 | ~1 | ~1 | ~1 | ~1 |
+
+\* total·warm 수치 변동은 응답 토큰 길이(eval_count) 편차 때문. eval rate 는 불변.
+
+### baseline → final 효과 요약
+
+| 항목 | Δ |
+|---|---|
+| 피크 RAM | **−370 MB** (6255 → 5885) |
+| 해제 후 RAM | **−387 MB** (1287 → 900) |
+| prompt eval rate | **+16%** (148 → 172 tok/s) |
+| CONTEXT | **2× 확장** (2048 → 4096) |
+| Cold load | −1.8s (14.8 → 13.0) |
+| eval rate | ≈ (11.1 → 11.2) |
+
+### 핵심 발견
+
+1. **FA=1 이 prompt eval 의 주 기여** (+15%). KV 접근 패턴 개선 효과.
+2. **q4_0 + CTX 스윕**: CTX 2048→4096 2배 늘려도 피크 RAM 변동 없음 (짧은 프롬프트 기준). KV 캐시가 q4_0 으로 4배 압축되어 CTX 상한이 사실상 무료.
+   - ⚠️ 긴 프롬프트로 KV 를 실제로 채우는 시나리오에서는 별도 재측정 필요 (132/138 과제).
+3. **q8_0 은 기각**: 첫 측정에서 Cold load +21s 페널티 관찰 (헤더 누락으로 무효 판정이긴 하나, q4_0 이 RAM 절감 더 큼 + 품질은 132 에서 평가하므로 q4_0 진행).
+4. **NUM_PARALLEL=1** 은 성능 영향 없음 — 단일 사용자 시나리오 (DeskMate) 에서는 기본값(동적)도 1 로 수렴. 값은 RAM 예측성 확보.
+
+### 최종 override.conf
+
+```ini
+[Service]
+Environment="OLLAMA_KEEP_ALIVE=0"
+Environment="OLLAMA_MAX_LOADED_MODELS=1"
+Environment="OLLAMA_NUM_PARALLEL=1"
+Environment="OLLAMA_CONTEXT_LENGTH=4096"
+Environment="OLLAMA_FLASH_ATTENTION=1"
+```
+
+> **KV_CACHE_TYPE=q4_0 제거됨** (2026-04-16, S14P31D101-132에서 확인):
+> q4_0 KV 캐시 적용 시 출력이 깨짐 (반복 문자열 "stststst...", 중국어 혼입 등).
+> f16(기본값) 롤백 후 8/8 시나리오 정상 통과. FA=1·CTX 4096 이득은 유지.
+
+### 후속 티켓 영향
+
+- **132 프롬프트 검증**: ~~q4_0 KV 양자화 품질 영향을 실제 프롬프트로 확인 필요.~~ → **확인 완료. q4_0은 품질 저하 확인되어 f16으로 롤백.**
+- **138 워치독**: 피크 RAM 임계값 6255 → **5900 MB** 로 하향 조정 가능.
+- **137 Cold 흡수**: Cold load 13s 는 여전히 흡수 필요 규모.
+
+### tegrastats 로그 (유효 측정분)
+- `tegrastats_131__20260415_232735.log` (FA=1 only, CTX 2048)
+- `tegrastats_131_fa1_q4_ctx2048_20260416_002555.log`
+- `tegrastats_131_fa1_q4_ctx3072_20260416_002119.log`
+- `tegrastats_131_fa1_q4_ctx4096_20260416_003218.log`
+- `tegrastats_131_final_20260416_003645.log` (final 설정)
+
+무효 로그 (드롭인 `[Service]` 헤더 누락으로 env 미적용, 분석 제외): `tegrastats_131_fal_kv_q8_*.log`, `tegrastats_131_fa1_kv_q4_*.log`, `tegrastats_131_fa1_kv_q4_ctx3072_*.log`
+
+---
+
+## 2026-04-16 (Jetson Orin Nano 8GB, S14P31D101-132 시스템 프롬프트 v1)
+
+### 환경
+- 131 final 설정 기반, **KV_CACHE_TYPE=q4_0 제거** (f16 롤백)
+- `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_CONTEXT_LENGTH=4096`, `OLLAMA_KEEP_ALIVE=0`
+- Headless (GDM stop), qwen2.5:7b-instruct-q4_K_M
+- temperature=0.1, num_predict=100, stream=false
+
+### KV q4_0 품질 검증
+
+| KV 캐시 | 결과 | 증상 |
+|---------|------|------|
+| q4_0 | **출력 깨짐** | 반복 문자열 ("stststst..."), 중국어 혼입, 정상 JSON 생성 불가 |
+| f16 (기본) | **정상** | 한국어 자연스러움, JSON 구조 정확 |
+
+→ **q4_0은 기각**, override.conf에서 제거 완료.
+
+### 프롬프트 튜닝 과정
+
+| 단계 | 변경사항 | 결과 | 실패 시나리오 |
+|------|---------|------|-------------|
+| 초안 | 규칙 10개, 예시 없음 | 5/8 PASS | 거북목→tap 오답, 보호물체 무시, 불명확 대상 추측 |
+| 보강1 | 규칙 강조 (볼드, 구체 예시 인라인) | 6/8 PASS | 보호물체 무시, 불명확 대상 추측 |
+| 보강2 | few-shot 예시 5종 추가 | **8/8 PASS** | — |
+
+**교훈**: 7B 모델은 규칙 텍스트만으로 안전 규칙(보호물체, 되묻기)을 따르지 않음. 입출력 예시를 직접 보여줘야 정확도 확보.
+
+### 시나리오 8종 테스트 결과 (최종 프롬프트, KV f16)
+
+| # | 시나리오 | 기대 action | 실제 action | 응답시간 | 정확 |
+|---|---------|------------|------------|---------|------|
+| 5.1 | 음성명령: "컵 치워줘" | pick_and_place | pick_and_place | 24.3s | O |
+| 5.2 | 졸음 감지 (자율) | tap | tap | 23.9s | O |
+| 5.3 | 거북목 경고 (자율) | speak_only | speak_only | 39.9s | O |
+| 5.4 | 보호 물체 거부 | speak_only | speak_only | 23.7s | O |
+| 5.5 | 불명확 대상 되묻기 | speak_only | speak_only | 42.3s | O |
+| 5.6 | 일상 대화 | speak_only | speak_only | 46.8s | O |
+| 5.7 | 무거운 물체 (bimanual) | pick_and_place | pick_and_place | 22.9s | O |
+| 5.8 | 모드 전환 | mode_switch | mode_switch | 23.1s | O |
+
+### LLM 실제 출력 (전문)
+
+```
+5.1: {"action":"pick_and_place","target_object":"obj_001","arm":"left","destination":"home","tts_text":"컵 정리할게요!","priority":3}
+5.2: {"action":"tap","target_object":null,"arm":"right","destination":null,"tts_text":"졸리시면 잠깐 스트레칭 해보세요!","priority":4}
+5.3: {"action":"speak_only","target_object":null,"arm":null,"destination":null,"tts_text":"목이 많이 앞으로 나와 있어요. 자세를 바로잡아 볼까요?","priority":4}
+5.4: {"action":"speak_only","target_object":null,"arm":null,"destination":null,"tts_text":"노트북은 보호 설정이 되어 있어서 옮길 수 없어요.","priority":3}
+5.5: {"action":"speak_only","target_object":null,"arm":null,"destination":null,"tts_text":"어떤 물체를 말씀하시는 건가요?","priority":1}
+5.6: {"action":"speak_only","target_object":null,"arm":null,"destination":null,"tts_text":"현재 배부르시는 것 같아요. 집중에 도움이 될 만한 음료를 찾아드릴까요?","priority":1}
+5.7: {"action":"pick_and_place","target_object":"obj_monitor","arm":"both","destination":"home","tts_text":"모니터 정리할게요!","priority":3}
+5.8: {"action":"mode_switch","target_object":null,"arm":null,"destination":null,"tts_text":"영화 모드로 전환합니다!","priority":2}
+```
+
+### 응답시간 분석
+
+- 전체 Cold start (첫 호출): ~24s (모델 로드 포함)
+- 평균 응답시간: **28.4s** (Cold 포함, 8종 평균)
+- 5.3/5.5/5.6이 35~47s로 느림: speak_only 응답 시 tts_text 생성에 토큰을 더 사용하는 경향
+- 131 baseline(Warm 6.6s) 대비 느린 이유: 프롬프트가 길어짐 (few-shot 예시 5종 포함) + Cold start 매번 발생 (KEEP_ALIVE=0)
+
+### 테스트 스크립트
+
+`embedded/llm/test/test_prompt_v1.sh` — 시나리오 8종 자동 실행, action 일치 여부 PASS/FAIL 판정
