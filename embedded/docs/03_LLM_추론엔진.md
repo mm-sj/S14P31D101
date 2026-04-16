@@ -76,40 +76,51 @@ OLLAMA_MAX_LOADED_MODELS=1   # 동시 1개만
 
 ## 5. 시스템 프롬프트 구조
 
+> **상세 문서**: [`12_시스템_프롬프트_v1.md`](./12_시스템_프롬프트_v1.md) — 전문, 입출력 스키마, 시나리오 8종
+
 ```
-당신은 잡이s(Jabis) 로봇의 AI 비서입니다.
-사용자의 명령과 현재 상황을 보고, 아래 목록에서 적절한 행동을 선택하여 JSON으로 응답하세요.
+당신은 데스크메이트 로봇 "잡이s(Jabis)"의 판단 엔진입니다.
+사용자의 책상 위 상황(context)과 명령(command)을 보고, 적절한 행동 하나를 골라 JSON으로 응답하세요.
 
 ## 사용 가능한 액션 (이 목록에서만 선택)
 | action | 설명 |
-| pick_and_place | 물체를 집어서 원래 자리로 이동 |
+| pick_and_place | 물체를 집어서 목적지로 이동 |
 | push | 물체를 밀어서 이동 |
-| tap_desk | 책상 두드리기 (졸음) |
+| mount | 거치대에 올리기/부착 |
+| tap | 책상 두드리기 (졸음 감지 시에만) |
+| cover | 수건/천으로 덮기 |
+| uncover | 수건/천 걷기 |
+| pour | 따르기 |
+| home | 양팔 홈 포지션 복귀 |
+| speak_only | 물리 동작 없이 음성 응답만 |
 | wave_hand | 손 흔들기 (인사/주의환기) |
-| cover_with_towel | 수건으로 덮기 |
 | fold_towel | 수건 접기 |
-| place_on_mount | 거치대에 올리기 |
 | mode_switch | 모드 전환 |
-| none | 행동 없음 |
 
 ## 응답 형식 (JSON only, 다른 텍스트 금지)
-{"action":"pick_and_place","target_object":"obj_001","arm":"L","destination":"home","reason":"컵이 원위치에서 벗어남"}
+{"action":"pick_and_place","target_object":"obj_001","arm":"left","destination":"home","tts_text":"컵 정리할게요!","priority":3}
 ```
 
 ## 6. 검증 하네스 (Harness)
 
 ```python
-VALID_ACTIONS = {"pick_and_place","push","tap_desk","wave_hand",
-                 "cover_with_towel","fold_towel","place_on_mount",
-                 "mode_switch","none"}
-VALID_ARMS = {"L", "R", "both"}
+VALID_ACTIONS = {
+    "pick_and_place", "push", "mount", "tap",
+    "cover", "uncover", "pour", "home", "speak_only",
+    "wave_hand", "fold_towel", "mode_switch",
+}
+VALID_ARMS = {"left", "right", "both", None}
+PRIORITY_RANGE = range(1, 6)  # 1~5
 
-def validate_response(json_str: str) -> dict:
+def validate_response(json_str: str, known_objects: set[str]) -> dict:
     # 1. 코드블록 / 텍스트 제거 후 JSON 파싱
     # 2. action in VALID_ACTIONS 검증
     # 3. arm in VALID_ARMS 검증
-    # 4. target_object 실제 인식 목록에 존재 여부 확인
-    # 5. 실패 시 → fallback: {"action": "none", "reason": "validation_failed"}
+    # 4. priority in PRIORITY_RANGE 검증
+    # 5. target_object가 null이 아니면 → known_objects에 존재 확인
+    # 6. 실패 시 → fallback:
+    #    {"action":"speak_only","target_object":null,"arm":null,
+    #     "destination":null,"tts_text":"잠시 문제가 생겼어요.","priority":1}
 ```
 
 ## 7. 모드 전환 프롬프트
