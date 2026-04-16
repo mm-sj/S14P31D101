@@ -5,6 +5,7 @@ description = "Embedded execution layer for ROS2 and LeRobot integration"
 readme = "README.md"
 requires-python = ">=3.10,<3.13"
 dependencies = [
+    "edge-tts>=6.1.0",
     "lerobot[feetech] @ git+https://github.com/huggingface/lerobot@v0.4.4",
     # aarch64(Jetson)에는 PyPI 공식 wheel 없음 → 별도 설치 필요
     "mediapipe>=0.10.33; platform_machine == 'x86_64'",
@@ -16,8 +17,10 @@ dependencies = [
     "pyzmq>=26.0.0",
     "pyrealsense2>=2.57.7.10387; sys_platform == 'linux'",
     "python-dotenv>=1.2.2",
+    "sounddevice>=0.5.5",
     "ultralytics==8.4.34",
     "websockets>=16.0",
+    "httpx>=0.28.1",
 ]
 
 [tool.uv]
