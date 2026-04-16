@@ -27,17 +27,19 @@ export function setRobotMode(mode: RobotMode): Promise<{ mode: RobotMode }> {
 }
 
 // ─── E-Stop ──────────────────────────────────
+// ⚠ 백엔드 E-Stop 엔드포인트는 표준 ApiResponse 래퍼 없이
+// { status, e_stop } 형태로 직접 응답하므로 unwrapResponse를 사용하지 않음
 
-/** 긴급 정지 (POST /api/e-stop) */
-export function triggerEStop(): Promise<{ eStopped: boolean }> {
-  return unwrapResponse<{ eStopped: boolean }>(apiClient.post('/api/e-stop'));
+/** 긴급 정지 (POST /api/e-stop) → { status: "stopped", eStop: true } */
+export async function triggerEStop(): Promise<{ status: string; eStop: boolean }> {
+  const { data } = await apiClient.post('/api/e-stop');
+  return data;
 }
 
-/** 긴급 정지 복귀 (POST /api/e-stop/resume) */
-export function resumeEStop(): Promise<{ eStopped: boolean }> {
-  return unwrapResponse<{ eStopped: boolean }>(
-    apiClient.post('/api/e-stop/resume'),
-  );
+/** 긴급 정지 복귀 (POST /api/e-stop/resume) → { status: "resumed", eStop: false } */
+export async function resumeEStop(): Promise<{ status: string; eStop: boolean }> {
+  const { data } = await apiClient.post('/api/e-stop/resume');
+  return data;
 }
 
 // ─── 수동 명령 ───────────────────────────────

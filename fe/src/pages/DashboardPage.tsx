@@ -1,3 +1,5 @@
+import { EStopButton } from '@/components/common/EStopButton';
+
 export default function DashboardPage() {
   return (
     <div className="w-full h-full flex flex-col gap-4">
@@ -13,10 +15,8 @@ export default function DashboardPage() {
             <option>LLM: 7B (Local)</option>
             <option>LLM: 14B (GalaxyBook)</option>
           </select>
-          {/* E-Stop 버튼 */}
-          <button className="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-6 rounded-lg transition-colors">
-            E-STOP
-          </button>
+          {/* E-Stop 버튼 — 실제 API 연결됨 */}
+          <EStopButton />
         </div>
       </header>
 
@@ -67,3 +67,4 @@ export default function DashboardPage() {
     </div>
   );
 }
+
