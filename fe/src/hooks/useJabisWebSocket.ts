@@ -17,6 +17,7 @@ import { useEffect, useRef, useCallback } from 'react';
 import { useSystemStore } from '@/stores/useSystemStore';
 import { useRobotStore } from '@/stores/useRobotStore';
 import { usePerceptionStore } from '@/stores/usePerceptionStore';
+import { useActionStore } from '@/stores/useActionStore';
 import { snakeToCamel } from '@/utils/caseConverter';
 import type {
   JointState,
@@ -25,6 +26,7 @@ import type {
   PostureState,
   DrowsinessState,
 } from '@/types/robot';
+import type { PendingAction, LogEntry } from '@/stores/useActionStore';
 
 // ─── WebSocket 메시지 타입 ───────────────────
 
@@ -106,6 +108,9 @@ export function useJabisWebSocket() {
   const setPosture = usePerceptionStore((s) => s.setPosture);
   const setDrowsiness = usePerceptionStore((s) => s.setDrowsiness);
 
+  const addPendingAction = useActionStore((s) => s.addPendingAction);
+  const addLog = useActionStore((s) => s.addLog);
+
   // ── Refs (컴포넌트 리렌더링과 무관한 값 유지) ──
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectAttemptRef = useRef(0);
@@ -174,6 +179,27 @@ export function useJabisWebSocket() {
             break;
           }
 
+          // 액션 승인 요청 (로봇이 "이거 해도 돼?" 라고 물어봄)
+          case 'action_request': {
+            const d = msg.data as PendingAction;
+            addPendingAction({ ...d, requestedAt: Date.now() });
+            addLog({
+              level: 'ai',
+              message: `[승인 요청] ${d.action}${d.targetObject ? ` → ${d.targetObject}` : ''}`,
+            });
+            break;
+          }
+
+          // 시스템 로그 (백엔드에서 보내는 로그 메시지)
+          case 'log': {
+            const d = msg.data as { level?: LogEntry['level']; message?: string };
+            addLog({
+              level: d.level ?? 'info',
+              message: d.message ?? JSON.stringify(msg.data),
+            });
+            break;
+          }
+
           default:
             if (import.meta.env.DEV) {
               console.log('[WS] 알 수 없는 메시지:', msg.type, msg.data);
@@ -194,6 +220,8 @@ export function useJabisWebSocket() {
       setPosture,
       setDrowsiness,
       setHeartbeat,
+      addPendingAction,
+      addLog,
     ],
   );
 
