@@ -1,0 +1,109 @@
+// ──────────────────────────────────────────────
+// GNB (Global Navigation Bar) — 상단 글로벌 네비게이션
+//
+// 기존 사이드바(아이콘만) 대비 텍스트 포함 가로 탭 방식으로
+// affordance(클릭 유도성)를 높인 네비게이션 바
+// ──────────────────────────────────────────────
+
+import { NavLink } from 'react-router-dom';
+import { Monitor, Boxes, BarChart3 } from 'lucide-react';
+import { EStopButton } from './EStopButton';
+import { ConnectionStatus } from '../dashboard/ConnectionStatus';
+import { useRobotStore } from '@/stores/useRobotStore';
+import { setRobotMode } from '@/api/robot';
+import type { RobotMode } from '@/types/robot';
+
+/** 네비게이션 탭 정의 */
+const NAV_ITEMS = [
+  { to: '/', label: '대시보드', icon: Monitor },
+  { to: '/objects', label: '오브젝트', icon: Boxes },
+  { to: '/report', label: '리포트', icon: BarChart3 },
+] as const;
+
+/** 모드 정의 */
+const MODE_OPTIONS: { value: RobotMode; label: string }[] = [
+  { value: 'idle', label: '대기' },
+  { value: 'focus', label: '집중' },
+  { value: 'movie', label: '영화' },
+  { value: 'game', label: '게임' },
+  { value: 'outing', label: '퇴근' },
+];
+
+export function GNB() {
+  const currentMode = useRobotStore((s) => s.mode);
+  const storeSetMode = useRobotStore((s) => s.setMode);
+
+  const handleModeChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const newMode = e.target.value as RobotMode;
+    storeSetMode(newMode); // 낙관적 업데이트
+    try {
+      await setRobotMode(newMode);
+    } catch {
+      storeSetMode(currentMode); // 실패 시 롤백
+    }
+  };
+
+  return (
+    <header className="w-full bg-zinc-900 border-b border-zinc-800 px-4 shrink-0">
+      <div className="flex items-center justify-between h-14">
+        {/* ── 좌측: 로고 + 탭 ── */}
+        <div className="flex items-center gap-6">
+          {/* 로고 */}
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 bg-zinc-800 rounded-lg flex items-center justify-center font-bold text-white text-sm">
+              로고위치
+            </div>
+            <span className="text-sm font-semibold text-zinc-200 tracking-tight">
+              Jabis
+            </span>
+          </div>
+
+          {/* 구분선 */}
+          <div className="w-px h-6 bg-zinc-700" />
+
+          {/* 네비게이션 탭 */}
+          <nav className="flex items-center gap-1">
+            {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={to === '/'}
+                className={({ isActive }) =>
+                  `flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${isActive
+                    ? 'bg-zinc-800 text-white'
+                    : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50'
+                  }`
+                }
+              >
+                <Icon size={16} />
+                <span>{label}</span>
+              </NavLink>
+            ))}
+          </nav>
+        </div>
+
+        {/* ── 우측: 모드 + LLM 선택 + 연결 상태 + E-Stop ── */}
+        <div className="flex items-center gap-3">
+          <ConnectionStatus />
+          {/* 모드 드롭다운 */}
+          <select
+            value={currentMode}
+            onChange={handleModeChange}
+            className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs outline-none text-zinc-300 cursor-pointer"
+          >
+            {MODE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                모드: {opt.label}
+              </option>
+            ))}
+          </select>
+          <select className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs outline-none text-zinc-300 cursor-pointer">
+            <option>LLM: 7B (Local)</option>
+            <option>LLM: 14B (GalaxyBook)</option>
+          </select>
+          <EStopButton />
+        </div>
+      </div>
+    </header>
+  );
+}
