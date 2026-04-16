@@ -1,12 +1,12 @@
 {
   "_comment": "Leader rest pose 템플릿. capture_rest_pose.sh leader 로 덮어쓰세요.",
   "pose": {
-    "shoulder_pan.pos": 1.231,
-    "shoulder_lift.pos": -102.901,
-    "elbow_flex.pos": 91.033,
-    "wrist_flex.pos": 75.604,
-    "wrist_roll.pos": 4.879,
-    "gripper.pos": 1.469
+    "shoulder_pan.pos": -91.956,
+    "shoulder_lift.pos": -103.165,
+    "elbow_flex.pos": 91.385,
+    "wrist_flex.pos": 80.0,
+    "wrist_roll.pos": 85.934,
+    "gripper.pos": 1.624
   },
   "jitter_deg": 0.0,
   "wiggle_amplitude_deg": 2.0,

@@ -49,6 +49,11 @@ source "$RECORD_ENV"
 set +a
 
 export HF_LEROBOT_CALIBRATION="${HF_LEROBOT_CALIBRATION:-$DEFAULT_CALIBRATION_DIR}"
+REALSENSE_ZMQ_PORT="${REALSENSE_ZMQ_PORT:-5555}"
+REALSENSE_ZMQ_CAMERA_NAME="${REALSENSE_ZMQ_CAMERA_NAME:-front}"
+SIDE_ZMQ_PORT="${SIDE_ZMQ_PORT:-5556}"
+SIDE_ZMQ_CAMERA_NAME="${SIDE_ZMQ_CAMERA_NAME:-side}"
+ZMQ_WAIT_TIMEOUT_S="${ZMQ_WAIT_TIMEOUT_S:-8}"
 
 resolve_dataset_dir() {
   if [[ -n "${DATASET_ROOT:-}" ]]; then
@@ -91,8 +96,37 @@ goto_rest() {
     --follower-rest-pose "$FOLLOWER_REST_POSE"
 }
 
+wait_for_zmq_stream() {
+  local port="$1"
+  local camera_name="$2"
+  uv run python scripts/lerobot/wait_for_zmq_stream.py \
+    --server-address "127.0.0.1" \
+    --port "$port" \
+    --camera-name "$camera_name" \
+    --timeout-s "$ZMQ_WAIT_TIMEOUT_S"
+}
+
+wait_for_robot_cameras() {
+  if [[ "${ROBOT_CAMERAS:-}" != *"type: zmq"* ]]; then
+    return
+  fi
+
+  echo "[info] ZMQ 카메라 스트림 준비 대기 중..."
+  if [[ "${ROBOT_CAMERAS:-}" == *"camera_name: \"${REALSENSE_ZMQ_CAMERA_NAME}\""* ]]; then
+    wait_for_zmq_stream "$REALSENSE_ZMQ_PORT" "$REALSENSE_ZMQ_CAMERA_NAME"
+  fi
+  if [[ "${ROBOT_CAMERAS:-}" == *"camera_name: \"${SIDE_ZMQ_CAMERA_NAME}\""* ]]; then
+    wait_for_zmq_stream "$SIDE_ZMQ_PORT" "$SIDE_ZMQ_CAMERA_NAME"
+  fi
+}
+
 : "${EPISODE_REMINDER_INTERVAL_S:=5}"
 : "${EPISODE_WARN_AFTER_S:=20}"
+
+CMD_PID=""
+TIMER_PID=""
+LOG_DIR=""
+LOG_PIPE=""
 
 episode_timer() {
   local start_ts=$SECONDS
@@ -116,6 +150,37 @@ episode_timer() {
 }
 
 FINAL_PARK_DONE=false
+stop_timer() {
+  if [[ -n "$TIMER_PID" ]] && kill -0 "$TIMER_PID" 2>/dev/null; then
+    kill "$TIMER_PID" 2>/dev/null || true
+    wait "$TIMER_PID" 2>/dev/null || true
+  fi
+  TIMER_PID=""
+}
+
+cleanup_logs() {
+  if [[ -n "$LOG_DIR" ]] && [[ -d "$LOG_DIR" ]]; then
+    rm -rf "$LOG_DIR"
+  fi
+  LOG_DIR=""
+  LOG_PIPE=""
+}
+
+abort_now() {
+  echo
+  echo "[abort] Ctrl+C 감지. 현재 episode 는 저장하지 않고 즉시 종료합니다."
+  echo "[abort] 빠른 중단 모드라 final park 는 건너뜁니다. 필요하면 수동으로 goto_rest.py --mode=park 를 실행하세요."
+  FINAL_PARK_DONE=true
+  stop_timer
+  if [[ -n "$CMD_PID" ]] && kill -0 "$CMD_PID" 2>/dev/null; then
+    kill "$CMD_PID" 2>/dev/null || true
+    wait "$CMD_PID" 2>/dev/null || true
+  fi
+  CMD_PID=""
+  cleanup_logs
+  exit 130
+}
+
 final_park() {
   if [[ "$FINAL_PARK_DONE" == "true" ]]; then
     return
@@ -125,7 +190,8 @@ final_park() {
   echo "=== Final park ==="
   goto_rest park || echo "[warn] final park 실패 (무시하고 종료)"
 }
-trap final_park EXIT INT TERM
+trap final_park EXIT
+trap abort_now INT TERM
 
 BASE_CMD=(
   uv
@@ -162,6 +228,8 @@ fi
 echo
 echo "=== Initial prep (wiggle + goto rest) ==="
 goto_rest prep
+echo "[prep] 초기 rest 이동 완료. 이제 바로 첫 episode 를 시작할 수 있습니다."
+wait_for_robot_cameras
 
 for ((i=1; i<=NUM_EPISODES; i++)); do
   echo
@@ -183,12 +251,12 @@ for ((i=1; i<=NUM_EPISODES; i++)); do
   printf ' %q' "${CMD[@]}"
   printf '\n'
   set +e
-  log_dir="$(mktemp -d)"
-  log_pipe="$log_dir/record.pipe"
-  mkfifo "$log_pipe"
-  "${CMD[@]}" >"$log_pipe" 2>&1 &
-  cmd_pid=$!
-  timer_pid=""
+  LOG_DIR="$(mktemp -d)"
+  LOG_PIPE="$LOG_DIR/record.pipe"
+  mkfifo "$LOG_PIPE"
+  "${CMD[@]}" >"$LOG_PIPE" 2>&1 &
+  CMD_PID=$!
+  TIMER_PID=""
   while IFS= read -r line; do
     printf '%s\n' "$line"
     if [[ "$line" == *"Recording episode "* ]]; then
@@ -197,19 +265,17 @@ for ((i=1; i<=NUM_EPISODES; i++)); do
       echo "=== 실제 기록 시작 ==="
       echo "==================================="
       echo
-      if [[ -z "$timer_pid" ]]; then
+      if [[ -z "$TIMER_PID" ]]; then
         episode_timer &
-        timer_pid=$!
+        TIMER_PID=$!
       fi
     fi
-  done <"$log_pipe"
-  wait "$cmd_pid"
+  done <"$LOG_PIPE"
+  wait "$CMD_PID"
   cmd_status=$?
-  if [[ -n "$timer_pid" ]] && kill -0 "$timer_pid" 2>/dev/null; then
-    kill "$timer_pid" 2>/dev/null || true
-    wait "$timer_pid" 2>/dev/null || true
-  fi
-  rm -rf "$log_dir"
+  CMD_PID=""
+  stop_timer
+  cleanup_logs
   set -e
   if [[ $cmd_status -ne 0 ]]; then
     echo "[warn] lerobot-record 종료 코드 != 0, 루프 중단"
@@ -218,7 +284,9 @@ for ((i=1; i<=NUM_EPISODES; i++)); do
 
   if [[ $i -lt $NUM_EPISODES ]]; then
     echo "--- prep (next episode) ---"
+    echo "[info] → 로 저장된 episode 이후 rest 자세로 복귀한 뒤 다음 episode 를 시작합니다."
     goto_rest prep
+    echo "[prep] 다음 episode 준비 완료"
   fi
 done
 

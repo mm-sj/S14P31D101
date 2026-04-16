@@ -8,6 +8,12 @@
 1. `lerobot-record` 로 1개 이상 episode 기록
 2. `lerobot-replay` 로 방금 기록한 episode 재생 확인
 
+추가로 학습을 바로 이어서 하고 싶다면 아래 스크립트를 씁니다.
+
+```bash
+./scripts/lerobot/train_pen.sh
+```
+
 ## 1. 전제
 
 - 리더암 1대, 팔로워암 1대
@@ -203,20 +209,23 @@ START_PREVIEW=false ./scripts/lerobot/record_with_preview.sh
 `lerobot-record` 는 실행 중 전역 키 입력을 받습니다. 터미널/Rerun 어느 창에 포커스가 있어도 동작합니다.
 
 - **`→` 오른쪽 화살표**: 현재 episode 를 즉시 저장하고 리셋 단계로 넘어감. 리셋 시간(`RESET_TIME_S`) 후 다음 episode 시작.
-- **`←` 왼쪽 화살표**: 현재 episode 를 **버리고** 같은 episode 를 다시 녹화.
+- **`←` 왼쪽 화살표**: 현재 episode 를 **버리고** 같은 episode 를 다시 녹화. 이 동작은 `lerobot-record` 내부 재시작이라, wrapper 레벨의 rest prep 은 다시 돌지 않습니다.
 - **`ESC`**: 전체 세션 중단. 이미 저장된 episode 는 보존됨.
+
+`→` 이후에는 현재 `lerobot-record` 호출이 끝난 뒤, `record_pen.sh` 가 **rest prep** 을 한 번 더 실행하고 다음 episode 로 넘어갑니다.
 
 ### 6-2. Ctrl+C 의 함정
 
-Ctrl+C 는 프로세스 강제 종료입니다.
+Ctrl+C 는 **빠른 강제 종료**입니다.
 
 - **현재 녹화 중이던 episode 는 디스크에 안 쓰이고 날아갑니다.**
 - 이미 `→` 로 저장을 찍은 이전 episode 는 남습니다.
 - 한 번도 `→` 를 안 눌렀다면 `data/`, `videos/` 는 비어 있는 상태입니다.
+- 현재는 Ctrl+C 시 **즉시 중단**을 우선해서 `final park` 를 건너뜁니다.
 
 종료는 가능하면 `→` (1개 저장) 또는 `ESC` (세션 종료) 로 하세요.
 
-Ctrl+C 로 세션이 끊겨도 `record_pen.sh` 는 종료 직전에 **final park** (rest 자세 복귀) 를 한 번 시도합니다. 다만 lerobot-record 내부 상태에 따라 실패할 수 있으니, 수동으로 아래를 한 번 더 돌려도 됩니다.
+Ctrl+C 뒤에 rest 자세로 되돌리고 싶으면 수동으로 아래를 한 번 더 돌리면 됩니다.
 
 ```bash
 uv run python scripts/lerobot/goto_rest.py \
