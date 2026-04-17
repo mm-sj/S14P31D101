@@ -70,7 +70,7 @@ def main() -> None:
         print("저장된 프레임이 없습니다.")
         return
 
-    detector = YoloDetector(deproject_fn=deproject_pixel_to_point)
+    detector = YoloDetector(confidence=0.25, deproject_fn=deproject_pixel_to_point)
 
     print(f"intrinsics: fx={intrinsics.fx:.2f} fy={intrinsics.fy:.2f} "
           f"ppx={intrinsics.ppx:.2f} ppy={intrinsics.ppy:.2f}")

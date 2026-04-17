@@ -8,6 +8,12 @@
 1. `lerobot-record` 로 1개 이상 episode 기록
 2. `lerobot-replay` 로 방금 기록한 episode 재생 확인
 
+추가로 학습을 바로 이어서 하고 싶다면 아래 스크립트를 씁니다.
+
+```bash
+./scripts/lerobot/train_pen.sh
+```
+
 ## 1. 전제
 
 - 리더암 1대, 팔로워암 1대
@@ -46,6 +52,8 @@ teleop 자체가 아직 안 됐다면 먼저 [10_LeRobot_브링업.md](/home/gun
   - 책상 위 볼펜과 팔 전체가 보이는 각도
 - `side`
   - 그리퍼 근처 접근이 보이는 측면 각도
+
+같은 카메라를 **record와 미리보기에서 동시에** 써야 하면, RealSense는 relay가 필요합니다. 기본 RealSense SDK 장치는 exclusive lock 이라 `lerobot-record` 와 별도 viewer 가 같은 장치를 동시에 직접 열 수 없습니다.
 
 처음에는 아래 조건으로 고정합니다.
 
@@ -120,6 +128,50 @@ CAMERA_MODE=front_side
 - `PUSH_TO_HUB=false`
   - 이번 단계에서는 Hub 업로드 안 함
 
+### 4-3. 같은 PC에서 RealSense 를 보면서 수집하기
+
+RealSense 를 학습 데이터에도 넣고, 동시에 네가 같은 영상을 보면서 teleop 하려면 아래처럼 구성합니다.
+
+1. RealSense relay 실행
+
+```bash
+./scripts/lerobot/run_realsense_relay.sh
+```
+
+2. 별도 미리보기 창 실행
+
+```bash
+./scripts/lerobot/preview_front.sh
+```
+
+3. `teleop.env` 의 `ROBOT_CAMERAS` 를 ZMQ consumer 기준으로 설정
+
+```dotenv
+ROBOT_CAMERAS='{ front: {type: zmq, server_address: "127.0.0.1", port: 5555, camera_name: "front", width: 640, height: 480, fps: 15}, side: {type: opencv, index_or_path: "/dev/video0", width: 640, height: 480, fps: 30, fourcc: "MJPG", backend: 200}}'
+```
+
+이 구조에서는:
+
+- `realsense_relay.py` 가 RealSense 장치를 **유일하게** 엽니다.
+- `preview_front.sh` 는 같은 ZMQ 스트림을 구독해서 보여줍니다.
+- `record_pen.sh` / `run_teleop.sh` 도 같은 ZMQ 스트림을 camera input 으로 사용합니다.
+
+즉 사람과 LeRobot 이 같은 front 영상을 보게 됩니다.
+
+매번 relay 와 preview 를 따로 올리기 불편하면 아래 래퍼를 써도 됩니다.
+
+```bash
+./scripts/lerobot/record_with_preview.sh
+```
+
+- 내부적으로 `run_realsense_relay.sh` -> `preview_front.sh` -> `record_pen.sh` 순서로 자동 실행합니다.
+- 종료하면 preview 와 relay 도 같이 정리합니다.
+- preview 없이 기록만 하고 싶으면:
+
+```bash
+START_PREVIEW=false ./scripts/lerobot/record_with_preview.sh
+```
+
 ## 5. 성공 기준
 
 이번 태스크에서 성공 episode는 아래 3개를 모두 만족해야 합니다.
@@ -157,18 +209,30 @@ CAMERA_MODE=front_side
 `lerobot-record` 는 실행 중 전역 키 입력을 받습니다. 터미널/Rerun 어느 창에 포커스가 있어도 동작합니다.
 
 - **`→` 오른쪽 화살표**: 현재 episode 를 즉시 저장하고 리셋 단계로 넘어감. 리셋 시간(`RESET_TIME_S`) 후 다음 episode 시작.
-- **`←` 왼쪽 화살표**: 현재 episode 를 **버리고** 같은 episode 를 다시 녹화.
+- **`←` 왼쪽 화살표**: 현재 episode 를 **버리고** 같은 episode 를 다시 녹화. 이 동작은 `lerobot-record` 내부 재시작이라, wrapper 레벨의 rest prep 은 다시 돌지 않습니다.
 - **`ESC`**: 전체 세션 중단. 이미 저장된 episode 는 보존됨.
+
+`→` 이후에는 현재 `lerobot-record` 호출이 끝난 뒤, `record_pen.sh` 가 **rest prep** 을 한 번 더 실행하고 다음 episode 로 넘어갑니다.
 
 ### 6-2. Ctrl+C 의 함정
 
-Ctrl+C 는 프로세스 강제 종료입니다.
+Ctrl+C 는 **빠른 강제 종료**입니다.
 
 - **현재 녹화 중이던 episode 는 디스크에 안 쓰이고 날아갑니다.**
 - 이미 `→` 로 저장을 찍은 이전 episode 는 남습니다.
 - 한 번도 `→` 를 안 눌렀다면 `data/`, `videos/` 는 비어 있는 상태입니다.
+- 현재는 Ctrl+C 시 **즉시 중단**을 우선해서 `final park` 를 건너뜁니다.
 
 종료는 가능하면 `→` (1개 저장) 또는 `ESC` (세션 종료) 로 하세요.
+
+Ctrl+C 뒤에 rest 자세로 되돌리고 싶으면 수동으로 아래를 한 번 더 돌리면 됩니다.
+
+```bash
+uv run python scripts/lerobot/goto_rest.py \
+  --mode=park \
+  --leader-rest-pose config/lerobot/leader_rest_pose.json \
+  --follower-rest-pose config/lerobot/follower_rest_pose.json
+```
 
 저장 여부 확인:
 
@@ -187,11 +251,82 @@ LeRobot 은 같은 `DATASET_REPO_ID` 에 대해 폴더가 이미 있으면 `File
 RECORD_CLEAN=true ./scripts/lerobot/record_pen.sh
 ```
 
-`RECORD_CLEAN=true` 는 실행 전에 기존 `~/.cache/huggingface/lerobot/<DATASET_REPO_ID>` 폴더를 **그대로 삭제**합니다.
+`RECORD_CLEAN=true` 는 실행 전에 기존 데이터셋 경로를 **그대로 삭제**합니다.
+
+- `DATASET_ROOT` 가 비어 있으면 `~/.cache/huggingface/lerobot/<DATASET_REPO_ID>`
+- `DATASET_ROOT` 를 지정했으면 그 경로 자체
 
 **경고**: 실제 수집 중인 데이터셋에는 절대 쓰지 마세요. 누적된 episode 전부 날아갑니다. **테스트 전용** 옵션입니다.
 
-### 6-4. 이어붙이기 (누적 수집)
+### 6-4. 에피소드별 rest 자세 자동 리셋
+
+`record_pen.sh` 는 내부적으로 각 에피소드를 **별도 lerobot-record 호출** 로 돌리고, 호출 사이에 `goto_rest.py` 를 실행해서 leader + follower 양쪽을 저장된 rest 자세로 복귀시킵니다.
+
+흐름:
+
+```
+[Episode i]
+  1. wrist_roll 을 좌우로 ±N° wiggle (~2s)  ← 사람이 leader 를 쥐고 있었으면 손 떼라는 신호
+  2. settle 대기 (~1s)
+  3. leader + follower 를 rest 자세로 선형 보간 이동 (~3s)
+  4. lerobot-record --num_episodes=1 ... 실행 (30s 녹화)
+```
+
+#### 1회 세팅: leader / follower rest 자세 캡처
+
+처음 한 번은 leader 와 follower 의 rest 자세를 **각각 따로** 저장해야 합니다.
+
+```bash
+./scripts/lerobot/capture_rest_pose.sh leader
+./scripts/lerobot/capture_rest_pose.sh follower
+```
+
+- `leader`:
+  - leader 암을 원하는 rest 자세로 손으로 잡고 ENTER
+  - `config/lerobot/leader_rest_pose.json` 생성
+- `follower`:
+  - teleop 등으로 follower 를 원하는 rest 자세에 맞춘 뒤 ENTER
+  - `config/lerobot/follower_rest_pose.json` 생성
+
+leader/follower calibration 이 다를 수 있으므로, 두 팔의 rest pose 는 같은 숫자를 공유하지 않고 각자 따로 저장합니다.
+
+저장된 파일 예시:
+
+```json
+{
+  "pose": {"shoulder_pan.pos": 0.5, "shoulder_lift.pos": -12.3, "...": "..."},
+  "jitter_deg": 2.0,
+  "wiggle_amplitude_deg": 5.0,
+  "wiggle_duration_s": 2.0,
+  "move_duration_s": 3.0,
+  "settle_wait_s": 1.0
+}
+```
+
+#### 고정 vs 살짝 변동
+
+- `jitter_deg: 0.0` → 모든 에피소드가 **완전히 같은** 시작 자세. 데이터 50개 미만일 때 권장.
+- `jitter_deg: 2.0` → 에피소드마다 각 joint 에 ±2° 균등분포 랜덤 offset. 수백 에피소드 이상일 때 일반화에 유리. gripper 는 jitter 대상에서 제외. leader/follower 에 같은 joint offset 을 적용하되, 각자 별도 rest pose 기준으로 이동합니다.
+
+먼저 `0.0` 으로 baseline 을 찍고, 필요할 때 올리는 걸 권장합니다.
+
+#### 안전 주의
+
+- wiggle 이 시작되는 순간 leader torque 가 잠깐 켜집니다. 사람이 leader 를 꽉 쥐고 있으면 모터가 저항에 걸립니다. wiggle 감지 즉시 손을 떼고 한 발 물러나세요.
+- 보간 이동 3 초 동안 leader + follower 양쪽이 동시에 **각자의 rest 자세**로 움직입니다. workspace 에 장애물 (도구, 박스, 팔꿈치) 이 없는지 확인한 뒤 실행하세요.
+- 종료 직후 `goto_rest.py --mode=park` 가 자동 실행되므로, 세션 끝난 직후에도 팔은 rest 자세로 복귀합니다.
+
+#### 튜닝
+
+| 항목 | 기본 | 언제 올릴까 |
+|---|---|---|
+| `wiggle_amplitude_deg` | 5 | 신호가 약하다 싶으면 8~10 |
+| `move_duration_s` | 3 | rest 와 현재 자세 거리가 멀어 빠르게 움직이면 ↑ |
+| `settle_wait_s` | 1 | 사람 반응 시간 더 필요하면 ↑ |
+
+현재 구현은 선형 보간 대신 **ease-in-out 보간**과 30Hz 업데이트를 사용해, 연결 직후 갑자기 "툭" 치듯 움직이는 느낌을 줄였습니다. 또한 torque ON 직후 현재 자세를 goal 로 한 번 더 써서 초기 스냅을 완화합니다.
+
+### 6-5. 이어붙이기 (누적 수집)
 
 한 번에 50개 다 못 채우거나 날짜를 나눠서 수집하고 싶을 때는 `RESUME` 을 씁니다.
 
