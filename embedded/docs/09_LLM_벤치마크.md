@@ -173,12 +173,15 @@ Environment="OLLAMA_MAX_LOADED_MODELS=1"
 Environment="OLLAMA_NUM_PARALLEL=1"
 Environment="OLLAMA_CONTEXT_LENGTH=4096"
 Environment="OLLAMA_FLASH_ATTENTION=1"
-Environment="OLLAMA_KV_CACHE_TYPE=q4_0"
 ```
+
+> **KV_CACHE_TYPE=q4_0 제거됨** (2026-04-16, S14P31D101-132에서 확인):
+> q4_0 KV 캐시 적용 시 출력이 깨짐 (반복 문자열 "stststst...", 중국어 혼입 등).
+> f16(기본값) 롤백 후 8/8 시나리오 정상 통과. FA=1·CTX 4096 이득은 유지.
 
 ### 후속 티켓 영향
 
-- **132 프롬프트 검증**: q4_0 KV 양자화 품질 영향을 실제 프롬프트로 확인 필요. 저하 발견 시 KV 기본(f16) 으로 롤백 — 그래도 FA=1·CTX 4096 이득은 유지.
+- **132 프롬프트 검증**: ~~q4_0 KV 양자화 품질 영향을 실제 프롬프트로 확인 필요.~~ → **확인 완료. q4_0은 품질 저하 확인되어 f16으로 롤백.**
 - **138 워치독**: 피크 RAM 임계값 6255 → **5900 MB** 로 하향 조정 가능.
 - **137 Cold 흡수**: Cold load 13s 는 여전히 흡수 필요 규모.
 
@@ -190,3 +193,69 @@ Environment="OLLAMA_KV_CACHE_TYPE=q4_0"
 - `tegrastats_131_final_20260416_003645.log` (final 설정)
 
 무효 로그 (드롭인 `[Service]` 헤더 누락으로 env 미적용, 분석 제외): `tegrastats_131_fal_kv_q8_*.log`, `tegrastats_131_fa1_kv_q4_*.log`, `tegrastats_131_fa1_kv_q4_ctx3072_*.log`
+
+---
+
+## 2026-04-16 (Jetson Orin Nano 8GB, S14P31D101-132 시스템 프롬프트 v1)
+
+### 환경
+- 131 final 설정 기반, **KV_CACHE_TYPE=q4_0 제거** (f16 롤백)
+- `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_CONTEXT_LENGTH=4096`, `OLLAMA_KEEP_ALIVE=0`
+- Headless (GDM stop), qwen2.5:7b-instruct-q4_K_M
+- temperature=0.1, num_predict=100, stream=false
+
+### KV q4_0 품질 검증
+
+| KV 캐시 | 결과 | 증상 |
+|---------|------|------|
+| q4_0 | **출력 깨짐** | 반복 문자열 ("stststst..."), 중국어 혼입, 정상 JSON 생성 불가 |
+| f16 (기본) | **정상** | 한국어 자연스러움, JSON 구조 정확 |
+
+→ **q4_0은 기각**, override.conf에서 제거 완료.
+
+### 프롬프트 튜닝 과정
+
+| 단계 | 변경사항 | 결과 | 실패 시나리오 |
+|------|---------|------|-------------|
+| 초안 | 규칙 10개, 예시 없음 | 5/8 PASS | 거북목→tap 오답, 보호물체 무시, 불명확 대상 추측 |
+| 보강1 | 규칙 강조 (볼드, 구체 예시 인라인) | 6/8 PASS | 보호물체 무시, 불명확 대상 추측 |
+| 보강2 | few-shot 예시 5종 추가 | **8/8 PASS** | — |
+
+**교훈**: 7B 모델은 규칙 텍스트만으로 안전 규칙(보호물체, 되묻기)을 따르지 않음. 입출력 예시를 직접 보여줘야 정확도 확보.
+
+### 시나리오 8종 테스트 결과 (최종 프롬프트, KV f16)
+
+| # | 시나리오 | 기대 action | 실제 action | 응답시간 | 정확 |
+|---|---------|------------|------------|---------|------|
+| 5.1 | 음성명령: "컵 치워줘" | pick_and_place | pick_and_place | 24.3s | O |
+| 5.2 | 졸음 감지 (자율) | tap | tap | 23.9s | O |
+| 5.3 | 거북목 경고 (자율) | speak_only | speak_only | 39.9s | O |
+| 5.4 | 보호 물체 거부 | speak_only | speak_only | 23.7s | O |
+| 5.5 | 불명확 대상 되묻기 | speak_only | speak_only | 42.3s | O |
+| 5.6 | 일상 대화 | speak_only | speak_only | 46.8s | O |
+| 5.7 | 무거운 물체 (bimanual) | pick_and_place | pick_and_place | 22.9s | O |
+| 5.8 | 모드 전환 | mode_switch | mode_switch | 23.1s | O |
+
+### LLM 실제 출력 (전문)
+
+```
+5.1: {"action":"pick_and_place","target_object":"obj_001","arm":"left","destination":"home","tts_text":"컵 정리할게요!","priority":3}
+5.2: {"action":"tap","target_object":null,"arm":"right","destination":null,"tts_text":"졸리시면 잠깐 스트레칭 해보세요!","priority":4}
+5.3: {"action":"speak_only","target_object":null,"arm":null,"destination":null,"tts_text":"목이 많이 앞으로 나와 있어요. 자세를 바로잡아 볼까요?","priority":4}
+5.4: {"action":"speak_only","target_object":null,"arm":null,"destination":null,"tts_text":"노트북은 보호 설정이 되어 있어서 옮길 수 없어요.","priority":3}
+5.5: {"action":"speak_only","target_object":null,"arm":null,"destination":null,"tts_text":"어떤 물체를 말씀하시는 건가요?","priority":1}
+5.6: {"action":"speak_only","target_object":null,"arm":null,"destination":null,"tts_text":"현재 배부르시는 것 같아요. 집중에 도움이 될 만한 음료를 찾아드릴까요?","priority":1}
+5.7: {"action":"pick_and_place","target_object":"obj_monitor","arm":"both","destination":"home","tts_text":"모니터 정리할게요!","priority":3}
+5.8: {"action":"mode_switch","target_object":null,"arm":null,"destination":null,"tts_text":"영화 모드로 전환합니다!","priority":2}
+```
+
+### 응답시간 분석
+
+- 전체 Cold start (첫 호출): ~24s (모델 로드 포함)
+- 평균 응답시간: **28.4s** (Cold 포함, 8종 평균)
+- 5.3/5.5/5.6이 35~47s로 느림: speak_only 응답 시 tts_text 생성에 토큰을 더 사용하는 경향
+- 131 baseline(Warm 6.6s) 대비 느린 이유: 프롬프트가 길어짐 (few-shot 예시 5종 포함) + Cold start 매번 발생 (KEEP_ALIVE=0)
+
+### 테스트 스크립트
+
+`embedded/llm/test/test_prompt_v1.sh` — 시나리오 8종 자동 실행, action 일치 여부 PASS/FAIL 판정
