@@ -1,0 +1,24 @@
+{
+  "name": "s14p31d101",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "prepare": "node -e \"try{require('husky')}catch(e){}\""
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://lab.ssafy.com/s14-final/S14P31D101.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "husky": "^9.1.7"
+  }
+}
