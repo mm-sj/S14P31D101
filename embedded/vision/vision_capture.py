@@ -89,7 +89,7 @@ def capture(num_frames: int = 10) -> None:
 
             # 미리보기
             depth_colormap = cv2.applyColorMap(
-                cv2.convertScaleAbs(depth_array, alpha=0.03),
+                cv2.convertScaleAbs(depth_array, alpha=0.15),
                 cv2.COLORMAP_JET,
             )
             preview = np.hstack((color_image, depth_colormap))
