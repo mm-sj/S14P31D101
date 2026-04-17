@@ -32,6 +32,16 @@ SIDE_PREVIEW_PID=""
 echo "[5/5] ZMQ 스트림 상태 확인"
 echo
 
+ALL_CAMERA_CONFIGS=""
+if [[ -n "${ARM_COUNT:-}" ]]; then
+  for ((i=1; i<=ARM_COUNT; i++)); do
+    camera_var="ARM_${i}_ROBOT_CAMERAS"
+    pair_cameras="${!camera_var:-}"
+    [[ -n "$pair_cameras" ]] && ALL_CAMERA_CONFIGS+="$pair_cameras "
+  done
+fi
+[[ -n "${ROBOT_CAMERAS:-}" ]] && ALL_CAMERA_CONFIGS+="${ROBOT_CAMERAS} "
+
 if [[ "$START_PREVIEW" == "true" ]]; then
   echo "[mode] 미리보기 모드"
   echo "- front/side relay를 확인하고 필요하면 자동으로 시작합니다."
@@ -44,8 +54,9 @@ else
 fi
 echo
 
-if [[ "${ROBOT_CAMERAS:-}" != *"type: zmq"* ]]; then
-  echo "ROBOT_CAMERAS 에 ZMQ 카메라 설정이 없습니다."
+if [[ "$ALL_CAMERA_CONFIGS" != *"type: zmq"* ]]; then
+  echo "ZMQ 카메라 설정이 없습니다."
+  echo "- ROBOT_CAMERAS 또는 ARM_N_ROBOT_CAMERAS 에 type: zmq 가 있어야 합니다."
   exit 0
 fi
 
@@ -61,7 +72,7 @@ trap cleanup EXIT INT TERM
 
 camera_enabled() {
   local camera_name="$1"
-  [[ "${ROBOT_CAMERAS:-}" == *"camera_name: \"${camera_name}\""* ]]
+  [[ "$ALL_CAMERA_CONFIGS" == *"camera_name: \"${camera_name}\""* ]]
 }
 
 wait_for_stream() {
