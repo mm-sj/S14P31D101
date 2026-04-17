@@ -18,17 +18,17 @@ def _mp3_to_pcm(mp3_path: Path) -> tuple[np.ndarray, int]:
         [
             "ffmpeg", "-i", str(mp3_path),
             "-f", "s16le", "-acodec", "pcm_s16le",
-            "-ar", "48000", "-ac", "1",
+            "-ar", "48000", "-ac", "2",
             "-loglevel", "error",
             "pipe:1",
         ],
         capture_output=True,
     )
-    samples = np.frombuffer(result.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+    samples = np.frombuffer(result.stdout,dtype=np.int16).astype(np.float32).reshape(-1, 2) / 32768.0
     return samples, 48000
 
 
-DEVICE = 0  # Jabra SPEAK 410 USB
+DEVICE = 24  # Jabra SPEAK 410 USB
 
 
 def play_file(path: Path) -> None:
