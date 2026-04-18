@@ -11,8 +11,8 @@ import hashlib
 import time
 from pathlib import Path
 
-from tts.engine import synthesize_to_file
-from tts.pre_response import all_messages
+from tts.engine.engine import synthesize_to_file
+from tts.engine.pre_response import all_messages
 
 CACHE_DIR = Path(__file__).parent / "cache"
 

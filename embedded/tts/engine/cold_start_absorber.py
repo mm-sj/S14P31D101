@@ -15,9 +15,9 @@ from pathlib import Path
 
 import httpx
 
-from tts.engine import synthesize_to_file
-from tts.player import play_file_async
-from tts.pre_response import pick_pre_response_cached
+from tts.engine.engine import synthesize_to_file
+from tts.engine.player import play_file_async
+from tts.engine.pre_response import pick_pre_response_cached
 
 
 async def send_to_reason(payload: dict, host: str = "192.168.10.2") -> dict:
