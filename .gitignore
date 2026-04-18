@@ -472,3 +472,5 @@ calibration_data/
 embedded/scripts/_kws_samples/
 
 # End of https://www.toptal.com/developers/gitignore/api/windows,macos,linux,node,visualstudiocode,python
+!embedded/tts/models/
+!embedded/tts/models/**
