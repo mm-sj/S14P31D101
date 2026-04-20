@@ -40,6 +40,12 @@ CLASSES = [
 
 STAGES = ["bg", "solo", "real"]
 
+STAGE_GUIDE = {
+    "bg": "배경만 (물체 없이 빈 책상)",
+    "solo": "물체 단독 (간단한 배경)",
+    "real": "실전 배치 (책상 위 여러 물체와 함께)",
+}
+
 if platform.system() == "Windows":
     FONT_PATH = "C:/Windows/Fonts/malgun.ttf"
 else:
@@ -145,14 +151,17 @@ def collect(class_name: str, stage: str = "solo", count: int = 50) -> None:
                 cv2.COLORMAP_JET,
             )
             preview = np.hstack((color_image, depth_colormap))
-            cv2.putText(
+            status = f"클래스: {current_class}    단계: {current_stage}    저장: {saved}  (권장 {count})"
+            preview = put_korean(preview, status, (10, 8), color=(0, 255, 0), size=20)
+            preview = put_korean(
+                preview, STAGE_GUIDE[current_stage], (10, 38), color=(0, 255, 255), size=18
+            )
+            preview = put_korean(
                 preview,
-                f"[{current_class}/{current_stage}] saved={saved} (target {count}) | Enter/n/c/q",
-                (10, 30),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.6,
-                (0, 255, 0),
-                2,
+                "Enter=캡처   n=다음 stage   c=다음 class   q=종료",
+                (10, preview.shape[0] - 28),
+                color=(220, 220, 220),
+                size=18,
             )
             cv2.imshow("Data Collection", preview)
 
