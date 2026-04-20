@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import platform
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -70,16 +71,25 @@ def put_korean(
     return cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR)
 
 
-def collect(class_name: str, count: int = 50) -> None:
+def build_filename(class_name: str, stage: str, idx: int, ext: str = ".jpg") -> str:
+    """YOLO 수집용 파일명: {class}_{stage}_{idx:03d}_{YYYYMMDD_HHMMSS}{ext}"""
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return f"{class_name}_{stage}_{idx:03d}_{ts}{ext}"
+
+
+def count_existing(class_name: str, stage: str) -> int:
+    """해당 class+stage의 기존 저장 수."""
+    return len(list(IMAGES_DIR.glob(f"{class_name}_{stage}_*.jpg")))
+
+
+def collect(class_name: str, stage: str = "solo", count: int = 50) -> None:
     import cv2
     import pyrealsense2 as rs
 
-    # 저장 디렉토리
-    images_dir = DATASET_DIR / "images" / class_name
-    images_dir.mkdir(parents=True, exist_ok=True)
+    IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+    LABELS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # 기존 파일 수 확인 (이어서 수집 가능)
-    existing = len(list(images_dir.glob("*.jpg")))
+    existing = count_existing(class_name, stage)
     if existing > 0:
         print(f"기존 {existing}장 발견 → {existing}번부터 이어서 수집")
 
@@ -94,7 +104,7 @@ def collect(class_name: str, count: int = 50) -> None:
 
     saved = existing
     target = existing + count
-    print(f"\n[{class_name}] {count}장 수집 시작 (Enter: 캡처 | q: 종료)\n")
+    print(f"\n[{class_name}/{stage}] {count}장 수집 시작 (Enter: 캡처 | q: 종료)\n")
 
     try:
         while saved < target:
@@ -117,7 +127,7 @@ def collect(class_name: str, count: int = 50) -> None:
             preview = np.hstack((color_image, depth_colormap))
             cv2.putText(
                 preview,
-                f"[{class_name}] {saved - existing}/{count} | Enter: capture | q: quit",
+                f"[{class_name}/{stage}] {saved - existing}/{count} | Enter: capture | q: quit",
                 (10, 30),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.6,
@@ -130,8 +140,8 @@ def collect(class_name: str, count: int = 50) -> None:
             if key == ord("q"):
                 break
             elif key == 13:  # Enter
-                filename = f"{class_name}_{saved:04d}.jpg"
-                cv2.imwrite(str(images_dir / filename), color_image)
+                filename = build_filename(class_name, stage, saved)
+                cv2.imwrite(str(IMAGES_DIR / filename), color_image)
                 saved += 1
                 print(f"  [{saved - existing}/{count}] {filename}")
 
@@ -140,13 +150,14 @@ def collect(class_name: str, count: int = 50) -> None:
         cv2.destroyAllWindows()
 
     total = saved - existing
-    print(f"\n완료: {class_name} {total}장 저장 → {images_dir}")
-    print(f"  전체 누적: {saved}장")
+    print(f"\n완료: {class_name}/{stage} {total}장 저장 → {IMAGES_DIR}")
+    print(f"  해당 class/stage 누적: {saved}장")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="YOLO 파인튜닝용 데이터 수집")
-    parser.add_argument("--class", dest="class_name", required=True, help="수집할 클래스명 (예: stapler)")
+    parser.add_argument("--class", dest="class_name", required=True, choices=CLASSES, help="수집할 클래스명")
+    parser.add_argument("--stage", default="solo", choices=STAGES, help="수집 단계 (기본: solo)")
     parser.add_argument("--count", type=int, default=50, help="수집할 장수 (기본: 50)")
     args = parser.parse_args()
-    collect(class_name=args.class_name, count=args.count)
+    collect(class_name=args.class_name, stage=args.stage, count=args.count)
