@@ -126,9 +126,17 @@ run_one() {
   mkdir -p "$calibration_dir"
   target_fpath="$calibration_dir/${arm_id}.json"
 
-  echo "[info] pair=${PAIR_NUM} role=${role} id=${arm_id} port=${port}"
-  echo "[info] calibration root: $CALIBRATION_ROOT"
-  echo "[info] target file: $target_fpath"
+  echo
+  echo "┌─────────────────────────────────────────────────────────────"
+  if [[ "$role" == "follower" ]]; then
+    echo "│  ▶ 캘리브레이션 대상: pair ${PAIR_NUM}  /  FOLLOWER (로봇팔)"
+  else
+    echo "│  ▶ 캘리브레이션 대상: pair ${PAIR_NUM}  /  LEADER (조작팔)"
+  fi
+  echo "│     id   = ${arm_id}"
+  echo "│     port = ${port}"
+  echo "│     file = ${target_fpath}"
+  echo "└─────────────────────────────────────────────────────────────"
   echo
 
   if [[ -f "$target_fpath" ]]; then
