@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import sounddevice as sd
 
-MODEL_DIR = Path("tts/models/openwakeword")
+MODEL_DIR = Path("voice/models/openwakeword")
 JARVIS_MODEL = MODEL_DIR / "jarvis_ko.onnx"
 MELSPEC_MODEL = MODEL_DIR / "melspectrogram.onnx"
 EMBEDDING_MODEL = MODEL_DIR / "embedding_model.onnx"

@@ -443,16 +443,17 @@ BE에서 2호기로 REST API 호출로 전달한다.
 ### 5.3 1호기 → 2호기 (센서/인식 방향)
 
 > BE를 거치지 않는 직접 통신 (LAN)
+> **(업데이트)** 실시간 저지연 처리를 위해 기존 REST API(`POST`) 방식에서 **WebSocket (`type` 기반 라우팅)** 방식으로 아키텍처가 전면 업그레이드되었습니다.
 
-| 1호기 데이터 | 전송 방식 | 설명 |
-|-------------|-----------|------|
-| STT 결과 | `POST /robot/stt-result` | 음성 → 텍스트 변환 결과 |
-| 물체 감지 | `POST /robot/perception` | YOLO 감지 물체 목록 + 좌표 |
-| 사람 접근 알림 | `POST /robot/perception` | 거리별 proximity_alert |
-| 자세/졸음 트리거 | `POST /robot/trigger` | 거북목, 졸음, 자리비움 등 |
-| E-Stop (음성) | `POST /robot/e-stop` | "멈춰" 키워드 감지 시 |
-| E-Stop 복귀 (음성) | `POST /robot/e-stop/resume` | "복귀" 키워드 감지 시 |
-| 스캔 응답 | `POST /robot/scan-result` | 2호기 요청에 대한 스캔 결과 |
+| 1호기 데이터 | 전송 방식 (WebSocket `type`) | 설명 |
+|-------------|----------------------------|------|
+| STT 결과 | `"type": "stt_command"` | 음성 → 텍스트 변환 결과 |
+| 물체 감지 | `"type": "perception"` | YOLO 감지 물체 목록 + 3D 좌표 스냅샷 |
+| 사람 접근 알림 | `"type": "proximity_alert"` | 거리별 사람 접근 여부 알림 |
+| 자세/졸음 트리거 | `"type": "trigger"` | 거북목, 졸음, 자리비움 등 위험 자세 감지 |
+| E-Stop (음성) | `"type": "e_stop"` | "멈춰" 긴급 키워드 감지 시 즉달 |
+| E-Stop 복귀 (음성) | `"type": "e_stop_resume"` | "복귀해" 키워드 감지 시 전송 |
+| 스캔 응답 | `"type": "scan_result"` | 2호기 탐색 요청에 대한 스캔 결과 |
 
 ---
 
