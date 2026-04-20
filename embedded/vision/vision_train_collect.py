@@ -89,25 +89,29 @@ def collect(class_name: str, stage: str = "solo", count: int = 50) -> None:
     IMAGES_DIR.mkdir(parents=True, exist_ok=True)
     LABELS_DIR.mkdir(parents=True, exist_ok=True)
 
-    existing = count_existing(class_name, stage)
-    if existing > 0:
-        print(f"기존 {existing}장 발견 → {existing}번부터 이어서 수집")
-
     # 카메라 설정
     pipeline = rs.pipeline()
     config = rs.config()
     config.enable_stream(rs.stream.color, 640, 480, rs.format.bgr8, 30)
     config.enable_stream(rs.stream.depth, 640, 480, rs.format.z16, 30)
 
-    profile = pipeline.start(config)
+    pipeline.start(config)
     align = rs.align(rs.stream.color)
 
-    saved = existing
-    target = existing + count
-    print(f"\n[{class_name}/{stage}] {count}장 수집 시작 (Enter: 캡처 | q: 종료)\n")
+    cls_idx = CLASSES.index(class_name)
+    stg_idx = STAGES.index(stage)
+    current_class = CLASSES[cls_idx]
+    current_stage = STAGES[stg_idx]
+    saved = count_existing(current_class, current_stage)
+    session_captured = 0
+
+    print(
+        f"\n수집 시작 | Enter: 캡처 | n: 다음 stage | c: 다음 class | q: 종료\n"
+        f"시작: [{current_class}/{current_stage}] 누적 {saved}장 (권장 {count}장)\n"
+    )
 
     try:
-        while saved < target:
+        while True:
             frames = pipeline.wait_for_frames()
             aligned = align.process(frames)
 
@@ -127,7 +131,7 @@ def collect(class_name: str, stage: str = "solo", count: int = 50) -> None:
             preview = np.hstack((color_image, depth_colormap))
             cv2.putText(
                 preview,
-                f"[{class_name}/{stage}] {saved - existing}/{count} | Enter: capture | q: quit",
+                f"[{current_class}/{current_stage}] saved={saved} (target {count}) | Enter/n/c/q",
                 (10, 30),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.6,
@@ -139,19 +143,28 @@ def collect(class_name: str, stage: str = "solo", count: int = 50) -> None:
             key = cv2.waitKey(1) & 0xFF
             if key == ord("q"):
                 break
+            elif key == ord("n"):
+                stg_idx = (stg_idx + 1) % len(STAGES)
+                current_stage = STAGES[stg_idx]
+                saved = count_existing(current_class, current_stage)
+                print(f"→ stage: {current_stage} (누적 {saved}장)")
+            elif key == ord("c"):
+                cls_idx = (cls_idx + 1) % len(CLASSES)
+                current_class = CLASSES[cls_idx]
+                saved = count_existing(current_class, current_stage)
+                print(f"→ class: {current_class} (누적 {saved}장)")
             elif key == 13:  # Enter
-                filename = build_filename(class_name, stage, saved)
+                filename = build_filename(current_class, current_stage, saved)
                 cv2.imwrite(str(IMAGES_DIR / filename), color_image)
                 saved += 1
-                print(f"  [{saved - existing}/{count}] {filename}")
+                session_captured += 1
+                print(f"  [{current_class}/{current_stage} #{saved}] {filename}")
 
     finally:
         pipeline.stop()
         cv2.destroyAllWindows()
 
-    total = saved - existing
-    print(f"\n완료: {class_name}/{stage} {total}장 저장 → {IMAGES_DIR}")
-    print(f"  해당 class/stage 누적: {saved}장")
+    print(f"\n종료: 이번 세션에서 {session_captured}장 저장 → {IMAGES_DIR}")
 
 
 if __name__ == "__main__":
