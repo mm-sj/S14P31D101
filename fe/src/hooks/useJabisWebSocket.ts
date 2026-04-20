@@ -109,6 +109,7 @@ export function useJabisWebSocket() {
   const setDrowsiness = usePerceptionStore((s) => s.setDrowsiness);
 
   const addPendingAction = useActionStore((s) => s.addPendingAction);
+  const removePendingAction = useActionStore((s) => s.removePendingAction);
   const addLog = useActionStore((s) => s.addLog);
 
   // ── Refs (컴포넌트 리렌더링과 무관한 값 유지) ──
@@ -179,8 +180,8 @@ export function useJabisWebSocket() {
             break;
           }
 
-          // 액션 승인 요청 (로봇이 "이거 해도 돼?" 라고 물어봄)
-          case 'action_request': {
+          // 액션 진행 알림 (3초 유예, 필요 시 취소 가능)
+          case 'action_pending': {
             const d = msg.data as PendingAction;
             addPendingAction({ ...d, requestedAt: Date.now() });
             addLog({
@@ -196,6 +197,17 @@ export function useJabisWebSocket() {
             addLog({
               level: d.level ?? 'info',
               message: d.message ?? JSON.stringify(msg.data),
+            });
+            break;
+          }
+
+          // 태스크 상태 변경 → 완료/실패 시 알림 자동 제거
+          case 'task_status': {
+            const d = msg.data as { taskId: string; result?: string };
+            removePendingAction(d.taskId);
+            addLog({
+              level: 'info',
+              message: `[작업 완료] ${d.taskId}${d.result ? ` — ${d.result}` : ''}`,
             });
             break;
           }
@@ -221,6 +233,7 @@ export function useJabisWebSocket() {
       setDrowsiness,
       setHeartbeat,
       addPendingAction,
+      removePendingAction,
       addLog,
     ],
   );
