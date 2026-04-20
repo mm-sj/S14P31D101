@@ -7,15 +7,28 @@ ENV_FILE="$ROOT_DIR/config/lerobot/teleop.env"
 failures=0
 owner_tool_found=0
 
-echo "[2/4] 포트 점유 상태 확인"
+echo "[2/5] 포트 점유 상태 확인"
 echo
+
+CONFIGURED_PORTS=()
 
 if [[ -f "$ENV_FILE" ]]; then
   # shellcheck disable=SC1090
   source "$ENV_FILE"
   echo "[configured ports]"
-  echo "ROBOT_PORT=${ROBOT_PORT:-<unset>}"
-  echo "TELEOP_PORT=${TELEOP_PORT:-<unset>}"
+  if [[ -n "${ARM_COUNT:-}" ]]; then
+    for ((i=1; i<=ARM_COUNT; i++)); do
+      robot_var="ARM_${i}_ROBOT_PORT"
+      teleop_var="ARM_${i}_TELEOP_PORT"
+      echo "${robot_var}=${!robot_var:-<unset>}"
+      echo "${teleop_var}=${!teleop_var:-<unset>}"
+      CONFIGURED_PORTS+=("${!robot_var:-}" "${!teleop_var:-}")
+    done
+  else
+    echo "ROBOT_PORT=${ROBOT_PORT:-<unset>}"
+    echo "TELEOP_PORT=${TELEOP_PORT:-<unset>}"
+    CONFIGURED_PORTS+=("${ROBOT_PORT:-}" "${TELEOP_PORT:-}")
+  fi
   echo
 fi
 
@@ -81,11 +94,7 @@ if [[ "$owner_tool_found" -eq 0 ]]; then
 fi
 
 if [[ -f "$ENV_FILE" ]]; then
-  if [[ -z "${ROBOT_PORT:-}" || -z "${TELEOP_PORT:-}" ]]; then
-    failures=$((failures + 1))
-  fi
-
-  for required_port in "${ROBOT_PORT:-}" "${TELEOP_PORT:-}"; do
+  for required_port in "${CONFIGURED_PORTS[@]}"; do
     [[ -z "$required_port" ]] && continue
     if [[ ! -e "$required_port" ]]; then
       failures=$((failures + 1))
@@ -93,6 +102,18 @@ if [[ -f "$ENV_FILE" ]]; then
       failures=$((failures + 1))
     fi
   done
+
+  if [[ -n "${ARM_COUNT:-}" ]]; then
+    for ((i=1; i<=ARM_COUNT; i++)); do
+      robot_var="ARM_${i}_ROBOT_PORT"
+      teleop_var="ARM_${i}_TELEOP_PORT"
+      [[ -z "${!robot_var:-}" ]] && failures=$((failures + 1))
+      [[ -z "${!teleop_var:-}" ]] && failures=$((failures + 1))
+    done
+  else
+    [[ -z "${ROBOT_PORT:-}" ]] && failures=$((failures + 1))
+    [[ -z "${TELEOP_PORT:-}" ]] && failures=$((failures + 1))
+  fi
 fi
 
 echo
@@ -101,19 +122,36 @@ if [[ "$failures" -eq 0 ]]; then
   echo "OK: 설정된 포트가 존재하고 현재 점유되지 않았습니다."
 else
   echo "FAIL: 포트 설정 또는 점유 상태에 문제가 있습니다."
-  [[ -z "${ROBOT_PORT:-}" ]] && echo "- ROBOT_PORT 가 설정되지 않았습니다."
-  [[ -z "${TELEOP_PORT:-}" ]] && echo "- TELEOP_PORT 가 설정되지 않았습니다."
-  if [[ -n "${ROBOT_PORT:-}" && ! -e "${ROBOT_PORT:-}" ]]; then
-    echo "- ROBOT_PORT(${ROBOT_PORT}) 장치가 없습니다."
-  fi
-  if [[ -n "${TELEOP_PORT:-}" && ! -e "${TELEOP_PORT:-}" ]]; then
-    echo "- TELEOP_PORT(${TELEOP_PORT}) 장치가 없습니다."
-  fi
-  if [[ -n "${ROBOT_PORT:-}" && -e "${ROBOT_PORT:-}" ]] && device_is_busy "${ROBOT_PORT:-}"; then
-    echo "- ROBOT_PORT(${ROBOT_PORT}) 를 다른 프로세스가 점유 중입니다."
-  fi
-  if [[ -n "${TELEOP_PORT:-}" && -e "${TELEOP_PORT:-}" ]] && device_is_busy "${TELEOP_PORT:-}"; then
-    echo "- TELEOP_PORT(${TELEOP_PORT}) 를 다른 프로세스가 점유 중입니다."
+  if [[ -n "${ARM_COUNT:-}" ]]; then
+    for ((i=1; i<=ARM_COUNT; i++)); do
+      robot_var="ARM_${i}_ROBOT_PORT"
+      teleop_var="ARM_${i}_TELEOP_PORT"
+      [[ -z "${!robot_var:-}" ]] && echo "- ${robot_var} 가 설정되지 않았습니다."
+      [[ -z "${!teleop_var:-}" ]] && echo "- ${teleop_var} 가 설정되지 않았습니다."
+      for named_port in "$robot_var" "$teleop_var"; do
+        value="${!named_port:-}"
+        [[ -z "$value" ]] && continue
+        [[ ! -e "$value" ]] && echo "- ${named_port}(${value}) 장치가 없습니다."
+        if [[ -e "$value" ]] && device_is_busy "$value"; then
+          echo "- ${named_port}(${value}) 를 다른 프로세스가 점유 중입니다."
+        fi
+      done
+    done
+  else
+    [[ -z "${ROBOT_PORT:-}" ]] && echo "- ROBOT_PORT 가 설정되지 않았습니다."
+    [[ -z "${TELEOP_PORT:-}" ]] && echo "- TELEOP_PORT 가 설정되지 않았습니다."
+    if [[ -n "${ROBOT_PORT:-}" && ! -e "${ROBOT_PORT:-}" ]]; then
+      echo "- ROBOT_PORT(${ROBOT_PORT}) 장치가 없습니다."
+    fi
+    if [[ -n "${TELEOP_PORT:-}" && ! -e "${TELEOP_PORT:-}" ]]; then
+      echo "- TELEOP_PORT(${TELEOP_PORT}) 장치가 없습니다."
+    fi
+    if [[ -n "${ROBOT_PORT:-}" && -e "${ROBOT_PORT:-}" ]] && device_is_busy "${ROBOT_PORT:-}"; then
+      echo "- ROBOT_PORT(${ROBOT_PORT}) 를 다른 프로세스가 점유 중입니다."
+    fi
+    if [[ -n "${TELEOP_PORT:-}" && -e "${TELEOP_PORT:-}" ]] && device_is_busy "${TELEOP_PORT:-}"; then
+      echo "- TELEOP_PORT(${TELEOP_PORT}) 를 다른 프로세스가 점유 중입니다."
+    fi
   fi
 fi
 

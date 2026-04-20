@@ -1,8 +1,8 @@
 """선응답 재생 벤치마크 — 캐시 로드 → 재생 완료까지 시간 측정."""
 
 import time
-from tts.pre_response import pick_pre_response_cached
-from tts.player import play_file
+from tts.engine.pre_response import pick_pre_response_cached
+from tts.engine.player import play_file
 
 CATEGORIES = ["default", "greeting", "action"]
 ROUNDS = 2

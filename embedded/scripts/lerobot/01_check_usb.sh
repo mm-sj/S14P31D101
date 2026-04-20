@@ -6,7 +6,7 @@ serial_found=0
 camera_found=0
 failures=0
 
-echo "[1/4] 기본 USB / 권한 상태 확인"
+echo "[1/5] 기본 USB / 권한 상태 확인"
 echo
 
 echo "[groups]"

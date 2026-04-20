@@ -3,16 +3,9 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
 
 from lerobot.motors import Motor, MotorNormMode
 from lerobot.motors.feetech import FeetechMotorsBus
-
-
-@dataclass
-class ArmPorts:
-    robot_port: str
-    teleop_port: str
 
 
 def make_bus(port: str) -> FeetechMotorsBus:
@@ -48,9 +41,17 @@ def check_arm(label: str, port: str) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--robot-port", required=True)
-    parser.add_argument("--teleop-port", required=True)
+    parser.add_argument("--robot-port")
+    parser.add_argument("--teleop-port")
+    parser.add_argument("--port")
+    parser.add_argument("--label", default="arm")
     args = parser.parse_args()
+
+    if args.port:
+        return check_arm(args.label, args.port)
+
+    if not args.robot_port or not args.teleop_port:
+        parser.error("either --port or both --robot-port/--teleop-port are required")
 
     failures = 0
     failures += check_arm("follower/robot", args.robot_port)
