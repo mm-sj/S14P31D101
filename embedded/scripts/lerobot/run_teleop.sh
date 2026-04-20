@@ -34,20 +34,29 @@ SIDE_ZMQ_CAMERA_NAME="${SIDE_ZMQ_CAMERA_NAME:-side}"
 ZMQ_WAIT_TIMEOUT_S="${ZMQ_WAIT_TIMEOUT_S:-8}"
 AUTO_START_ZMQ_RELAYS="${AUTO_START_ZMQ_RELAYS:-true}"
 START_PREVIEW="${START_PREVIEW:-true}"
+PAIR_INDEX="${PAIR_INDEX:-}"
 
 FRONT_RELAY_PID=""
 SIDE_RELAY_PID=""
 FRONT_PREVIEW_PID=""
 SIDE_PREVIEW_PID=""
+PAIR_PIDS=()
 
-: "${ROBOT_TYPE:?ROBOT_TYPE is required}"
-: "${ROBOT_PORT:?ROBOT_PORT is required}"
-: "${ROBOT_ID:?ROBOT_ID is required}"
-: "${TELEOP_TYPE:?TELEOP_TYPE is required}"
-: "${TELEOP_PORT:?TELEOP_PORT is required}"
-: "${TELEOP_ID:?TELEOP_ID is required}"
+pair_var() {
+  local pair_index="$1"
+  local suffix="$2"
+  local var_name="ARM_${pair_index}_${suffix}"
+  printf '%s' "${!var_name:-}"
+}
+
+cleanup_pairs() {
+  for pid in "${PAIR_PIDS[@]:-}"; do
+    [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true
+  done
+}
 
 cleanup() {
+  cleanup_pairs
   for pid_var in FRONT_PREVIEW_PID SIDE_PREVIEW_PID FRONT_RELAY_PID SIDE_RELAY_PID; do
     pid="${!pid_var:-}"
     if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
@@ -69,7 +78,8 @@ wait_for_zmq_stream() {
 
 camera_enabled() {
   local camera_name="$1"
-  [[ "${ROBOT_CAMERAS:-}" == *"camera_name: \"${camera_name}\""* ]]
+  local all_camera_configs="$2"
+  [[ "$all_camera_configs" == *"camera_name: \"${camera_name}\""* ]]
 }
 
 ensure_relay_stream() {
@@ -136,16 +146,44 @@ ensure_process_alive() {
   fi
 }
 
-if [[ "${ROBOT_CAMERAS:-}" == *"type: zmq"* ]]; then
+SELECTED_PAIRS=()
+if [[ -n "${ARM_COUNT:-}" ]]; then
+  if [[ -n "$PAIR_INDEX" ]]; then
+    SELECTED_PAIRS+=("$PAIR_INDEX")
+  else
+    for ((i=1; i<=ARM_COUNT; i++)); do
+      SELECTED_PAIRS+=("$i")
+    done
+  fi
+else
+  : "${ROBOT_TYPE:?ROBOT_TYPE is required}"
+  : "${ROBOT_PORT:?ROBOT_PORT is required}"
+  : "${ROBOT_ID:?ROBOT_ID is required}"
+  : "${TELEOP_TYPE:?TELEOP_TYPE is required}"
+  : "${TELEOP_PORT:?TELEOP_PORT is required}"
+  : "${TELEOP_ID:?TELEOP_ID is required}"
+  SELECTED_PAIRS+=("1")
+fi
+
+ALL_CAMERA_CONFIGS=""
+for pair_num in "${SELECTED_PAIRS[@]}"; do
+  pair_cameras="$(pair_var "$pair_num" "ROBOT_CAMERAS")"
+  if [[ -z "$pair_cameras" && "$pair_num" == "1" ]]; then
+    pair_cameras="${ROBOT_CAMERAS:-}"
+  fi
+  [[ -n "$pair_cameras" ]] && ALL_CAMERA_CONFIGS+="$pair_cameras "
+done
+
+if [[ "$ALL_CAMERA_CONFIGS" == *"type: zmq"* ]]; then
   echo "[info] ZMQ 카메라 스트림 준비 대기 중..."
-  if camera_enabled "$REALSENSE_ZMQ_CAMERA_NAME"; then
+  if camera_enabled "$REALSENSE_ZMQ_CAMERA_NAME" "$ALL_CAMERA_CONFIGS"; then
     ensure_relay_stream "front" "$REALSENSE_ZMQ_PORT" "$REALSENSE_ZMQ_CAMERA_NAME"
     if [[ -n "$FRONT_RELAY_PID" ]]; then
       ensure_process_alive "$FRONT_RELAY_PID" "front relay"
     fi
     start_preview_if_needed "front" "$REALSENSE_ZMQ_PORT" "$REALSENSE_ZMQ_CAMERA_NAME"
   fi
-  if camera_enabled "$SIDE_ZMQ_CAMERA_NAME"; then
+  if camera_enabled "$SIDE_ZMQ_CAMERA_NAME" "$ALL_CAMERA_CONFIGS"; then
     ensure_relay_stream "side" "$SIDE_ZMQ_PORT" "$SIDE_ZMQ_CAMERA_NAME"
     if [[ -n "$SIDE_RELAY_PID" ]]; then
       ensure_process_alive "$SIDE_RELAY_PID" "side relay"
@@ -154,29 +192,83 @@ if [[ "${ROBOT_CAMERAS:-}" == *"type: zmq"* ]]; then
   fi
 fi
 
-CMD=(
-  uv
-  run
-  python
-  scripts/lerobot/teleoperate_with_zmq.py
-  "--robot.type=${ROBOT_TYPE}"
-  "--robot.port=${ROBOT_PORT}"
-  "--robot.id=${ROBOT_ID}"
-  "--teleop.type=${TELEOP_TYPE}"
-  "--teleop.port=${TELEOP_PORT}"
-  "--teleop.id=${TELEOP_ID}"
-)
-
-if [[ -n "${ROBOT_CAMERAS:-}" ]]; then
-  CMD+=("--robot.cameras=${ROBOT_CAMERAS}")
+if [[ "${#SELECTED_PAIRS[@]}" -gt 1 && "${DISPLAY_DATA:-false}" == "true" ]]; then
+  echo "[warn] 여러 pair를 동시에 실행할 때는 DISPLAY_DATA를 자동으로 끕니다."
+  DISPLAY_DATA=false
 fi
 
-if [[ -n "${DISPLAY_DATA:-}" ]]; then
-  CMD+=("--display_data=${DISPLAY_DATA}")
-fi
+run_pair() {
+  local pair_num="$1"
+  local robot_type robot_port robot_id teleop_type teleop_port teleop_id robot_cameras
 
-printf 'Running:'
-printf ' %q' "${CMD[@]}"
-printf '\n'
+  if [[ -n "${ARM_COUNT:-}" ]]; then
+    robot_type="$(pair_var "$pair_num" "ROBOT_TYPE")"
+    teleop_type="$(pair_var "$pair_num" "TELEOP_TYPE")"
+    robot_port="$(pair_var "$pair_num" "ROBOT_PORT")"
+    teleop_port="$(pair_var "$pair_num" "TELEOP_PORT")"
+    robot_id="$(pair_var "$pair_num" "ROBOT_ID")"
+    teleop_id="$(pair_var "$pair_num" "TELEOP_ID")"
+    robot_cameras="$(pair_var "$pair_num" "ROBOT_CAMERAS")"
 
-"${CMD[@]}"
+    robot_type="${robot_type:-so101_follower}"
+    teleop_type="${teleop_type:-so101_leader}"
+    robot_id="${robot_id:-follower_${pair_num}}"
+    teleop_id="${teleop_id:-leader_${pair_num}}"
+    [[ -z "$robot_cameras" && "$pair_num" == "1" ]] && robot_cameras="${ROBOT_CAMERAS:-}"
+  else
+    robot_type="${ROBOT_TYPE}"
+    teleop_type="${TELEOP_TYPE}"
+    robot_port="${ROBOT_PORT}"
+    teleop_port="${TELEOP_PORT}"
+    robot_id="${ROBOT_ID}"
+    teleop_id="${TELEOP_ID}"
+    robot_cameras="${ROBOT_CAMERAS:-}"
+  fi
+
+  : "${robot_type:?robot_type is required}"
+  : "${robot_port:?robot_port is required}"
+  : "${robot_id:?robot_id is required}"
+  : "${teleop_type:?teleop_type is required}"
+  : "${teleop_port:?teleop_port is required}"
+  : "${teleop_id:?teleop_id is required}"
+
+  local -a cmd=(
+    uv
+    run
+    python
+    scripts/lerobot/teleoperate_with_zmq.py
+    "--robot.type=${robot_type}"
+    "--robot.port=${robot_port}"
+    "--robot.id=${robot_id}"
+    "--teleop.type=${teleop_type}"
+    "--teleop.port=${teleop_port}"
+    "--teleop.id=${teleop_id}"
+  )
+
+  if [[ -n "$robot_cameras" ]]; then
+    cmd+=("--robot.cameras=${robot_cameras}")
+  fi
+  if [[ -n "${DISPLAY_DATA:-}" ]]; then
+    cmd+=("--display_data=${DISPLAY_DATA}")
+  fi
+
+  printf '[pair %s] Running:' "$pair_num"
+  printf ' %q' "${cmd[@]}"
+  printf '\n'
+
+  "${cmd[@]}" &
+  PAIR_PIDS+=("$!")
+}
+
+for pair_num in "${SELECTED_PAIRS[@]}"; do
+  run_pair "$pair_num"
+done
+
+status=0
+for pid in "${PAIR_PIDS[@]}"; do
+  if ! wait "$pid"; then
+    status=1
+  fi
+done
+
+exit "$status"
