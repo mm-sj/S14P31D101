@@ -471,6 +471,10 @@ calibration_data/
 # KWS test artifacts (재생성 가능)
 embedded/scripts/_kws_samples/
 
+# Vision runtime artifacts (자동 다운로드/생성)
+embedded/vision/face_landmarker.task
+embedded/vision/dataset/data.yaml
+
 # End of https://www.toptal.com/developers/gitignore/api/windows,macos,linux,node,visualstudiocode,python
 !embedded/tts/models/
 !embedded/tts/models/**

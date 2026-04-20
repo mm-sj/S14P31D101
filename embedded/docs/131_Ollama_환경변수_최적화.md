@@ -292,7 +292,7 @@ Environment="OLLAMA_KV_CACHE_TYPE=q8_0"
 
 ```bash
 git checkout -b S14P31D101-131-ollama-env-tuning
-git add embedded/llm/test/S14P31D101-131_*.md embedded/llm/test/logs/tegrastats_131_*.log embedded/docs/09_LLM_벤치마크.md
+git add embedded/docs/131_*.md embedded/llm/test/logs/tegrastats_131_*.log embedded/docs/09_LLM_벤치마크.md
 git commit -m "[S14P31D101-131] feat: Ollama 환경변수 최적화 (FA/KV/CTX/NUM_PARALLEL 튜닝)"
 ```
 
