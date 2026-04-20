@@ -156,6 +156,10 @@ def collect(class_name: str, stage: str = "solo", count: int = 50) -> None:
             elif key == 13:  # Enter
                 filename = build_filename(current_class, current_stage, saved)
                 cv2.imwrite(str(IMAGES_DIR / filename), color_image)
+                if current_stage == "bg":
+                    # 배경 이미지는 YOLO에서 빈 라벨을 negative sample로 해석
+                    label_path = LABELS_DIR / f"{Path(filename).stem}.txt"
+                    label_path.touch()
                 saved += 1
                 session_captured += 1
                 print(f"  [{current_class}/{current_stage} #{saved}] {filename}")
