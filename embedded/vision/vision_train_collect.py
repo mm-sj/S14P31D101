@@ -1,11 +1,20 @@
 """YOLO 파인튜닝용 데이터 수집 스크립트.
 
-D456 카메라로 클래스별 이미지를 수집합니다.
-미리보기 화면에서 Enter로 캡처, q로 종료.
+D456 카메라로 클래스별 이미지를 수집합니다. YOLO 표준 포맷으로 저장:
+  dataset/images/train/{class}_{stage}_{idx}_{timestamp}.jpg
+  dataset/labels/train/*.txt   (bg 단계는 빈 파일 자동 생성)
+  dataset/data.yaml            (종료 시 자동 갱신)
+
+조작키:
+  Enter  캡처
+  n      다음 stage (solo → real → bg → solo ...)
+  c      다음 class
+  q      종료
 
 사용법:
-    python -m vision.vision_collect --class stapler
-    python -m vision.vision_collect --class stapler --count 50
+    python -m vision.vision_train_collect
+    python -m vision.vision_train_collect --class cup --stage solo
+    python -m vision.vision_train_collect --count 100
 """
 
 from __future__ import annotations
@@ -200,8 +209,14 @@ def collect(class_name: str, stage: str = "solo", count: int = 50) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="YOLO 파인튜닝용 데이터 수집")
-    parser.add_argument("--class", dest="class_name", required=True, choices=CLASSES, help="수집할 클래스명")
-    parser.add_argument("--stage", default="solo", choices=STAGES, help="수집 단계 (기본: solo)")
-    parser.add_argument("--count", type=int, default=50, help="수집할 장수 (기본: 50)")
+    parser.add_argument(
+        "--class", dest="class_name", default=CLASSES[0], choices=CLASSES,
+        help=f"시작 클래스 (기본: {CLASSES[0]}). 실행 중 c로 다음 클래스 전환",
+    )
+    parser.add_argument(
+        "--stage", default="solo", choices=STAGES,
+        help="시작 단계 (기본: solo). 실행 중 n으로 다음 단계 전환",
+    )
+    parser.add_argument("--count", type=int, default=50, help="권장 수집 장수 (기본: 50)")
     args = parser.parse_args()
     collect(class_name=args.class_name, stage=args.stage, count=args.count)
