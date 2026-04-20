@@ -15,16 +15,21 @@ CONFIGURED_PORTS=()
 if [[ -f "$ENV_FILE" ]]; then
   # shellcheck disable=SC1090
   source "$ENV_FILE"
+  # shellcheck disable=SC1091
+  source "$ROOT_DIR/scripts/lerobot/common_env.sh"
+
   echo "[configured ports]"
-  if [[ -n "${ARM_COUNT:-}" ]]; then
-    for ((i=1; i<=ARM_COUNT; i++)); do
-      robot_var="ARM_${i}_ROBOT_PORT"
-      teleop_var="ARM_${i}_TELEOP_PORT"
-      echo "${robot_var}=${!robot_var:-<unset>}"
-      echo "${teleop_var}=${!teleop_var:-<unset>}"
-      CONFIGURED_PORTS+=("${!robot_var:-}" "${!teleop_var:-}")
-    done
-  else
+  while IFS= read -r side; do
+    robot_var="$(side_var_name "$side" "ROBOT_PORT")"
+    teleop_var="$(side_var_name "$side" "TELEOP_PORT")"
+    robot_port="$(side_var "$side" "ROBOT_PORT" || true)"
+    teleop_port="$(side_var "$side" "TELEOP_PORT" || true)"
+    echo "${robot_var}=${robot_port:-<unset>}"
+    echo "${teleop_var}=${teleop_port:-<unset>}"
+    CONFIGURED_PORTS+=("$robot_port" "$teleop_port")
+  done < <(arm_sides || true)
+
+  if [[ "${#CONFIGURED_PORTS[@]}" -eq 0 ]]; then
     echo "ROBOT_PORT=${ROBOT_PORT:-<unset>}"
     echo "TELEOP_PORT=${TELEOP_PORT:-<unset>}"
     CONFIGURED_PORTS+=("${ROBOT_PORT:-}" "${TELEOP_PORT:-}")
@@ -93,28 +98,14 @@ if [[ "$owner_tool_found" -eq 0 ]]; then
   exit 1
 fi
 
-if [[ -f "$ENV_FILE" ]]; then
-  for required_port in "${CONFIGURED_PORTS[@]}"; do
-    [[ -z "$required_port" ]] && continue
-    if [[ ! -e "$required_port" ]]; then
-      failures=$((failures + 1))
-    elif device_is_busy "$required_port"; then
-      failures=$((failures + 1))
-    fi
-  done
-
-  if [[ -n "${ARM_COUNT:-}" ]]; then
-    for ((i=1; i<=ARM_COUNT; i++)); do
-      robot_var="ARM_${i}_ROBOT_PORT"
-      teleop_var="ARM_${i}_TELEOP_PORT"
-      [[ -z "${!robot_var:-}" ]] && failures=$((failures + 1))
-      [[ -z "${!teleop_var:-}" ]] && failures=$((failures + 1))
-    done
-  else
-    [[ -z "${ROBOT_PORT:-}" ]] && failures=$((failures + 1))
-    [[ -z "${TELEOP_PORT:-}" ]] && failures=$((failures + 1))
+for required_port in "${CONFIGURED_PORTS[@]:-}"; do
+  [[ -z "$required_port" ]] && continue
+  if [[ ! -e "$required_port" ]]; then
+    failures=$((failures + 1))
+  elif device_is_busy "$required_port"; then
+    failures=$((failures + 1))
   fi
-fi
+done
 
 echo
 echo "[판정]"
@@ -122,36 +113,32 @@ if [[ "$failures" -eq 0 ]]; then
   echo "OK: 설정된 포트가 존재하고 현재 점유되지 않았습니다."
 else
   echo "FAIL: 포트 설정 또는 점유 상태에 문제가 있습니다."
-  if [[ -n "${ARM_COUNT:-}" ]]; then
-    for ((i=1; i<=ARM_COUNT; i++)); do
-      robot_var="ARM_${i}_ROBOT_PORT"
-      teleop_var="ARM_${i}_TELEOP_PORT"
-      [[ -z "${!robot_var:-}" ]] && echo "- ${robot_var} 가 설정되지 않았습니다."
-      [[ -z "${!teleop_var:-}" ]] && echo "- ${teleop_var} 가 설정되지 않았습니다."
-      for named_port in "$robot_var" "$teleop_var"; do
-        value="${!named_port:-}"
+  if [[ -f "$ENV_FILE" ]]; then
+    while IFS= read -r side; do
+      robot_var="$(side_var_name "$side" "ROBOT_PORT")"
+      teleop_var="$(side_var_name "$side" "TELEOP_PORT")"
+      robot_port="$(side_var "$side" "ROBOT_PORT" || true)"
+      teleop_port="$(side_var "$side" "TELEOP_PORT" || true)"
+      [[ -z "$robot_port" ]] && echo "- ${robot_var} 가 설정되지 않았습니다."
+      [[ -z "$teleop_port" ]] && echo "- ${teleop_var} 가 설정되지 않았습니다."
+
+      for named_var in "$robot_var" "$teleop_var"; do
+        value="${!named_var:-}"
+        if [[ -z "$value" ]]; then
+          legacy_side="${side}"
+          if [[ "$named_var" == "$robot_var" ]]; then
+            value="$(side_var "$legacy_side" "ROBOT_PORT" || true)"
+          else
+            value="$(side_var "$legacy_side" "TELEOP_PORT" || true)"
+          fi
+        fi
         [[ -z "$value" ]] && continue
-        [[ ! -e "$value" ]] && echo "- ${named_port}(${value}) 장치가 없습니다."
+        [[ ! -e "$value" ]] && echo "- ${named_var}(${value}) 장치가 없습니다."
         if [[ -e "$value" ]] && device_is_busy "$value"; then
-          echo "- ${named_port}(${value}) 를 다른 프로세스가 점유 중입니다."
+          echo "- ${named_var}(${value}) 를 다른 프로세스가 점유 중입니다."
         fi
       done
-    done
-  else
-    [[ -z "${ROBOT_PORT:-}" ]] && echo "- ROBOT_PORT 가 설정되지 않았습니다."
-    [[ -z "${TELEOP_PORT:-}" ]] && echo "- TELEOP_PORT 가 설정되지 않았습니다."
-    if [[ -n "${ROBOT_PORT:-}" && ! -e "${ROBOT_PORT:-}" ]]; then
-      echo "- ROBOT_PORT(${ROBOT_PORT}) 장치가 없습니다."
-    fi
-    if [[ -n "${TELEOP_PORT:-}" && ! -e "${TELEOP_PORT:-}" ]]; then
-      echo "- TELEOP_PORT(${TELEOP_PORT}) 장치가 없습니다."
-    fi
-    if [[ -n "${ROBOT_PORT:-}" && -e "${ROBOT_PORT:-}" ]] && device_is_busy "${ROBOT_PORT:-}"; then
-      echo "- ROBOT_PORT(${ROBOT_PORT}) 를 다른 프로세스가 점유 중입니다."
-    fi
-    if [[ -n "${TELEOP_PORT:-}" && -e "${TELEOP_PORT:-}" ]] && device_is_busy "${TELEOP_PORT:-}"; then
-      echo "- TELEOP_PORT(${TELEOP_PORT}) 를 다른 프로세스가 점유 중입니다."
-    fi
+    done < <(arm_sides || true)
   fi
 fi
 

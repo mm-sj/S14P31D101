@@ -11,65 +11,74 @@ cd "$ROOT_DIR"
 usage() {
   cat <<'EOF'
 사용법:
-  ./scripts/lerobot/check_gripper.sh [--pair <N|all>]
+  ./scripts/lerobot/check_gripper.sh [--side <left|right|all>]
 
 기능:
-  - 해당 pair 의 leader / follower 그리퍼 상태를 한번에 진단
+  - 해당 side 의 leader / follower 그리퍼 상태를 한번에 진단
   - 모터 EEPROM (Min/Max Position Limit, Homing_Offset, Present_Position)
   - 캘리브레이션 JSON (range_min, range_max, drive_mode, homing_offset)
   - 진단 라벨로 OK / NARROW / LOCKED 출력
 
 예시:
-  ./scripts/lerobot/check_gripper.sh --pair 1
-  ./scripts/lerobot/check_gripper.sh --pair all
+  ./scripts/lerobot/check_gripper.sh --side left
+  ./scripts/lerobot/check_gripper.sh --side all
 EOF
 }
 
-PAIR_ARG="all"
+SIDE_ARG="all"
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --pair) PAIR_ARG="${2:-all}"; shift 2 ;;
+    --side) SIDE_ARG="${2:-all}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "알 수 없는 옵션: $1"; usage; exit 1 ;;
   esac
 done
 
 if [[ ! -f "$ENV_FILE" ]]; then
-  echo "teleop 설정 파일이 없습니다: $ENV_FILE"; exit 1
+  echo "teleop 설정 파일이 없습니다: $ENV_FILE"
+  exit 1
 fi
+
 # shellcheck disable=SC1090
 source "$ENV_FILE"
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/common_env.sh"
 CALIBRATION_ROOT="${HF_LEROBOT_CALIBRATION:-$DEFAULT_CALIBRATION_ROOT}"
 
-if [[ "$PAIR_ARG" == "all" ]]; then
-  if [[ -z "${ARM_COUNT:-}" ]]; then
-    echo "ARM_COUNT 미설정. --pair 1 처럼 직접 지정하세요."; exit 1
-  fi
-  PAIRS=()
-  for ((i=1; i<=ARM_COUNT; i++)); do PAIRS+=("$i"); done
+SIDES=()
+if [[ "$SIDE_ARG" == "all" ]]; then
+  mapfile -t SIDES < <(arm_sides || true)
 else
-  IFS=',' read -ra PAIRS <<< "$PAIR_ARG"
+  if ! SIDE_ARG="$(normalize_side_strict "$SIDE_ARG")"; then
+    echo "--side 는 left|right|all 중 하나여야 합니다."
+    exit 1
+  fi
+  SIDES+=("$SIDE_ARG")
+fi
+
+if [[ "${#SIDES[@]}" -eq 0 ]]; then
+  echo "teleop.env 에서 사용할 side 를 찾지 못했습니다."
+  exit 1
 fi
 
 run_one() {
-  local pair="$1" role="$2"
-  local port_var id_var port arm_id json_path subdir
+  local side="$1"
+  local role="$2"
+  local port arm_id json_path subdir
   if [[ "$role" == "follower" ]]; then
-    port_var="ARM_${pair}_ROBOT_PORT"
-    id_var="ARM_${pair}_ROBOT_ID"
+    port="$(side_var "$side" "ROBOT_PORT" || true)"
+    arm_id="$(side_var "$side" "ROBOT_ID" || true)"
     subdir="robots/so_follower"
   else
-    port_var="ARM_${pair}_TELEOP_PORT"
-    id_var="ARM_${pair}_TELEOP_ID"
+    port="$(side_var "$side" "TELEOP_PORT" || true)"
+    arm_id="$(side_var "$side" "TELEOP_ID" || true)"
     subdir="teleoperators/so_leader"
   fi
-  port="${!port_var:-}"
-  arm_id="${!id_var:-}"
   json_path="$CALIBRATION_ROOT/$subdir/${arm_id}.json"
 
   echo
   echo "┌──────────────────────────────────────────────────────────"
-  echo "│  pair ${pair}  /  ${role^^}"
+  echo "│  ${side}  /  ${role^^}"
   echo "│    port = ${port:-<unset>}"
   echo "│    id   = ${arm_id:-<unset>}"
   echo "│    json = ${json_path}"
@@ -83,10 +92,10 @@ run_one() {
   uv run python scripts/lerobot/check_gripper.py \
     --port "$port" \
     --json "$json_path" \
-    --label "pair${pair}/${role}"
+    --label "${side}/${role}"
 }
 
-for pair in "${PAIRS[@]}"; do
-  run_one "$pair" "follower"
-  run_one "$pair" "leader"
+for side in "${SIDES[@]}"; do
+  run_one "$side" "follower"
+  run_one "$side" "leader"
 done

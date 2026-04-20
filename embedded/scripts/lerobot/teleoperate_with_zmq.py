@@ -30,7 +30,7 @@ def _patch_noninteractive_calibration(cls):
 
         raise RuntimeError(
             f"{self.id} calibration mismatch/no file 상태인데 non-interactive 실행이라 "
-            "프롬프트를 진행할 수 없습니다. 먼저 check_hw.sh 또는 calibrate_pair.sh 로 "
+            "프롬프트를 진행할 수 없습니다. 먼저 check_hw.sh 또는 calibrate_side.sh 로 "
             "calibration을 맞춘 뒤 다시 시도하세요."
         )
 

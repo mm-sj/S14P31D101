@@ -5,4 +5,4 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-PAIR_INDEX=1 "$ROOT_DIR/scripts/lerobot/run_teleop.sh"
+ARM_SIDE=left "$ROOT_DIR/scripts/lerobot/run_teleop.sh"
