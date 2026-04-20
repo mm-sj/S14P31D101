@@ -82,6 +82,22 @@ def count_existing(class_name: str, stage: str) -> int:
     return len(list(IMAGES_DIR.glob(f"{class_name}_{stage}_*.jpg")))
 
 
+def write_data_yaml() -> Path:
+    """dataset/data.yaml 생성. 상대경로라 폴더 이동해도 안전."""
+    yaml_path = DATASET_DIR / "data.yaml"
+    lines = [
+        "path: .",
+        "train: images/train",
+        "val: images/val",
+        "",
+        "names:",
+    ]
+    for i, name in enumerate(CLASSES):
+        lines.append(f"  {i}: {name}")
+    yaml_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return yaml_path
+
+
 def collect(class_name: str, stage: str = "solo", count: int = 50) -> None:
     import cv2
     import pyrealsense2 as rs
@@ -168,7 +184,9 @@ def collect(class_name: str, stage: str = "solo", count: int = 50) -> None:
         pipeline.stop()
         cv2.destroyAllWindows()
 
+    yaml_path = write_data_yaml()
     print(f"\n종료: 이번 세션에서 {session_captured}장 저장 → {IMAGES_DIR}")
+    print(f"data.yaml 갱신: {yaml_path}")
 
 
 if __name__ == "__main__":
