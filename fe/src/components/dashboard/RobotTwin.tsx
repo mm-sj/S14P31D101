@@ -1,0 +1,112 @@
+// ──────────────────────────────────────────────
+// RobotTwin — 3D 디지털 트윈 뷰어 파트 (한 팔 기준)
+//
+// 🔰 이 컴포넌트는 단일 urdf 모델을 렌더링하고, 특정 팔(Zustand의 left/right)
+// 상태에 실시간으로 매핑해줍니다. 양팔을 원하면 두 개를 렌더링하면 됩니다.
+// ──────────────────────────────────────────────
+
+import { useEffect, useState } from 'react';
+import { useFrame } from '@react-three/fiber';
+import { useRobotStore } from '@/stores/useRobotStore';
+import URDFLoader from 'urdf-loader';
+
+interface RobotTwinProps {
+  /** 어느 쪽 팔 상태를 연동할지 ('left' | 'right') */
+  side: 'left' | 'right';
+  /** R3F 모델 렌더링 위치 */
+  position?: [number, number, number];
+  /** R3F 모델 초기 회전 */
+  rotation?: [number, number, number];
+}
+
+let lutCache: any = null;
+
+export function RobotTwin({ side, position, rotation }: RobotTwinProps) {
+  const [robot, setRobot] = useState<any>(null);
+
+  useEffect(() => {
+    // 1. LUT(룩업 테이블) 최초 한 번 로드
+    if (!lutCache) {
+      fetch('/models/robot/pincopen_lookup_table.json')
+        .then((res) => res.json())
+        .then((data) => {
+          lutCache = data.table;
+        })
+        .catch((err) => console.error('LUT 로딩 실패:', err));
+    }
+
+    // 2. URDF 로드
+    const loader = new URDFLoader();
+    loader.load('/models/robot/so101_pincopen_gripper.urdf', (r: any) => {
+      r.traverse((c: any) => {
+        if (c.isMesh) {
+          c.castShadow = true;
+          c.receiveShadow = true;
+        }
+      });
+      // URDF의 기본 좌표축 변환 (ROS의 Z-up을 Three.js의 Y-up으로 맞춤)
+      r.rotation.x = -Math.PI / 2;
+      setRobot(r);
+    });
+  }, []);
+
+  useFrame(() => {
+    if (!robot || !lutCache) return;
+
+    // 1. 실시간 로봇 상태 꺼내기
+    const state = useRobotStore.getState().jointState;
+    if (!state[side]) return;
+
+    const angles = state[side].angles;
+    const gripperPct = state[side].gripper;
+
+    // 2. 1~5축 매핑
+    const jointNames = ['shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll'];
+    jointNames.forEach((name, idx) => {
+      if (robot.joints[name]) {
+        robot.joints[name].setJointValue(angles[idx]);
+      }
+    });
+
+    // 3. PincOpen 6축 링키지 매핑 (LUT 사용)
+    // 0~1 pct를 0~130도로 변환 (pincopen_digital_twin_guide.md 명세 참고)
+    const motorAngleDeg = gripperPct * 130;
+    
+    const clamped = Math.max(
+      lutCache[0].motor_deg,
+      Math.min(lutCache[lutCache.length - 1].motor_deg, motorAngleDeg)
+    );
+    
+    let mapped = lutCache[lutCache.length - 1].joint_angles;
+
+    // 보간(Interpolation) 연산
+    for (let i = 1; i < lutCache.length; i++) {
+      if (clamped <= lutCache[i].motor_deg) {
+        const t = (clamped - lutCache[i - 1].motor_deg) / (lutCache[i].motor_deg - lutCache[i - 1].motor_deg);
+        const a = lutCache[i - 1].joint_angles;
+        const b = lutCache[i].joint_angles;
+        mapped = {
+          left_proximal: a.left_proximal + t * (b.left_proximal - a.left_proximal),
+          left_distal: a.left_distal + t * (b.left_distal - a.left_distal),
+          right_proximal: a.right_proximal + t * (b.right_proximal - a.right_proximal),
+          right_distal: a.right_distal + t * (b.right_distal - a.right_distal),
+        };
+        break;
+      }
+    }
+
+    // PincOpen URDF 내의 좌우/프록시멀/디스탈 revolute 조인트에 일괄 적용
+    if (robot.joints['left_proximal']) robot.joints['left_proximal'].setJointValue(mapped.left_proximal);
+    if (robot.joints['left_distal']) robot.joints['left_distal'].setJointValue(mapped.left_distal);
+    if (robot.joints['right_proximal']) robot.joints['right_proximal'].setJointValue(mapped.right_proximal);
+    if (robot.joints['right_distal']) robot.joints['right_distal'].setJointValue(mapped.right_distal);
+  });
+
+  if (!robot) return null;
+
+  return (
+    <group position={position} rotation={rotation}>
+      <primitive object={robot} />
+    </group>
+  );
+}

@@ -120,11 +120,33 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
-    }
+    /* Firefox용 스크롤바 얇게 지정 */
+    scrollbar-width: thin;
+    scrollbar-color: #52525b transparent; /* zinc-600 */
+  }
   body {
     @apply bg-background text-foreground;
-    }
+  }
   html {
     @apply font-sans;
-    }
+  }
+
+  /* 글로벌 커스텀 스크롤바 (Webkit) */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: #3f3f46; /* zinc-700 */
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: #52525b; /* zinc-600 */
+  }
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
 }
