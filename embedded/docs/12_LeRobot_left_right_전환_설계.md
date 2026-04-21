@@ -1,5 +1,24 @@
 # LeRobot left/right 전환 및 scripts 정리 설계
 
+## 현재 상태
+
+2026-04-21 기준으로 left/right 전환의 핵심 마이그레이션은 적용됐습니다.
+
+- env canonical: `ARM_SIDES`, `ARM_LEFT_*`, `ARM_RIGHT_*`
+- calibration canonical:
+  - `follower_left.json`
+  - `follower_right.json`
+  - `leader_left.json`
+  - `leader_right.json`
+- 과거 잔재 `left_follower/right_follower`, `left_leader/right_leader` 는 제거됨
+- legacy canonical이었던 `follower_1/2`, `leader_1/2`, `my_follower`, `my_leader` 도 shared calibration 기준으로 제거됨
+- `calibrate_pair.sh` wrapper 제거
+- `common_env.sh` 의 `ARM_COUNT`, `ARM_1_*`, `ARM_2_*` fallback 제거
+- `embedded/calibration/lerobot/backups/` 는 운영 백업이므로 유지
+
+즉 이 문서의 초반부는 "왜 전환이 필요했는가"를 설명하는 설계 기록이고,
+현재 실제 운영 기준은 이미 left/right canonical 상태입니다.
+
 ## 배경
 
 현재 LeRobot 운영 스크립트는 사람의 개념과 코드의 개념이 섞여 있습니다.
