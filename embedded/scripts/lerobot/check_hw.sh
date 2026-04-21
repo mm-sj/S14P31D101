@@ -3,10 +3,51 @@
 set -uo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ENV_FILE="$ROOT_DIR/config/lerobot/teleop.env"
 cd "$ROOT_DIR"
+
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/common_env.sh"
 
 RESULTS=()
 HAS_FAILURE=0
+CONFIGURED_SIDES=()
+
+refresh_side_config() {
+  CONFIGURED_SIDES=()
+  if [[ -f "$ENV_FILE" ]]; then
+    # shellcheck disable=SC1090
+    source "$ENV_FILE"
+    mapfile -t CONFIGURED_SIDES < <(arm_sides || true)
+  fi
+}
+
+sides_for_prompt() {
+  if [[ "${#CONFIGURED_SIDES[@]}" -gt 0 ]]; then
+    printf '%s\n' "${CONFIGURED_SIDES[@]}"
+    return 0
+  fi
+  printf 'left\nright\n'
+}
+
+parse_side_input_list() {
+  local raw="$1"
+  local -a out=()
+  local token side
+
+  if [[ "$raw" == "all" || "$raw" == "ALL" ]]; then
+    mapfile -t out < <(sides_for_prompt)
+  else
+    IFS=',' read -r -a tokens <<< "$raw"
+    for token in "${tokens[@]}"; do
+      token="$(echo "$token" | xargs)"
+      side="$(normalize_side_input "$token" 2>/dev/null)" || return 1
+      out+=("$side")
+    done
+  fi
+
+  printf '%s\n' "${out[@]}"
+}
 
 run_check() {
   local name="$1"
@@ -93,12 +134,15 @@ run_optional_motor_registration() {
 }
 
 run_optional_recalibration() {
-  local recalibrate_answer pair_num mode force_answer
+  local recalibrate_answer side_input mode force_answer
+  local -a side_list=()
+
+  refresh_side_config
 
   echo "==============================="
   echo "  선택: 재캘리브레이션"
   echo "==============================="
-  echo "04 단계에서 pair/포트를 확인했다면, teleop 확인 전에 원하는 pair만 다시 calibration 할 수 있습니다."
+  echo "04 단계에서 side/포트를 확인했다면, teleop 확인 전에 원하는 side만 다시 calibration 할 수 있습니다."
   read -r -p "지금 재캘리브레이션을 진행할까요? [y/N]: " recalibrate_answer
   if [[ "$recalibrate_answer" != "y" && "$recalibrate_answer" != "Y" ]]; then
     RESULTS+=("SKIP 재캘리브레이션")
@@ -106,27 +150,18 @@ run_optional_recalibration() {
     return 0
   fi
 
-  local -a pair_list=()
   while true; do
-    read -r -p "어떤 pair를 재캘리브레이션할까요? (예: 1 / 1,2 / all / 종료: s): " pair_num
-    if [[ "$pair_num" == "s" || "$pair_num" == "S" ]]; then
+    read -r -p "어떤 side를 재캘리브레이션할까요? (예: left / left,right / all / 종료: s): " side_input
+    if [[ "$side_input" == "s" || "$side_input" == "S" ]]; then
       RESULTS+=("OK   재캘리브레이션(선택 수행)")
       echo
       return 0
     fi
-    if [[ "$pair_num" == "all" || "$pair_num" == "ALL" ]]; then
-      if [[ -z "${ARM_COUNT:-}" ]]; then
-        echo "ARM_COUNT 미설정. 숫자로 지정해주세요."
-        continue
-      fi
-      for ((i=1; i<=ARM_COUNT; i++)); do pair_list+=("$i"); done
-      break
+
+    if mapfile -t side_list < <(parse_side_input_list "$side_input" 2>/dev/null); then
+      [[ "${#side_list[@]}" -gt 0 ]] && break
     fi
-    if [[ "$pair_num" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]]; then
-      IFS=',' read -ra pair_list <<< "$pair_num"
-      break
-    fi
-    echo "예: 1 / 1,2 / all / s 중 하나를 입력하세요."
+    echo "예: left / right / left,right / all / s 중 하나를 입력하세요."
   done
 
   while true; do
@@ -148,22 +183,22 @@ run_optional_recalibration() {
 
   read -r -p "기존 calibration 파일을 백업 후 강제로 새로 수행할까요? [y/N]: " force_answer
 
-  for pair in "${pair_list[@]}"; do
+  for side in "${side_list[@]}"; do
     echo
     echo "▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓"
     case "$mode" in
-      l) echo "▓  >>> 캘리브레이션 시작: pair ${pair} / LEADER 만 <<<" ;;
-      f) echo "▓  >>> 캘리브레이션 시작: pair ${pair} / FOLLOWER 만 <<<" ;;
-      b) echo "▓  >>> 캘리브레이션 시작: pair ${pair} / LEADER + FOLLOWER <<<" ;;
+      l) echo "▓  >>> 캘리브레이션 시작: ${side} / LEADER 만 <<<" ;;
+      f) echo "▓  >>> 캘리브레이션 시작: ${side} / FOLLOWER 만 <<<" ;;
+      b) echo "▓  >>> 캘리브레이션 시작: ${side} / LEADER + FOLLOWER <<<" ;;
     esac
     echo "▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓"
     echo
 
-    local -a cmd=(bash "$ROOT_DIR/scripts/lerobot/calibrate_pair.sh")
+    local -a cmd=(bash "$ROOT_DIR/scripts/lerobot/calibrate_side.sh")
     if [[ "$force_answer" == "y" || "$force_answer" == "Y" ]]; then
       cmd+=(--force)
     fi
-    cmd+=(--pair "$pair")
+    cmd+=(--side "$side")
     case "$mode" in
       l) cmd+=(--leader) ;;
       f) cmd+=(--follower) ;;
@@ -175,9 +210,9 @@ run_optional_recalibration() {
     printf '\n\n'
 
     if "${cmd[@]}"; then
-      RESULTS+=("OK   재캘리브레이션 pair ${pair}/${mode}")
+      RESULTS+=("OK   재캘리브레이션 ${side}/${mode}")
     else
-      RESULTS+=("FAIL 재캘리브레이션 pair ${pair}/${mode}")
+      RESULTS+=("FAIL 재캘리브레이션 ${side}/${mode}")
       HAS_FAILURE=1
     fi
   done
@@ -205,6 +240,93 @@ run_release_torque() {
   fi
   echo
 }
+
+run_optional_gripper_flip() {
+  local answer side_input role mode
+  local -a side_list=()
+
+  refresh_side_config
+
+  echo "==============================="
+  echo "  선택: 그리퍼 방향 반전"
+  echo "==============================="
+  echo "teleop 추종 시 그리퍼 방향이 반대면 (예: leader 잡는데 follower 펴짐)"
+  echo "여기서 calibration JSON 의 drive_mode 만 0↔1 로 토글합니다."
+  read -r -p "그리퍼 방향 반전이 필요한 side 가 있나요? [y/N]: " answer
+  if [[ "$answer" != "y" && "$answer" != "Y" ]]; then
+    RESULTS+=("SKIP 그리퍼 방향 반전")
+    echo
+    return 0
+  fi
+
+  while true; do
+    read -r -p "어느 side? (예: left / left,right / all / 끝내기: s) [기본: all]: " side_input
+    [[ -z "$side_input" ]] && side_input="all"
+    [[ "$side_input" == "s" || "$side_input" == "S" ]] && break
+    if mapfile -t side_list < <(parse_side_input_list "$side_input" 2>/dev/null); then
+      [[ "${#side_list[@]}" -gt 0 ]] || continue
+    else
+      echo "left / right / left,right / all / s 중 하나"
+      continue
+    fi
+
+    while true; do
+      read -r -p "어느 쪽 그리퍼? [b=both(기본), l=leader, f=follower, s=skip]: " role
+      [[ -z "$role" ]] && role="b"
+      case "$role" in
+        l|L) role=leader; break ;;
+        f|F) role=follower; break ;;
+        b|B) role=both; break ;;
+        s|S) role=skip; break ;;
+        *) echo "b, l, f, s 중 하나" ;;
+      esac
+    done
+    [[ "$role" == "skip" ]] && continue
+
+    while true; do
+      read -r -p "방향: [i=invert(반전, 기본), n=normal(원복), s=skip]: " mode
+      [[ -z "$mode" ]] && mode="i"
+      case "$mode" in
+        i|I) mode=invert; break ;;
+        n|N) mode=normal; break ;;
+        s|S) mode=skip; break ;;
+        *) echo "i, n, s 중 하나" ;;
+      esac
+    done
+    [[ "$mode" == "skip" ]] && continue
+
+    for side in "${side_list[@]}"; do
+      echo
+      echo "▶ ${side} / ${role} / ${mode} 적용 중..."
+      if bash "$ROOT_DIR/scripts/lerobot/set_gripper_direction.sh" \
+          --side "$side" --role "$role" --mode "$mode"; then
+        RESULTS+=("OK   그리퍼 방향 ${side}/${role}/${mode}")
+      else
+        RESULTS+=("FAIL 그리퍼 방향 ${side}/${role}/${mode}")
+        HAS_FAILURE=1
+      fi
+    done
+    echo
+  done
+
+  read -r -p "방향 반전 후 teleop 다시 확인할까요? [y/N]: " answer
+  if [[ "$answer" == "y" || "$answer" == "Y" ]]; then
+    if "$ROOT_DIR/scripts/lerobot/06_check_teleop.sh"; then
+      RESULTS+=("OK   teleop 재확인")
+    else
+      RESULTS+=("FAIL teleop 재확인")
+      HAS_FAILURE=1
+    fi
+  fi
+  echo
+
+  read -r -p "이어서 양팔 캘리브레이션을 다시 할까요? [y/N]: " answer
+  if [[ "$answer" == "y" || "$answer" == "Y" ]]; then
+    run_optional_recalibration
+  fi
+}
+
+refresh_side_config
 
 run_check "01 USB 장치" "$ROOT_DIR/scripts/lerobot/01_check_usb.sh"
 run_check "02 포트 점유" "$ROOT_DIR/scripts/lerobot/02_check_port_owner.sh"
@@ -241,105 +363,17 @@ else
 fi
 echo
 
-run_optional_gripper_flip() {
-  local answer
-
-  echo "==============================="
-  echo "  선택: 그리퍼 방향 반전"
-  echo "==============================="
-  echo "teleop 추종 시 그리퍼 방향이 반대면 (예: leader 잡는데 follower 펴짐)"
-  echo "여기서 calibration JSON 의 drive_mode 만 0↔1 로 토글합니다."
-  read -r -p "그리퍼 방향 반전이 필요한 pair 가 있나요? [y/N]: " answer
-  if [[ "$answer" != "y" && "$answer" != "Y" ]]; then
-    RESULTS+=("SKIP 그리퍼 방향 반전")
-    echo
-    return 0
-  fi
-
-  while true; do
-    local pair_input role mode
-    local -a pair_list=()
-    read -r -p "어느 pair? (예: 1 / 1,2 / all / 끝내기: s) [기본: all]: " pair_input
-    [[ -z "$pair_input" ]] && pair_input="all"
-    [[ "$pair_input" == "s" || "$pair_input" == "S" ]] && break
-    if [[ "$pair_input" == "all" || "$pair_input" == "ALL" ]]; then
-      if [[ -z "${ARM_COUNT:-}" ]]; then
-        echo "ARM_COUNT 미설정. 숫자로 지정해주세요."
-        continue
-      fi
-      for ((i=1; i<=ARM_COUNT; i++)); do pair_list+=("$i"); done
-    elif [[ "$pair_input" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]]; then
-      IFS=',' read -ra pair_list <<< "$pair_input"
-    else
-      echo "1 / 1,2 / all / s 중 하나"
-      continue
-    fi
-
-    while true; do
-      read -r -p "어느 쪽 그리퍼? [b=both(기본), l=leader, f=follower, s=skip]: " role
-      [[ -z "$role" ]] && role="b"
-      case "$role" in
-        l|L) role=leader; break ;;
-        f|F) role=follower; break ;;
-        b|B) role=both; break ;;
-        s|S) role=skip; break ;;
-        *) echo "b, l, f, s 중 하나" ;;
-      esac
-    done
-    [[ "$role" == "skip" ]] && continue
-
-    while true; do
-      read -r -p "방향: [i=invert(반전, 기본), n=normal(원복), s=skip]: " mode
-      [[ -z "$mode" ]] && mode="i"
-      case "$mode" in
-        i|I) mode=invert; break ;;
-        n|N) mode=normal; break ;;
-        s|S) mode=skip; break ;;
-        *) echo "i, n, s 중 하나" ;;
-      esac
-    done
-    [[ "$mode" == "skip" ]] && continue
-
-    for pair in "${pair_list[@]}"; do
-      echo
-      echo "▶ pair ${pair} / ${role} / ${mode} 적용 중..."
-      if bash "$ROOT_DIR/scripts/lerobot/set_gripper_direction.sh" \
-          --pair "$pair" --role "$role" --mode "$mode"; then
-        RESULTS+=("OK   그리퍼 방향 pair ${pair}/${role}/${mode}")
-      else
-        RESULTS+=("FAIL 그리퍼 방향 pair ${pair}/${role}/${mode}")
-        HAS_FAILURE=1
-      fi
-    done
-    echo
-  done
-
-  read -r -p "방향 반전 후 teleop 다시 확인할까요? [y/N]: " answer
-  if [[ "$answer" == "y" || "$answer" == "Y" ]]; then
-    if "$ROOT_DIR/scripts/lerobot/06_check_teleop.sh"; then
-      RESULTS+=("OK   teleop 재확인")
-    else
-      RESULTS+=("FAIL teleop 재확인")
-      HAS_FAILURE=1
-    fi
-  fi
-  echo
-
-  read -r -p "이어서 양팔 캘리브레이션을 다시 할까요? [y/N]: " answer
-  if [[ "$answer" == "y" || "$answer" == "Y" ]]; then
-    run_optional_recalibration
-  fi
-}
-
 run_optional_gripper_flip
-
 run_release_torque
 
 echo "==============================="
 echo "  최종 요약"
 echo "==============================="
-for result in "${RESULTS[@]}"; do
-  echo "  $result"
+for line in "${RESULTS[@]}"; do
+  echo "  $line"
 done
 
-exit "$HAS_FAILURE"
+if [[ "$HAS_FAILURE" -eq 0 ]]; then
+  exit 0
+fi
+exit 1

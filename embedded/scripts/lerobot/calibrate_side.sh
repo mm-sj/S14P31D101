@@ -7,22 +7,22 @@ ENV_FILE="$ROOT_DIR/config/lerobot/teleop.env"
 DEFAULT_CALIBRATION_ROOT="$ROOT_DIR/calibration/lerobot/shared"
 BACKUP_ROOT="$ROOT_DIR/calibration/lerobot/backups"
 
-PAIR_NUM=""
+SIDE=""
 CAL_MODE=""
 FORCE_RECALIBRATE=false
 
 usage() {
   cat <<'EOF'
 사용법:
-  ./scripts/lerobot/calibrate_pair.sh [--force] --pair <N> (--leader | --follower | --both)
+  ./scripts/lerobot/calibrate_side.sh [--force] --side <left|right> (--leader | --follower | --both)
 
 예시:
-  ./scripts/lerobot/calibrate_pair.sh --pair 2 --leader
-  ./scripts/lerobot/calibrate_pair.sh --force --pair 2 --follower
-  ./scripts/lerobot/calibrate_pair.sh --force --pair 2 --both
+  ./scripts/lerobot/calibrate_side.sh --side left --leader
+  ./scripts/lerobot/calibrate_side.sh --force --side right --follower
+  ./scripts/lerobot/calibrate_side.sh --force --side right --both
 
 설명:
-  - teleop.env 의 ARM_N_* 설정을 읽어 해당 pair 의 port/id 를 자동으로 사용합니다.
+  - teleop.env 의 ARM_LEFT/RIGHT_* 설정을 읽어 해당 side 의 port/id 를 자동으로 사용합니다.
   - --force 는 기존 calibration 파일을 backup 폴더로 이동한 뒤 새 calibration 을 강제로 수행합니다.
 EOF
 }
@@ -33,8 +33,8 @@ while [[ $# -gt 0 ]]; do
       FORCE_RECALIBRATE=true
       shift
       ;;
-    --pair|-p)
-      PAIR_NUM="${2:-}"
+    --side)
+      SIDE="${2:-}"
       shift 2
       ;;
     --leader)
@@ -62,13 +62,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "$PAIR_NUM" || -z "$CAL_MODE" ]]; then
+if [[ -z "$SIDE" || -z "$CAL_MODE" ]]; then
   usage
-  exit 1
-fi
-
-if [[ ! "$PAIR_NUM" =~ ^[1-9][0-9]*$ ]]; then
-  echo "--pair 는 1 이상의 정수여야 합니다."
   exit 1
 fi
 
@@ -86,29 +81,31 @@ fi
 
 # shellcheck disable=SC1090
 source "$ENV_FILE"
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/common_env.sh"
+
+if ! SIDE="$(normalize_side_strict "$SIDE")"; then
+  echo "--side 는 left|right 중 하나여야 합니다."
+  exit 1
+fi
 
 export HF_LEROBOT_CALIBRATION="${HF_LEROBOT_CALIBRATION:-$DEFAULT_CALIBRATION_ROOT}"
 CALIBRATION_ROOT="$HF_LEROBOT_CALIBRATION"
 mkdir -p "$BACKUP_ROOT"
 
-ROBOT_PORT_VAR="ARM_${PAIR_NUM}_ROBOT_PORT"
-ROBOT_ID_VAR="ARM_${PAIR_NUM}_ROBOT_ID"
-TELEOP_PORT_VAR="ARM_${PAIR_NUM}_TELEOP_PORT"
-TELEOP_ID_VAR="ARM_${PAIR_NUM}_TELEOP_ID"
-
-ROBOT_PORT="${!ROBOT_PORT_VAR:-}"
-ROBOT_ID="${!ROBOT_ID_VAR:-}"
-TELEOP_PORT="${!TELEOP_PORT_VAR:-}"
-TELEOP_ID="${!TELEOP_ID_VAR:-}"
+ROBOT_PORT="$(side_var "$SIDE" "ROBOT_PORT" || true)"
+ROBOT_ID="$(side_var "$SIDE" "ROBOT_ID" || true)"
+TELEOP_PORT="$(side_var "$SIDE" "TELEOP_PORT" || true)"
+TELEOP_ID="$(side_var "$SIDE" "TELEOP_ID" || true)"
 
 if [[ "$CAL_MODE" == "follower" || "$CAL_MODE" == "both" ]]; then
-  [[ -n "$ROBOT_PORT" ]] || { echo "${ROBOT_PORT_VAR} 가 비어 있습니다."; exit 1; }
-  [[ -n "$ROBOT_ID" ]] || { echo "${ROBOT_ID_VAR} 가 비어 있습니다."; exit 1; }
+  [[ -n "$ROBOT_PORT" ]] || { echo "ARM_${SIDE^^}_ROBOT_PORT 가 비어 있습니다."; exit 1; }
+  [[ -n "$ROBOT_ID" ]] || { echo "ARM_${SIDE^^}_ROBOT_ID 가 비어 있습니다."; exit 1; }
 fi
 
 if [[ "$CAL_MODE" == "leader" || "$CAL_MODE" == "both" ]]; then
-  [[ -n "$TELEOP_PORT" ]] || { echo "${TELEOP_PORT_VAR} 가 비어 있습니다."; exit 1; }
-  [[ -n "$TELEOP_ID" ]] || { echo "${TELEOP_ID_VAR} 가 비어 있습니다."; exit 1; }
+  [[ -n "$TELEOP_PORT" ]] || { echo "ARM_${SIDE^^}_TELEOP_PORT 가 비어 있습니다."; exit 1; }
+  [[ -n "$TELEOP_ID" ]] || { echo "ARM_${SIDE^^}_TELEOP_ID 가 비어 있습니다."; exit 1; }
 fi
 
 run_one() {
@@ -129,9 +126,9 @@ run_one() {
   echo
   echo "┌─────────────────────────────────────────────────────────────"
   if [[ "$role" == "follower" ]]; then
-    echo "│  ▶ 캘리브레이션 대상: pair ${PAIR_NUM}  /  FOLLOWER (로봇팔)"
+    echo "│  ▶ 캘리브레이션 대상: ${SIDE} / FOLLOWER (로봇팔)"
   else
-    echo "│  ▶ 캘리브레이션 대상: pair ${PAIR_NUM}  /  LEADER (조작팔)"
+    echo "│  ▶ 캘리브레이션 대상: ${SIDE} / LEADER (조작팔)"
   fi
   echo "│     id   = ${arm_id}"
   echo "│     port = ${port}"
@@ -177,4 +174,3 @@ case "$CAL_MODE" in
     run_one follower "$ROBOT_PORT" "$ROBOT_ID"
     ;;
 esac
-

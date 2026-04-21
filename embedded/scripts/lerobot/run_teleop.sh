@@ -23,6 +23,8 @@ fi
 
 # shellcheck disable=SC1090
 source "$ENV_FILE"
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/common_env.sh"
 
 export HF_LEROBOT_CALIBRATION="${HF_LEROBOT_CALIBRATION:-$DEFAULT_CALIBRATION_DIR}"
 REALSENSE_SERIAL="${REALSENSE_SERIAL:-248622302354}"
@@ -34,29 +36,22 @@ SIDE_ZMQ_CAMERA_NAME="${SIDE_ZMQ_CAMERA_NAME:-side}"
 ZMQ_WAIT_TIMEOUT_S="${ZMQ_WAIT_TIMEOUT_S:-8}"
 AUTO_START_ZMQ_RELAYS="${AUTO_START_ZMQ_RELAYS:-true}"
 START_PREVIEW="${START_PREVIEW:-true}"
-PAIR_INDEX="${PAIR_INDEX:-}"
+ARM_SIDE="${ARM_SIDE:-}"
 
 FRONT_RELAY_PID=""
 SIDE_RELAY_PID=""
 FRONT_PREVIEW_PID=""
 SIDE_PREVIEW_PID=""
-PAIR_PIDS=()
+SIDE_PIDS=()
 
-pair_var() {
-  local pair_index="$1"
-  local suffix="$2"
-  local var_name="ARM_${pair_index}_${suffix}"
-  printf '%s' "${!var_name:-}"
-}
-
-cleanup_pairs() {
-  for pid in "${PAIR_PIDS[@]:-}"; do
+cleanup_sides() {
+  for pid in "${SIDE_PIDS[@]:-}"; do
     [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true
   done
 }
 
 cleanup() {
-  cleanup_pairs
+  cleanup_sides
   for pid_var in FRONT_PREVIEW_PID SIDE_PREVIEW_PID FRONT_RELAY_PID SIDE_RELAY_PID; do
     pid="${!pid_var:-}"
     if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
@@ -146,14 +141,15 @@ ensure_process_alive() {
   fi
 }
 
-SELECTED_PAIRS=()
-if [[ -n "${ARM_COUNT:-}" ]]; then
-  if [[ -n "$PAIR_INDEX" ]]; then
-    SELECTED_PAIRS+=("$PAIR_INDEX")
+SELECTED_SIDES=()
+HAS_SIDE_CONFIG=false
+mapfile -t CONFIGURED_SIDES < <(arm_sides || true)
+if [[ "${#CONFIGURED_SIDES[@]}" -gt 0 ]]; then
+  HAS_SIDE_CONFIG=true
+  if [[ -n "$ARM_SIDE" ]]; then
+    SELECTED_SIDES+=("$(normalize_side_strict "$ARM_SIDE")")
   else
-    for ((i=1; i<=ARM_COUNT; i++)); do
-      SELECTED_PAIRS+=("$i")
-    done
+    SELECTED_SIDES=("${CONFIGURED_SIDES[@]}")
   fi
 else
   : "${ROBOT_TYPE:?ROBOT_TYPE is required}"
@@ -162,16 +158,16 @@ else
   : "${TELEOP_TYPE:?TELEOP_TYPE is required}"
   : "${TELEOP_PORT:?TELEOP_PORT is required}"
   : "${TELEOP_ID:?TELEOP_ID is required}"
-  SELECTED_PAIRS+=("1")
+  SELECTED_SIDES+=("left")
 fi
 
 ALL_CAMERA_CONFIGS=""
-for pair_num in "${SELECTED_PAIRS[@]}"; do
-  pair_cameras="$(pair_var "$pair_num" "ROBOT_CAMERAS")"
-  if [[ -z "$pair_cameras" && "$pair_num" == "1" ]]; then
-    pair_cameras="${ROBOT_CAMERAS:-}"
+for side in "${SELECTED_SIDES[@]}"; do
+  side_cameras="$(side_var "$side" "ROBOT_CAMERAS" || true)"
+  if [[ -z "$side_cameras" && "$side" == "left" ]]; then
+    side_cameras="${ROBOT_CAMERAS:-}"
   fi
-  [[ -n "$pair_cameras" ]] && ALL_CAMERA_CONFIGS+="$pair_cameras "
+  [[ -n "$side_cameras" ]] && ALL_CAMERA_CONFIGS+="$side_cameras "
 done
 
 if [[ "$ALL_CAMERA_CONFIGS" == *"type: zmq"* ]]; then
@@ -192,29 +188,29 @@ if [[ "$ALL_CAMERA_CONFIGS" == *"type: zmq"* ]]; then
   fi
 fi
 
-if [[ "${#SELECTED_PAIRS[@]}" -gt 1 && "${DISPLAY_DATA:-false}" == "true" ]]; then
-  echo "[warn] 여러 pair를 동시에 실행할 때는 DISPLAY_DATA를 자동으로 끕니다."
+if [[ "${#SELECTED_SIDES[@]}" -gt 1 && "${DISPLAY_DATA:-false}" == "true" ]]; then
+  echo "[warn] 여러 arm side를 동시에 실행할 때는 DISPLAY_DATA를 자동으로 끕니다."
   DISPLAY_DATA=false
 fi
 
-run_pair() {
-  local pair_num="$1"
+run_side() {
+  local side="$1"
   local robot_type robot_port robot_id teleop_type teleop_port teleop_id robot_cameras
 
-  if [[ -n "${ARM_COUNT:-}" ]]; then
-    robot_type="$(pair_var "$pair_num" "ROBOT_TYPE")"
-    teleop_type="$(pair_var "$pair_num" "TELEOP_TYPE")"
-    robot_port="$(pair_var "$pair_num" "ROBOT_PORT")"
-    teleop_port="$(pair_var "$pair_num" "TELEOP_PORT")"
-    robot_id="$(pair_var "$pair_num" "ROBOT_ID")"
-    teleop_id="$(pair_var "$pair_num" "TELEOP_ID")"
-    robot_cameras="$(pair_var "$pair_num" "ROBOT_CAMERAS")"
+  if [[ "$HAS_SIDE_CONFIG" == "true" ]]; then
+    robot_type="$(side_var "$side" "ROBOT_TYPE" || true)"
+    teleop_type="$(side_var "$side" "TELEOP_TYPE" || true)"
+    robot_port="$(side_var "$side" "ROBOT_PORT" || true)"
+    teleop_port="$(side_var "$side" "TELEOP_PORT" || true)"
+    robot_id="$(side_var "$side" "ROBOT_ID" || true)"
+    teleop_id="$(side_var "$side" "TELEOP_ID" || true)"
+    robot_cameras="$(side_var "$side" "ROBOT_CAMERAS" || true)"
 
     robot_type="${robot_type:-so101_follower}"
     teleop_type="${teleop_type:-so101_leader}"
-    robot_id="${robot_id:-follower_${pair_num}}"
-    teleop_id="${teleop_id:-leader_${pair_num}}"
-    [[ -z "$robot_cameras" && "$pair_num" == "1" ]] && robot_cameras="${ROBOT_CAMERAS:-}"
+    robot_id="${robot_id:-follower_${side}}"
+    teleop_id="${teleop_id:-leader_${side}}"
+    [[ -z "$robot_cameras" && "$side" == "left" ]] && robot_cameras="${ROBOT_CAMERAS:-}"
   else
     robot_type="${ROBOT_TYPE}"
     teleop_type="${TELEOP_TYPE}"
@@ -252,20 +248,20 @@ run_pair() {
     cmd+=("--display_data=${DISPLAY_DATA}")
   fi
 
-  printf '[pair %s] Running:' "$pair_num"
+  printf '[%s] Running:' "$side"
   printf ' %q' "${cmd[@]}"
   printf '\n'
 
   "${cmd[@]}" &
-  PAIR_PIDS+=("$!")
+  SIDE_PIDS+=("$!")
 }
 
-for pair_num in "${SELECTED_PAIRS[@]}"; do
-  run_pair "$pair_num"
+for side in "${SELECTED_SIDES[@]}"; do
+  run_side "$side"
 done
 
 status=0
-for pid in "${PAIR_PIDS[@]}"; do
+for pid in "${SIDE_PIDS[@]}"; do
   if ! wait "$pid"; then
     status=1
   fi

@@ -16,19 +16,17 @@ fi
 
 # shellcheck disable=SC1090
 source "$ENV_FILE"
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/common_env.sh"
 
 if ! command -v uv >/dev/null 2>&1; then
   echo "uv command not found."
   exit 1
 fi
 
-if [[ -z "${ARM_COUNT:-}" ]]; then
-  echo "ARM_COUNT 가 설정되어 있지 않습니다. 현재는 ARM_N_* 구조만 지원합니다."
-  exit 1
-fi
-
-if [[ "$ARM_COUNT" -lt 1 ]]; then
-  echo "ARM_COUNT 는 1 이상이어야 합니다."
+mapfile -t SIDES < <(arm_sides || true)
+if [[ "${#SIDES[@]}" -eq 0 ]]; then
+  echo "ARM_SIDES 가 설정되어 있지 않습니다. 현재는 ARM_LEFT/RIGHT_* 구조만 지원합니다."
   exit 1
 fi
 
@@ -68,20 +66,20 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-start_pair() {
-  local pair_num="$1"
-  echo "[info] pair ${pair_num} teleop를 시작합니다."
-  PAIR_INDEX="$pair_num" START_PREVIEW=false DISPLAY_DATA=false bash "$ROOT_DIR/scripts/lerobot/run_teleop.sh" &
+start_side() {
+  local side="$1"
+  echo "[info] ${side} arm teleop를 시작합니다."
+  ARM_SIDE="$side" START_PREVIEW=false DISPLAY_DATA=false bash "$ROOT_DIR/scripts/lerobot/run_teleop.sh" &
   TELEOP_PID=$!
   sleep 3
   if ! kill -0 "$TELEOP_PID" 2>/dev/null; then
-    echo "[error] pair ${pair_num} teleop가 바로 종료되었습니다. 위 로그를 확인하세요."
+    echo "[error] ${side} arm teleop가 바로 종료되었습니다. 위 로그를 확인하세요."
     return 1
   fi
   return 0
 }
 
-stop_pair() {
+stop_side() {
   if [[ -n "$TELEOP_PID" ]] && kill -0 "$TELEOP_PID" 2>/dev/null; then
     graceful_stop_pid "$TELEOP_PID"
     wait "$TELEOP_PID" 2>/dev/null || true
@@ -103,34 +101,37 @@ confirm_step() {
 
 failures=0
 
-for ((i=1; i<=ARM_COUNT; i++)); do
+for side in "${SIDES[@]}"; do
+  leader_id="$(side_var "$side" "TELEOP_ID" || printf 'leader_%s' "$side")"
+  follower_id="$(side_var "$side" "ROBOT_ID" || printf 'follower_%s' "$side")"
+
   echo
   echo "----------------------------------------"
-  echo "pair ${i} 단독 teleop 확인"
+  echo "${side} 단독 teleop 확인"
   echo "----------------------------------------"
-  read -r -p "leader_${i}를 움직여 follower_${i}가 잘 따라오는지 확인할 준비가 되면 ENTER: "
+  read -r -p "${leader_id}를 움직여 ${follower_id}가 잘 따라오는지 확인할 준비가 되면 ENTER: "
 
-  if start_pair "$i"; then
-    echo "[안내] 지금 leader_${i}를 천천히 움직여 follower_${i} 추종을 확인하세요."
-    if confirm_step "pair ${i} 단독 teleop가 정상적으로 동작합니까?"; then
-      echo "[ok] pair ${i} 단독 teleop 정상"
+  if start_side "$side"; then
+    echo "[안내] 지금 ${leader_id}를 천천히 움직여 ${follower_id} 추종을 확인하세요."
+    if confirm_step "${side} 단독 teleop가 정상적으로 동작합니까?"; then
+      echo "[ok] ${side} 단독 teleop 정상"
     else
-      echo "[fail] pair ${i} 단독 teleop 이상"
+      echo "[fail] ${side} 단독 teleop 이상"
       failures=$((failures + 1))
     fi
   else
     failures=$((failures + 1))
   fi
 
-  stop_pair
+  stop_side
 done
 
-if [[ "$ARM_COUNT" -gt 1 ]]; then
+if [[ "${#SIDES[@]}" -gt 1 ]]; then
   echo
   echo "----------------------------------------"
-  echo "전체 pair 동시 teleop 확인"
+  echo "전체 side 동시 teleop 확인"
   echo "----------------------------------------"
-  read -r -p "여러 pair를 동시에 올려 서로 간섭 없이 동작하는지 볼 준비가 되면 ENTER: "
+  read -r -p "여러 side를 동시에 올려 서로 간섭 없이 동작하는지 볼 준비가 되면 ENTER: "
 
   START_PREVIEW=false DISPLAY_DATA=false bash "$ROOT_DIR/scripts/lerobot/run_teleop.sh" &
   TELEOP_PID=$!
@@ -140,14 +141,14 @@ if [[ "$ARM_COUNT" -gt 1 ]]; then
     failures=$((failures + 1))
   else
     echo "[안내] 각 leader를 천천히 움직여 대응하는 follower만 따라오는지 확인하세요."
-    if confirm_step "전체 pair 동시 teleop가 정상적으로 동작합니까?"; then
-      echo "[ok] 전체 pair 동시 teleop 정상"
+    if confirm_step "전체 side 동시 teleop가 정상적으로 동작합니까?"; then
+      echo "[ok] 전체 side 동시 teleop 정상"
     else
-      echo "[fail] 전체 pair 동시 teleop 이상"
+      echo "[fail] 전체 side 동시 teleop 이상"
       failures=$((failures + 1))
     fi
   fi
-  stop_pair
+  stop_side
 fi
 
 echo
