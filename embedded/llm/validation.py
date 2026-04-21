@@ -100,11 +100,14 @@ def _try_parse(candidate: str) -> Optional[dict[str, Any]]:
     return obj if isinstance(obj, dict) else None
 
 
-def validate_response(
+def validate_response_with_status(
     raw: str,
     known_objects: Optional[Iterable[str]] = None,
-) -> dict[str, Any]:
-    """LLM 출력 원문을 검증·정규화한다. 실패 시 FALLBACK_RESPONSE 복사본 반환.
+) -> tuple[dict[str, Any], bool]:
+    """LLM 출력 원문을 검증·정규화하고 유효성 플래그를 함께 반환한다 (S14P31D101-134).
+
+    호출자가 `is_valid=False`를 보고 재요청 등 복구 로직을 돌릴 수 있다.
+    `validate_response`는 이 함수 위의 호환 wrapper다.
 
     Args:
         raw: LLM 원문 (마크다운/텍스트 혼재 가능).
@@ -112,19 +115,20 @@ def validate_response(
             없으면 targetless 액션은 None으로 정규화, 그 외는 fallback.
 
     Returns:
-        정규화된 action dict — 키 action/target_object/arm/destination/tts_text/priority.
+        (정규화된 action dict, is_valid).
+        is_valid=False면 반환 dict는 FALLBACK_RESPONSE 복사본.
     """
     candidate = extract_json_text(raw)
     if candidate is None:
-        return dict(FALLBACK_RESPONSE)
+        return dict(FALLBACK_RESPONSE), False
 
     obj = _try_parse(candidate)
     if obj is None:
-        return dict(FALLBACK_RESPONSE)
+        return dict(FALLBACK_RESPONSE), False
 
     action = obj.get("action")
     if action not in VALID_ACTIONS:
-        return dict(FALLBACK_RESPONSE)
+        return dict(FALLBACK_RESPONSE), False
 
     if obj.get("arm") not in VALID_ARMS:
         obj["arm"] = None
@@ -135,7 +139,7 @@ def validate_response(
 
     if action == "mode_switch":
         if obj.get("destination") not in VALID_MODE_DESTINATIONS:
-            return dict(FALLBACK_RESPONSE)
+            return dict(FALLBACK_RESPONSE), False
 
     if not isinstance(obj.get("tts_text"), str):
         obj["tts_text"] = ""
@@ -149,6 +153,15 @@ def validate_response(
             if action in _TARGETLESS_ACTIONS:
                 obj["target_object"] = None
             else:
-                return dict(FALLBACK_RESPONSE)
+                return dict(FALLBACK_RESPONSE), False
 
+    return obj, True
+
+
+def validate_response(
+    raw: str,
+    known_objects: Optional[Iterable[str]] = None,
+) -> dict[str, Any]:
+    """검증·정규화 dict만 반환하는 얇은 호환 wrapper. 실패 시 FALLBACK."""
+    obj, _ = validate_response_with_status(raw, known_objects)
     return obj

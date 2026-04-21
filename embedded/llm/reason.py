@@ -23,6 +23,7 @@ from llm.validation import (
     VALID_ARMS,
     VALID_MODE_DESTINATIONS,
     validate_response,
+    validate_response_with_status,
 )
 
 DEFAULT_HOST = "192.168.10.2"
@@ -60,8 +61,14 @@ class OllamaReasoner:
         command_text: Optional[str],
         context: dict[str, Any],
         known_objects: Optional[Iterable[str]] = None,
+        max_retries: int = 1,
     ) -> dict[str, Any]:
-        """command + context → action dict. command_text=None이면 자율 트리거."""
+        """command + context → action dict. command_text=None이면 자율 트리거.
+
+        스키마 검증(validation.validate_response_with_status) 실패 시
+        `max_retries` 횟수만큼 동일 payload로 재요청한다 (S14P31D101-134).
+        네트워크·HTTP 오류는 재시도하지 않고 즉시 FALLBACK.
+        """
         command = {"source": "stt", "text": command_text} if command_text else None
         user_payload = json.dumps({"context": context, "command": command}, ensure_ascii=False)
 
@@ -76,13 +83,24 @@ class OllamaReasoner:
             "options": {"temperature": 0.1, "num_predict": 100},
         }
 
-        try:
-            with httpx.Client(timeout=self._timeout) as client:
-                resp = client.post(self._url, json=payload)
-                resp.raise_for_status()
-                content = resp.json()["message"]["content"]
-        except Exception as e:
-            print(f"[llm.reason] Ollama 호출 실패: {e}")
-            return dict(FALLBACK_RESPONSE)
+        last_obj: dict[str, Any] = dict(FALLBACK_RESPONSE)
+        attempts = max_retries + 1
+        for attempt in range(1, attempts + 1):
+            try:
+                with httpx.Client(timeout=self._timeout) as client:
+                    resp = client.post(self._url, json=payload)
+                    resp.raise_for_status()
+                    content = resp.json()["message"]["content"]
+            except Exception as e:
+                print(f"[llm.reason] Ollama 호출 실패 (attempt {attempt}/{attempts}): {e}")
+                return dict(FALLBACK_RESPONSE)
 
-        return validate_response(content, known_objects=known_objects)
+            obj, is_valid = validate_response_with_status(content, known_objects=known_objects)
+            if is_valid:
+                return obj
+            last_obj = obj
+            if attempt < attempts:
+                print(f"[llm.reason] 스키마 검증 실패, 재요청 (attempt {attempt}/{attempts}) | raw={content!r}")
+
+        print(f"[llm.reason] 재요청 소진, FALLBACK 반환")
+        return last_obj

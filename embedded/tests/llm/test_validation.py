@@ -13,6 +13,7 @@ from llm.validation import (
     FALLBACK_RESPONSE,
     extract_json_text,
     validate_response,
+    validate_response_with_status,
 )
 
 
@@ -194,6 +195,34 @@ class ValidateResponse(unittest.TestCase):
         )
         out = validate_response(raw, known_objects={"obj_001", "obj_002"})
         self.assertEqual(out["target_object"], "obj_001")
+
+
+class ValidateResponseWithStatus(unittest.TestCase):
+    """S14P31D101-134: reason.py retry 판단용 (dict, is_valid) 튜플 API."""
+
+    def test_valid_input_returns_true(self):
+        raw = '{"action":"speak_only","target_object":null,"arm":null,"destination":null,"tts_text":"네!","priority":1}'
+        obj, is_valid = validate_response_with_status(raw)
+        self.assertTrue(is_valid)
+        self.assertEqual(obj["action"], "speak_only")
+
+    def test_invalid_input_returns_false_and_fallback(self):
+        obj, is_valid = validate_response_with_status("not json at all")
+        self.assertFalse(is_valid)
+        self.assertEqual(obj, dict(FALLBACK_RESPONSE))
+
+    def test_invalid_action_returns_false(self):
+        raw = '{"action":"fly_to_moon","tts_text":"go","priority":1}'
+        obj, is_valid = validate_response_with_status(raw)
+        self.assertFalse(is_valid)
+        self.assertEqual(obj, dict(FALLBACK_RESPONSE))
+
+    def test_clamp_does_not_flip_is_valid(self):
+        raw = '{"action":"speak_only","arm":"middle","priority":99,"tts_text":"응","target_object":null,"destination":null}'
+        obj, is_valid = validate_response_with_status(raw)
+        self.assertTrue(is_valid)
+        self.assertIsNone(obj["arm"])
+        self.assertEqual(obj["priority"], 1)
 
 
 if __name__ == "__main__":
