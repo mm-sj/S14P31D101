@@ -8,7 +8,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-logger = logging.getLogger("DeskMate2_Server")
+logger = logging.getLogger("Jabis2_Server")
 
 class ConnectionManager:
     def __init__(self):
@@ -73,7 +73,7 @@ async def lifespan(app: FastAPI):
     # 서버 꺼질 때 좀비 태스크 정리
     watchdog.cancel()
 
-app = FastAPI(title="DeskMate Jetson 2 API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Jabis Jetson 2 API", version="1.0.0", lifespan=lifespan)
 
 @app.get("/health")
 def health_check():
@@ -98,8 +98,10 @@ async def websocket_endpoint(websocket: WebSocket):
                 if msg_type == "heartbeat":
                     manager.update_heartbeat(websocket) # 생존(Ping) 갱신
                     response = {"type": "heartbeat_ack", "message": "Alive"}
-                elif msg_type == "perception":
-                    response = {"type": "ack", "message": "Successfully got perception data!"}
+                elif msg_type in ["perception", "e_stop"]:
+                    # 통신망(BE 포함)에 있는 모든 인원에게 정보를 브로드캐스트 (릴레이 역할)
+                    await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
+                    response = {"type": "ack", "message": f"Successfully got {msg_type} and broadcasted!"}
                 elif msg_type == "stt_command":
                     response = {"type": "ack", "message": "Successfully got stt_command data!"}
                 else:
