@@ -98,10 +98,16 @@ async def websocket_endpoint(websocket: WebSocket):
                 if msg_type == "heartbeat":
                     manager.update_heartbeat(websocket) # 생존(Ping) 갱신
                     response = {"type": "heartbeat_ack", "message": "Alive"}
+                elif msg_type == "e_stop":
+                    reason = json_data.get("data", {}).get("reason", "Unknown voice trigger")
+                    logger.critical(f"🚨 [E-STOP 수신됨] 이유: {reason} 🚨")
+                    logger.critical("🚨 서보 모터 토크 강제 OFF 트리거 작동! (TODO: 여길 ROS2 발행부로 교체) 🚨")
+                    await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
+                    response = {"type": "ack", "message": "Successfully broadcasted E-STOP"}
                 elif msg_type == "perception":
-                    response = {"type": "ack", "message": "Successfully got perception data!"}
-                elif msg_type == "stt_command":
-                    response = {"type": "ack", "message": "Successfully got stt_command data!"}
+                    # 통신망(BE 포함)에 있는 모든 인원에게 정보를 브로드캐스트 (릴레이 역할)
+                    await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
+                    response = {"type": "ack", "message": f"Successfully got {msg_type} and broadcasted!"}
                 else:
                     response = {"type": "echo", "original": json_data}
 
