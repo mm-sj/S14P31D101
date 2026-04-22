@@ -259,3 +259,39 @@ Environment="OLLAMA_FLASH_ATTENTION=1"
 ### 테스트 스크립트
 
 `embedded/llm/test/test_prompt_v1.sh` — 시나리오 8종 자동 실행, action 일치 여부 PASS/FAIL 판정
+
+---
+
+## YYYY-MM-DD (S14P31D101-136 GPU 시분할 상태머신 실측) — **TBD**
+
+> 본 섹션은 실측 결과로 채워진다. 실행 절차는 `docs/136_운영_및_실측_가이드.md` 참조.
+> 실측 이후 "TBD" 셀을 수치로 교체하고 로그 경로를 첨부한다.
+
+### 환경
+
+- JetPack 6.2 (R36.5.0), Ollama 0.20.7, qwen2.5:7b-instruct-q4_K_M
+- `OLLAMA_KEEP_ALIVE=0` + 131 튜닝 (FA + q4_0 KV + CTX4096 + NP1)
+- GUI 종료 (`sudo systemctl stop gdm3`)
+- `network/server.py` 기동 (127.0.0.1:9000)
+- ACT 프록시 600MB CUDA 상주
+
+### 완료조건 실측
+
+| 완료조건 | 테스트 | 측정값 | 통과 기준 | 상태 |
+|---|---|---|---|---|
+| ACT↔Ollama 충돌 없음 | `test_10_gpu_no_conflict_under_load` | fallback TBD/20 | 0/20 | TBD |
+| 상태 전환 ≤3s (P99) | `test_20_transition_under_3s_p99` | P50 TBD ms / P99 TBD ms | P99 < 3000 ms | TBD |
+| GPU 메모리 누수 없음 | `test_30_no_memory_leak_over_100_cycles` | Δ TBD MB (baseline TBD → final TBD) | Δ < 150 MB | TBD |
+
+### 운영 샘플 로그 (첨부)
+
+- tegrastats 100 cycle: `docs/logs/136_tegrastats_<date>.log`
+- `/gpu/status` 샘플 (IDLE / OLLAMA_RUNNING / 복귀): `docs/logs/136_status_<date>.jsonl`
+- `ollama ps` 해제 타이밍 3 cycle: `docs/logs/136_ollama_ps_<date>.log`
+
+### 관찰 노트 (실측 후 작성)
+
+- cold start 평균 TBD s (131 baseline 대비 차이)
+- ACT 프록시 pause → Ollama 1 token 첫 도달 TBD s
+- 누수 의심 경보 (`logger.critical`) 발생 횟수: TBD
+- 131 override.conf 값에 대한 의존성 (smoke 실패 시 안내)

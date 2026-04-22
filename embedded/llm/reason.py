@@ -16,6 +16,7 @@ from typing import Any, Iterable, Optional
 
 import httpx
 
+from gpu.client import GpuClient, GpuAcquireTimeout
 from llm.prompt_v1 import SYSTEM_PROMPT_V1
 from llm.validation import (
     FALLBACK_RESPONSE,
@@ -50,11 +51,14 @@ class OllamaReasoner:
         model: str = DEFAULT_MODEL,
         timeout: float = 60.0,
         system_prompt: str = SYSTEM_PROMPT_V1,
+        gpu_client: Optional[GpuClient] = None,
     ) -> None:
         self._url = f"http://{host}:{port}/api/chat"
         self._model = model
         self._timeout = timeout
         self._system_prompt = system_prompt
+        # S14P31D101-136: None이면 arbiter 우회 (단위테스트/ACT 미연결 환경용)
+        self._gpu = gpu_client
 
     def reason(
         self,
@@ -83,6 +87,22 @@ class OllamaReasoner:
             "options": {"temperature": 0.1, "num_predict": 100},
         }
 
+        # GPU arbiter 경로. 주입 안 된 경우 우회(단위테스트/구환경).
+        if self._gpu is None:
+            return self._chat_with_retry(payload, known_objects, max_retries)
+        try:
+            with self._gpu.session("ollama", timeout_s=3.0):
+                return self._chat_with_retry(payload, known_objects, max_retries)
+        except GpuAcquireTimeout as e:
+            print(f"[llm.reason] GPU 락 획득 실패 (ACT 홀딩): {e}")
+            return dict(FALLBACK_RESPONSE)
+
+    def _chat_with_retry(
+        self,
+        payload: dict[str, Any],
+        known_objects: Optional[Iterable[str]],
+        max_retries: int,
+    ) -> dict[str, Any]:
         last_obj: dict[str, Any] = dict(FALLBACK_RESPONSE)
         attempts = max_retries + 1
         for attempt in range(1, attempts + 1):

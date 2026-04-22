@@ -2,13 +2,23 @@ import json
 import logging
 import time
 import asyncio
-from typing import List
+from typing import List, Optional
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from pydantic import BaseModel
+
+from gpu.arbiter import GpuArbiter
+from gpu.monitor import GpuMonitor
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("Jabis2_Server")
+
+# S14P31D101-136: GPU 시분할 싱글턴 (lifespan에서 start/stop).
+# 실 ACT 브링업 후 `gpu_arbiter.set_act_runtime(act)` 로 주입하면 acquire("ollama")
+# 시점에 자동으로 ACT pause/resume. 그 전까지는 Ollama 단독 중재만 수행.
+gpu_arbiter = GpuArbiter()
+gpu_monitor: Optional[GpuMonitor] = None
 
 class ConnectionManager:
     def __init__(self):
@@ -66,18 +76,72 @@ async def watchdog_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 서버 켜질 때 실행 (Watchdog 태스크 생성)
+    global gpu_monitor
     logger.info("Starting Watchdog background task...")
     watchdog = asyncio.create_task(watchdog_loop())
+
+    logger.info("Starting GPU monitor (136)...")
+    gpu_monitor = GpuMonitor(gpu_arbiter)
+    await gpu_monitor.start()
+
     yield
-    # 서버 꺼질 때 좀비 태스크 정리
+
     watchdog.cancel()
+    if gpu_monitor:
+        await gpu_monitor.stop()
 
 app = FastAPI(title="Jabis Jetson 2 API", version="1.0.0", lifespan=lifespan)
 
 @app.get("/health")
 def health_check():
     return {"status": "ok", "message": "Jetson 2 Server is running"}
+
+
+# ─────────────────────────── S14P31D101-136 GPU 시분할 API ───────────────────────────
+
+class AcquireReq(BaseModel):
+    who: str  # "ollama" | "act"
+    timeout_s: float = 3.0
+
+
+class ReleaseReq(BaseModel):
+    who: str
+
+
+@app.post("/gpu/acquire")
+async def gpu_acquire(req: AcquireReq):
+    if req.who not in ("ollama", "act"):
+        raise HTTPException(status_code=400, detail=f"invalid who: {req.who!r}")
+    result = await gpu_arbiter.acquire(req.who, timeout_s=req.timeout_s)
+    return {
+        "granted": result.granted,
+        "state": result.state.value,
+        "holder": result.holder,
+        "waited_ms": result.waited_ms,
+        "ts": time.time(),
+    }
+
+
+@app.post("/gpu/release")
+async def gpu_release(req: ReleaseReq):
+    if req.who not in ("ollama", "act"):
+        raise HTTPException(status_code=400, detail=f"invalid who: {req.who!r}")
+    try:
+        state = await gpu_arbiter.release(req.who)
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"released": True, "state": state.value, "ts": time.time()}
+
+
+@app.get("/gpu/status")
+async def gpu_status():
+    snap = await gpu_monitor.snapshot() if gpu_monitor else {}
+    return {
+        "state": gpu_arbiter.state.value,
+        "holder": gpu_arbiter.holder,
+        **snap,
+        "ts": time.time(),
+    }
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):

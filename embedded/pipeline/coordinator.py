@@ -54,7 +54,13 @@ class Coordinator:
         self._pipeline: Optional[VoicePipeline] = None
 
     def _on_text(self, text: str) -> None:
-        """STT 최종 텍스트 콜백. stt_whisper 워커 스레드에서 호출된다."""
+        """STT 최종 텍스트 콜백. stt_whisper 워커 스레드에서 호출된다.
+
+        S14P31D101-136: ACT ↔ Ollama GPU 시분할은 **2호기 arbiter**가 담당한다.
+        1호기 coordinator는 ActRuntime을 직접 들고 있지 않는다 — reasoner.reason()이
+        내부에서 2호기 /gpu/acquire 를 호출하고, 2호기 arbiter가 ACT pause/resume
+        훅을 실행한다. 이 흐름이 바뀌면 docs/136_*.md 의 전이도도 같이 수정.
+        """
         text = (text or "").strip()
         if not text:
             return
