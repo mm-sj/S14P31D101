@@ -4,13 +4,22 @@
 
 실행:
     # SSH 환경 (디스플레이 없음, 젯슨 프로덕션)
-    python scripts/vision_to_server.py --server ws://192.168.10.2:9000/ws
+    uv run python scripts/vision_to_server.py
 
     # 디스플레이 있는 환경 (화면 확인 가능할 때)
-    python scripts/vision_to_server.py --server ws://192.168.10.2:9000/ws --display
+    uv run python scripts/vision_to_server.py --display
+
+    # 서버 IP를 직접 지정할 때
+    uv run python scripts/vision_to_server.py --server ws://192.168.100.230:9000/ws
 """
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+# scripts/ 안에서 실행해도 embedded/ 루트를 항상 찾을 수 있도록
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import time
 import argparse
@@ -27,7 +36,7 @@ logger = logging.getLogger("VisionPipeline")
 
 def main():
     parser = argparse.ArgumentParser("Jabis Vision Pipeline")
-    parser.add_argument("--server", default="ws://192.168.10.2:9000/ws", help="2호기 웹소켓 주소")
+    parser.add_argument("--server", default="ws://192.168.100.230:9000/ws", help="2호기 웹소켓 주소")
     parser.add_argument("--fps", type=int, default=5, help="네트워크 전송 초당 횟수 제한 (기본 5fps)")
     parser.add_argument("--display", action="store_true", help="카메라 화면 창 표시 (디스플레이 환경에서만 사용)")
     args = parser.parse_args()
