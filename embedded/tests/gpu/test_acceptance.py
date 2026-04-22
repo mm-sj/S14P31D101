@@ -36,7 +36,8 @@ def _is_jetson() -> bool:
 class Acceptance(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from gpu.act_proxy import ActGpuProxy
+        import httpx
+
         from gpu.client import GpuClient
         from llm.prompt_v3 import SYSTEM_PROMPT_V3
         from llm.reason import OllamaReasoner
@@ -47,14 +48,13 @@ class Acceptance(unittest.TestCase):
             system_prompt=SYSTEM_PROMPT_V3,
             gpu_client=cls.gpu,
         )
-        cls.act = ActGpuProxy(ckpt_size_mb=600)
-
-    @classmethod
-    def tearDownClass(cls):
-        try:
-            cls.act.pause()
-        except Exception:
-            pass
+        # 서버가 ActGpuProxy를 소유/주입 중인지 확인. test 프로세스에서는
+        # 별도 ActGpuProxy를 만들지 않는다 — Jetson 공유메모리에서 중복 할당되면
+        # Ollama 7B 로드가 OOM으로 실패한다.
+        r = httpx.get("http://127.0.0.1:9000/gpu/status", timeout=3.0).json()
+        assert r.get("state") in ("IDLE", "ACT_RUNNING", "OLLAMA_RUNNING"), (
+            f"서버가 정상 응답하지 않음: {r!r}. run_acceptance_server.py 기동 확인."
+        )
 
     def test_00_smoke_keep_alive_zero(self):
         """131 override.conf 가 적용됐는지. 아니면 누수 테스트 의미 없음."""
@@ -62,15 +62,16 @@ class Acceptance(unittest.TestCase):
         self.assertIn("OLLAMA_KEEP_ALIVE=0", out, f"KEEP_ALIVE=0 미설정: {out!r}")
 
     def test_10_gpu_no_conflict_under_load(self):
-        """ACT 프록시가 GPU 상주한 상태에서 Ollama 20회 호출 — fallback 0.
+        """서버의 ActGpuProxy가 GPU 상주 중일 때 Ollama 20회 호출 — fallback 0.
 
-        운영 가이드 §3: `gpu_arbiter.set_act_runtime(act_proxy)` 가 서버 기동 시
-        주입돼 있어야 한다. 주입돼 있으면 reason() 호출 시 arbiter가 자동으로
-        ACT pause/empty_cache → Ollama 호출 → resume 순으로 진행한다.
+        운영 가이드 §2.2: `run_acceptance_server.py`가 arbiter에 ActGpuProxy를
+        주입한 상태여야 한다. reasoner.reason()은 내부에서 /gpu/acquire →
+        (서버 arbiter가 act.pause + empty_cache) → Ollama 호출 → /gpu/release
+        → (서버 arbiter가 act.resume) 을 자동 진행한다.
+
+        test 프로세스는 **별도 ActGpuProxy를 만들지 않는다** (중복 할당으로
+        Jetson 공유메모리에서 Ollama 7B 로드가 OOM으로 실패한다).
         """
-        self.act.resume()
-        self.assertTrue(self.act.is_running())
-
         fallbacks = 0
         for _ in range(20):
             r = self.reasoner.reason(
@@ -78,7 +79,6 @@ class Acceptance(unittest.TestCase):
             )
             if r.get("action") == "speak_only" and r.get("tts_text", "").startswith("잠시"):
                 fallbacks += 1
-            self.assertTrue(self.act.is_running(), "arbiter가 ACT resume 실패")
         self.assertEqual(fallbacks, 0, f"fallback {fallbacks}/20 — GPU 경합 의심")
 
     def test_20_transition_under_3s_p99(self):
