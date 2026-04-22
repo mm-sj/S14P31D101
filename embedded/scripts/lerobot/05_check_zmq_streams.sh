@@ -14,6 +14,8 @@ fi
 
 # shellcheck disable=SC1090
 source "$ENV_FILE"
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/common_env.sh"
 
 REALSENSE_SERIAL="${REALSENSE_SERIAL:-248622302354}"
 REALSENSE_ZMQ_PORT="${REALSENSE_ZMQ_PORT:-5555}"
@@ -33,13 +35,10 @@ echo "[5/5] ZMQ 스트림 상태 확인"
 echo
 
 ALL_CAMERA_CONFIGS=""
-if [[ -n "${ARM_COUNT:-}" ]]; then
-  for ((i=1; i<=ARM_COUNT; i++)); do
-    camera_var="ARM_${i}_ROBOT_CAMERAS"
-    pair_cameras="${!camera_var:-}"
-    [[ -n "$pair_cameras" ]] && ALL_CAMERA_CONFIGS+="$pair_cameras "
-  done
-fi
+while IFS= read -r side; do
+  side_cameras="$(side_var "$side" "ROBOT_CAMERAS" || true)"
+  [[ -n "$side_cameras" ]] && ALL_CAMERA_CONFIGS+="$side_cameras "
+done < <(arm_sides || true)
 [[ -n "${ROBOT_CAMERAS:-}" ]] && ALL_CAMERA_CONFIGS+="${ROBOT_CAMERAS} "
 
 if [[ "$START_PREVIEW" == "true" ]]; then
@@ -56,7 +55,7 @@ echo
 
 if [[ "$ALL_CAMERA_CONFIGS" != *"type: zmq"* ]]; then
   echo "ZMQ 카메라 설정이 없습니다."
-  echo "- ROBOT_CAMERAS 또는 ARM_N_ROBOT_CAMERAS 에 type: zmq 가 있어야 합니다."
+  echo "- ROBOT_CAMERAS 또는 ARM_LEFT/RIGHT_ROBOT_CAMERAS 에 type: zmq 가 있어야 합니다."
   exit 0
 fi
 
@@ -150,7 +149,7 @@ fi
 
 if [[ "$START_PREVIEW" == "true" ]]; then
   echo
-  echo "[안내] 두 개의 카메라 미리보기 창이 떠야 합니다. 영상이 실제로 보이는지 확인하세요."
+  echo "[안내] 카메라 미리보기 창이 떠야 합니다. 영상이 실제로 보이는지 확인하세요."
   read -r -p "front/side 미리보기 창이 모두 잘 보이면 ENTER 를 누르세요 (취소: Ctrl+C): "
 else
   echo "[판정]"
