@@ -46,10 +46,30 @@ embedded/
 
 LeRobot 실행 경로는 아래 한 벌만 사용합니다.
 
-- 실행 스크립트: `./scripts/lerobot/run_teleop.sh`
-- 하드웨어 점검: `./scripts/lerobot/check_hw.sh`
+- 실행 스크립트: `./scripts/lerobot/10_run_teleop.sh`
+- 하드웨어 점검: `./scripts/lerobot/00_check_hw.sh`
 - 설정 파일: `config/lerobot/teleop.env`
 - calibration: `calibration/lerobot/shared/`
+
+`scripts/lerobot/` 는 아래 규칙으로 정리합니다.
+
+- top-level 숫자 스크립트: 사람이 직접 실행하는 진입점
+- `checks/`: `00_check_hw.sh` 가 내부 호출하는 세부 점검 단계
+- `calibration/internal/`: rest pose / calibration 내부 구현
+- `relay/`: 카메라 스트림 publisher
+- `diagnostics/`: preview, raw motor 진단, stream wait
+- `recovery/`: 토크 해제, ID 재등록, 그리퍼 복구 같은 수동 복구 도구
+- `lib/`, `runtime/`: 공통 shell 함수와 파이썬 래퍼
+
+주요 진입점 번호는 아래처럼 구분합니다.
+
+- `00`: 하드웨어 점검
+- `01`: 개별 진단
+- `10`: teleop / rest
+- `20`: record
+- `30`: train / replay
+- `40`: calibration
+- `90`: recovery
 
 ## 팀 기본 흐름
 
@@ -83,18 +103,18 @@ LeRobot 실행 경로는 아래 한 벌만 사용합니다.
 
    ```bash
    ./scripts/check_ros2.sh
-   ./scripts/lerobot/check_hw.sh
+   ./scripts/lerobot/00_check_hw.sh
    ```
 
 5. teleop 설정 파일 복사 후 실행
 
    ```bash
    cp config/lerobot/teleop.env.example config/lerobot/teleop.env
-   ./scripts/lerobot/run_teleop.sh
+   ./scripts/lerobot/10_run_teleop.sh
    ```
 
    `teleop.env.example` 의 `/dev/ttyACM0`, `/dev/ttyACM1` 는 예시값입니다.
-   반드시 `./scripts/lerobot/check_hw.sh` 로 실제 리더/팔로워 포트를 확인한 뒤 수정하세요.
+   반드시 `./scripts/lerobot/00_check_hw.sh` 로 실제 리더/팔로워 포트를 확인한 뒤 수정하세요.
 
 6. `ros2_ws/src` 아래에 ROS2 패키지가 생기면 오버레이 워크스페이스 빌드
 
@@ -113,7 +133,7 @@ python3 --version
 source /opt/ros/humble/setup.bash
 ros2 doctor
 ./scripts/check_ros2.sh
-./scripts/lerobot/check_hw.sh
+./scripts/lerobot/00_check_hw.sh
 ```
 
 ## 지원 환경
