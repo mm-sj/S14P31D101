@@ -18,6 +18,8 @@ fi
 
 # shellcheck disable=SC1090
 source "$ENV_FILE"
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/common_env.sh"
 
 declare -a PORTS=()
 
@@ -30,14 +32,12 @@ add_port() {
   PORTS+=("$port")
 }
 
-if [[ -n "${ARM_COUNT:-}" ]]; then
-  for ((i=1; i<=ARM_COUNT; i++)); do
-    robot_var="ARM_${i}_ROBOT_PORT"
-    teleop_var="ARM_${i}_TELEOP_PORT"
-    add_port "${!robot_var:-}"
-    add_port "${!teleop_var:-}"
-  done
-else
+while IFS= read -r side; do
+  add_port "$(side_var "$side" "ROBOT_PORT" || true)"
+  add_port "$(side_var "$side" "TELEOP_PORT" || true)"
+done < <(arm_sides || true)
+
+if [[ "${#PORTS[@]}" -eq 0 ]]; then
   add_port "${ROBOT_PORT:-}"
   add_port "${TELEOP_PORT:-}"
 fi
