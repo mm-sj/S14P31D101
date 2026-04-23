@@ -25,23 +25,17 @@
 
 ```bash
 cd "$(git rev-parse --show-toplevel)/embedded"
-./scripts/lerobot/check_hw.sh
+./scripts/lerobot/00_check_hw.sh
 ```
 
-- `check_hw.sh` 로 먼저 리더와 팔로워가 각각 어느 `ttyACM`인지 확인합니다.
+- `00_check_hw.sh` 로 먼저 안정 심링크(`/dev/so101_*`)가 정상 생성되는지 확인합니다.
 - 카메라 없이 teleop만 먼저 검증해도 됩니다.
-- 처음 연결하는 사람은 아래 순서로 포트를 식별하는 것이 가장 확실합니다.
-  1. 리더/팔로워를 둘 다 연결한 상태에서 `./scripts/lerobot/check_hw.sh` 를 실행합니다.
-  2. 리더암 USB만 잠깐 분리한 뒤 다시 `./scripts/lerobot/check_hw.sh` 를 실행합니다.
-  3. 사라진 포트가 리더암 포트입니다.
-  4. 다시 리더암을 연결하고, 같은 방식으로 필요하면 팔로워암도 확인합니다.
-  5. 확인한 값을 `config/lerobot/teleop.env` 의 `ARM_LEFT_*`, `ARM_RIGHT_*` 포트 항목에 적습니다.
-- `ttyACM0`, `ttyACM1` 번호는 연결 순서에 따라 바뀔 수 있으니, 장비를 다시 꽂았으면 한 번 더 확인하는 것이 안전합니다.
-- 필요하면 아래 보조 명령으로 한 번 더 확인할 수 있습니다.
-- 포트가 자주 바뀌면 `/dev/serial/by-id/` 아래 경로를 `ARM_LEFT_ROBOT_PORT`, `ARM_LEFT_TELEOP_PORT`, `ARM_RIGHT_ROBOT_PORT`, `ARM_RIGHT_TELEOP_PORT`에 직접 넣어도 됩니다.
+- 기본 운영은 `/dev/so101_left`, `/dev/so101_right`, `/dev/so101_leader_left`, `/dev/so101_leader_right` 를 씁니다.
+- 이 안정 심링크가 안 보일 때만 임시로 `ttyACM*` 또는 `/dev/serial/by-id/` 경로를 직접 쓰는 것을 고려합니다.
+- 필요하면 아래 보조 명령으로 현재 생성 상태를 확인할 수 있습니다.
 
 ```bash
-ls -l /dev/ttyACM*
+ls -l /dev/so101_*
 ls -l /dev/serial/by-id/
 uv run lerobot-find-port
 ```
@@ -57,26 +51,26 @@ cp config/lerobot/teleop.env.example config/lerobot/teleop.env
 - `ARM_SIDES`
 - `ARM_LEFT_ROBOT_PORT`
 - `ARM_LEFT_TELEOP_PORT`
-- `ARM_LEFT_ROBOT_ID=follower_left`
+- `ARM_LEFT_ROBOT_ID=left`
 - `ARM_LEFT_TELEOP_ID=leader_left`
 - `ARM_RIGHT_ROBOT_PORT`
 - `ARM_RIGHT_TELEOP_PORT`
-- `ARM_RIGHT_ROBOT_ID=follower_right`
+- `ARM_RIGHT_ROBOT_ID=right`
 - `ARM_RIGHT_TELEOP_ID=leader_right`
 
 공용 calibration 파일은 아래 네 개를 canonical로 사용합니다.
 
-- `calibration/lerobot/shared/robots/so_follower/follower_left.json`
-- `calibration/lerobot/shared/robots/so_follower/follower_right.json`
+- `calibration/lerobot/shared/robots/so_follower/left.json`
+- `calibration/lerobot/shared/robots/so_follower/right.json`
 - `calibration/lerobot/shared/teleoperators/so_leader/leader_left.json`
 - `calibration/lerobot/shared/teleoperators/so_leader/leader_right.json`
 
 `teleop.env.example` 에 적힌 포트 값은 예시일 뿐입니다.
-반드시 `check_hw.sh` 로 실제 포트를 확인한 뒤 수정하세요.
+반드시 `00_check_hw.sh` 로 실제 포트를 확인한 뒤 수정하세요.
 
 ## 3. calibration 재사용
 
-`./scripts/lerobot/run_teleop.sh` 는 기본적으로 `embedded/calibration/lerobot/shared` 를 `HF_LEROBOT_CALIBRATION` 경로로 사용합니다.
+`./scripts/lerobot/10_run_teleop.sh` 는 기본적으로 `embedded/calibration/lerobot/shared` 를 `HF_LEROBOT_CALIBRATION` 경로로 사용합니다.
 
 즉 아래 조건이 맞으면 재캘리브레이션 없이 기존 JSON을 그대로 재사용할 수 있습니다.
 
@@ -84,7 +78,7 @@ cp config/lerobot/teleop.env.example config/lerobot/teleop.env
 - 모터 ID 등록이 이미 끝나 있음
 - `ARM_LEFT/RIGHT_*_ID` 값이 calibration 파일명과 일치
 
-현재 shared calibration(`follower_left/right.json`, `leader_left/right.json`)은 팀 공용으로 맞춰 둔 left/right 팔 기준입니다.
+현재 shared calibration(`left/right.json`, `leader_left/right.json`)은 팀 공용으로 맞춰 둔 left/right 팔 기준입니다.
 즉 같은 공용 팔을 다시 연결하는 경우에는 재사용해도 되지만, 다른 물리 장비를 쓰는 경우에는 본인 장비 기준으로
 ID를 다시 잡고 재캘리브레이션하는 것이 안전합니다.
 
@@ -93,7 +87,7 @@ ID를 다시 잡고 재캘리브레이션하는 것이 안전합니다.
 ## 4. teleoperation 실행
 
 ```bash
-./scripts/lerobot/run_teleop.sh
+./scripts/lerobot/10_run_teleop.sh
 ```
 
 실행 중 calibration 관련 안내가 나오면:
@@ -111,8 +105,8 @@ ID를 다시 잡고 재캘리브레이션하는 것이 안전합니다.
 ## 6. 재캘리브레이션이 필요한 경우만
 
 ```bash
-./scripts/lerobot/calibrate_side.sh --side left --both
-./scripts/lerobot/calibrate_side.sh --side right --both
+./scripts/lerobot/40_calibrate_side.sh --side left --both
+./scripts/lerobot/40_calibrate_side.sh --side right --both
 ```
 
 이건 아래 상황에서만 다시 합니다.

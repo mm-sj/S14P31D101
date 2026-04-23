@@ -1,13 +1,15 @@
 # LeRobot left/right 전환 및 scripts 정리 설계
 
+> 참고: 이 문서는 전환/재배치의 설계와 이력을 남기는 문서입니다. 현재 운영용 실행 경로와 번호 체계는 `embedded/README.md`, `docs/10_LeRobot_브링업.md`, `docs/11_LeRobot_볼펜_pick_place.md`를 기준으로 봅니다.
+
 ## 현재 상태
 
 2026-04-21 기준으로 left/right 전환의 핵심 마이그레이션은 적용됐습니다.
 
 - env canonical: `ARM_SIDES`, `ARM_LEFT_*`, `ARM_RIGHT_*`
 - calibration canonical:
-  - `follower_left.json`
-  - `follower_right.json`
+  - `left.json`
+  - `right.json`
   - `leader_left.json`
   - `leader_right.json`
 - 과거 잔재 `left_follower/right_follower`, `left_leader/right_leader` 는 제거됨
@@ -49,13 +51,13 @@
 - leader arm: `left`, `right`
 - env key: `ARM_LEFT_*`, `ARM_RIGHT_*`
 - calibration id:
-  - `follower_left`
-  - `follower_right`
+  - `left`
+  - `right`
   - `leader_left`
   - `leader_right`
 - calibration file:
-  - `robots/so_follower/follower_left.json`
-  - `robots/so_follower/follower_right.json`
+  - `robots/so_follower/left.json`
+  - `robots/so_follower/right.json`
   - `teleoperators/so_leader/leader_left.json`
   - `teleoperators/so_leader/leader_right.json`
 
@@ -107,12 +109,12 @@ ARM_SIDES="left right"
 
 ARM_LEFT_ROBOT_PORT=/dev/ttyACM0
 ARM_LEFT_TELEOP_PORT=/dev/ttyACM2
-ARM_LEFT_ROBOT_ID=follower_left
+ARM_LEFT_ROBOT_ID=left
 ARM_LEFT_TELEOP_ID=leader_left
 
 ARM_RIGHT_ROBOT_PORT=/dev/ttyACM1
 ARM_RIGHT_TELEOP_PORT=/dev/ttyACM3
-ARM_RIGHT_ROBOT_ID=follower_right
+ARM_RIGHT_ROBOT_ID=right
 ARM_RIGHT_TELEOP_ID=leader_right
 ```
 
@@ -146,8 +148,8 @@ ARM_RIGHT_ROBOT_CAMERAS='...'
 
 목표 canonical:
 
-- `follower_left.json`
-- `follower_right.json`
+- `left.json`
+- `right.json`
 - `leader_left.json`
 - `leader_right.json`
 
@@ -171,7 +173,7 @@ ARM_RIGHT_ROBOT_CAMERAS='...'
 
 실제로는 더 엄격하게 아래 순서를 지켜야 합니다.
 
-1. 현재 canonical(`leader_1/2`, `follower_1/2`)을 기준으로 새 canonical(`leader_left/right`, `follower_left/right`) 파일을 **복사 생성**
+1. 현재 canonical(`leader_1/2`, `follower_1/2`)을 기준으로 새 canonical(`leader_left/right`, `left/right`) 파일을 **복사 생성**
 2. env와 런타임 스크립트를 새 이름으로 전환
 3. 하드웨어 smoke test
 4. old canonical 제거
@@ -182,7 +184,7 @@ ARM_RIGHT_ROBOT_CAMERAS='...'
 
 같은 팔에 대해 `leader_1.json`과 `leader_left.json`가 동시에 canonical처럼 존재하면 안 됩니다.
 
-- 최종 canonical: `leader_left/right`, `follower_left/right`
+- 최종 canonical: `leader_left/right`, `left/right`
 - `leader_1/2`, `follower_1/2`는 migration 이후 제거 또는 deprecated 처리
 - `left_leader/right_leader`, `left_follower/right_follower`는 과거 네이밍 잔재로 보고 제거 대상으로 정리합니다.
 
@@ -190,9 +192,9 @@ ARM_RIGHT_ROBOT_CAMERAS='...'
 
 사용자는 여전히 아래처럼 짧게 실행할 수 있어야 합니다.
 
-- `./scripts/lerobot/check_hw.sh`
-- `./scripts/lerobot/run_teleop.sh`
-- `./scripts/lerobot/calibrate_side.sh --side left --both`
+- `./scripts/lerobot/00_check_hw.sh`
+- `./scripts/lerobot/10_run_teleop.sh`
+- `./scripts/lerobot/40_calibrate_side.sh --side left --both`
 
 내부적으로 하위 모듈을 호출하더라도 진입점은 유지하는 편이 좋습니다.
 
@@ -241,8 +243,8 @@ ARM_RIGHT_ROBOT_CAMERAS='...'
 ### 캘리브레이션 / 그리퍼 설정
 
 - `embedded/scripts/lerobot/calibrate_pair.sh`
-- `embedded/scripts/lerobot/calibrate_arm.sh`
-- `embedded/scripts/lerobot/set_gripper_direction.sh`
+- `embedded/scripts/lerobot/calibration/internal/calibrate_arm.sh`
+- `embedded/scripts/lerobot/recovery/set_gripper_direction.sh`
 
 ### calibration 파일
 
@@ -250,8 +252,8 @@ ARM_RIGHT_ROBOT_CAMERAS='...'
 - `embedded/calibration/lerobot/shared/robots/so_follower/follower_2.json`
 - `embedded/calibration/lerobot/shared/teleoperators/so_leader/leader_1.json`
 - `embedded/calibration/lerobot/shared/teleoperators/so_leader/leader_2.json`
-- `embedded/calibration/lerobot/shared/robots/so_follower/follower_left.json`
-- `embedded/calibration/lerobot/shared/robots/so_follower/follower_right.json`
+- `embedded/calibration/lerobot/shared/robots/so_follower/left.json`
+- `embedded/calibration/lerobot/shared/robots/so_follower/right.json`
 - `embedded/calibration/lerobot/shared/teleoperators/so_leader/leader_left.json`
 - `embedded/calibration/lerobot/shared/teleoperators/so_leader/leader_right.json`
 - `embedded/calibration/lerobot/shared/robots/so_follower/left_follower.json`
@@ -348,13 +350,13 @@ ARM_RIGHT_ROBOT_CAMERAS='...'
 
 변경:
 
-- canonical을 `follower_left/right`, `leader_left/right`로 전환
+- canonical을 `left/right`, `leader_left/right`로 전환
 
 권장 절차:
 
 1. 현재 실제로 쓰는 `leader_1/2`, `follower_1/2`를 기준으로 side 매핑 확정
 2. 대응 side 이름으로 **복사**해 old/new가 함께 존재하는 상태를 먼저 만듦
-3. env id를 `leader_left/right`, `follower_left/right`로 변경
+3. env id를 `leader_left/right`, `left/right`로 변경
 4. 실제 스크립트가 새 파일을 읽는지 확인
 5. 기존 `1/2` 파일 제거 또는 deprecated
 
@@ -375,7 +377,7 @@ ARM_RIGHT_ROBOT_CAMERAS='...'
 
 작업:
 
-- `leader_1/2`, `follower_1/2`를 기준으로 `leader_left/right`, `follower_left/right`를 생성
+- `leader_1/2`, `follower_1/2`를 기준으로 `leader_left/right`, `left/right`를 생성
 - `prepare_bimanual_calibration_aliases.sh`, `prepare_side_named_calibrations.sh` 제거
 - `left_leader/right_leader`, `left_follower/right_follower` 제거
 - `teleop.env`, `teleop.env.example`를 `ARM_LEFT_*`, `ARM_RIGHT_*` 구조로 전환
