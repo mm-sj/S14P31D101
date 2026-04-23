@@ -2,141 +2,143 @@ import asyncio
 import json
 import logging
 import time
+import threading
 import websockets
-# 비전 모듈 임포트 (젯슨 + 카메라 연결 환경에서만 동작)
-try:
-    import pyrealsense2 as _rs  # 실제 라이브러리가 설치되어 있는지 확인
-    from vision.vision_camera import RealsenseCamera
-    from vision.vision_detector import YoloDetector, build_perception_json
-    VISION_AVAILABLE = True
-except ImportError:
-    # 윈도우 개발 환경처럼 카메라/라이브러리가 없을 때는 더미 모드로 동작
-    VISION_AVAILABLE = False
+from websockets.exceptions import ConnectionClosed
 
-# Configure logging (하트비트는 5초마다 콘솔을 도배하므로 DEBUG 모드로 숨기고, 중요 이벤트만 INFO로 출력)
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-logger = logging.getLogger("DeskMate1_Client")
-
-if not VISION_AVAILABLE:
-    logger.warning("[DUMMY MODE] Vision 모듈 없음 (카메라 미연결). 더미 데이터로 동작합니다.")
+logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+logger = logging.getLogger("Jabis1_Client")
 
 SERVER_URI = "ws://localhost:9000/ws"
 
-async def heartbeat_task(websocket):
-    """백그라운드에서 5초마다 서버로 생존 신고(Ping)를 날리는 태스크"""
-    try:
-        # count = 0
-        while True:
-            # if count >= 2:
-            #     logger.warning("[테스트] 하트비트를 딱 2번 보내고 멈춤")
-            #     await asyncio.sleep(9999) # 10초 타임아웃을 유발하기 위해 영원히 잠듦
-
-            hb_msg = {
-                "type": "heartbeat",
-                "timestamp": str(time.time())
-            }
-            await websocket.send(json.dumps(hb_msg))
-            # 너무 잦은 하트비트 출력은 시야를 가리므로 debug로 처리 (보고 싶으면 level=logging.DEBUG로 변경)
-            logger.debug("Sent heartbeat to server") 
-            # count += 1
-            await asyncio.sleep(5.0) # 5초 대기
-    except ConnectionClosed:
-        logger.warning("Heartbeat task stopped: Connection closed.")
-    except Exception as e:
-        logger.error(f"Heartbeat task error: {e}")
-
-async def message_receiver(websocket):
-    """서버로부터 오는 응답(Ack 등)을 비동기적으로 계속 받아내는 태스크"""
-    try:
-        async for message in websocket:
-            try:
-                data = json.loads(message)
-                if data.get("type") == "heartbeat_ack":
-                    logger.debug("Received heartbeat ACK")
-                else:
-                    logger.info(f"Received Server Response: {data}")
-            except Exception:
-                logger.info(f"Received raw message: {message}")
-    except ConnectionClosed:
-        logger.warning("Receiver task stopped: Connection closed.")
-
-async def run_client():
-    """서버와 끊기면 재연결(Backoff)을 수행하는 단단한 좀비 클라이언트 루프"""
-    reconnect_delay = 1.0 # 초기 재접속 대기 시간 (1초)
+class JabisClient:
+    """Jabis 1호기 통신 클라이언트 (백그라운드 실행 지원)
     
-    while True:
-        logger.info(f"Attempting to connect to {SERVER_URI}...")
+    비전(YOLO)이나 음성(KWS) 모듈에서 이 클래스를 임포트하여
+    동기적(일반 while 루프) 환경에서도 비동기적 웹소켓 통신을 사용할 수 있게 해주는 래퍼입니다.
+    """
+    def __init__(self, uri=SERVER_URI):
+        self.uri = uri
+        self.loop = asyncio.new_event_loop()
+        self.queue = asyncio.Queue()  # 비동기 통신 전용 우편함
+        self.thread = threading.Thread(target=self._run_loop, daemon=True)
         
+    def start(self):
+        """무한 반복되는 카메라/음성 루프 밖에서 한 번만 호출하여 백그라운드 통신을 시작합니다."""
+        logger.info("결합형 백그라운드 웹소켓 클라이언트를 시작합니다.")
+        self.thread.start()
+        
+    def _run_loop(self):
+        asyncio.set_event_loop(self.loop)
+        self.loop.run_until_complete(self._run_client())
+        
+    def _send_data_threadsafe(self, message: dict):
+        """어떤 스레드에서든 안전하게 비동기 환경 큐로 메시지를 넣는 내부 메서드"""
+        if self.loop.is_running():
+            asyncio.run_coroutine_threadsafe(self.queue.put(message), self.loop)
+        else:
+            logger.warning("Event loop is not running. Could not queue message.")
+
+    # ------------------------------------------------------------------
+    # 외부 모듈 편의용 전송 API
+    # ------------------------------------------------------------------
+
+    def send_perception(self, objects: list):
+        """비전 담당자가 사용할 함수: 인식된 물체 리스트를 넘기면 2호기로 쏴줍니다."""
+        msg = {
+            "type": "perception",
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
+            "objects": objects
+        }
+        self._send_data_threadsafe(msg)
+        
+    def send_estop(self, reason: str = "Voice Command E-Stop"):
+        """음성 담당자가 사용할 함수: '멈춰' 키워드 인식 시 호출합니다."""
+        msg = {
+            "type": "e_stop",
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
+            "data": {"reason": reason}
+        }
+        self._send_data_threadsafe(msg)
+
+    # ------------------------------------------------------------------
+    # 클라이언트 코어 내부 동작
+    # ------------------------------------------------------------------
+
+    async def _heartbeat_task(self, websocket):
         try:
-            async with websockets.connect(SERVER_URI) as websocket:
-                logger.info("Successfully connected to the server!")
-                reconnect_delay = 1.0 # 연결 무사히 성공하면 페널티 시간 초기화
-                
-                # 백그라운드 태스크(구인) 2마리 투입!
-                # 1. 5초마다 하트비트를 보내는 태스크
-                hb_worker = asyncio.create_task(heartbeat_task(websocket))
-                # 2. 메세지를 받는 태스크
-                recv_worker = asyncio.create_task(message_receiver(websocket))
-                
-                # --- 메인 파이프라인: 카메라 인식 → 2호기로 실시간 전송 ---
-                if VISION_AVAILABLE:
-                    # [진짜 모드] 젯슨 + RealSense 카메라 환경
-                    logger.info("[VISION MODE] 카메라 및 YOLO 모델을 초기화합니다...")
-                    camera = RealsenseCamera()
-                    detector = YoloDetector()
-                    camera.start()
-                    logger.info("[VISION MODE] 카메라 스트리밍 시작! 2호기로 perception 데이터를 실시간 전송합니다.")
-                    try:
-                        while True:
-                            frame_data = camera.read()
-                            if frame_data is None:
-                                await asyncio.sleep(0.01)
-                                continue
-
-                            color_image, _, depth_frame = frame_data
-                            detections = detector.detect(
-                                color_image,
-                                depth_frame=depth_frame,
-                                depth_intrinsics=camera.depth_intrinsics,
-                            )
-
-                            # build_perception_json이 server.py 라우터 포맷에 맞는 JSON을 자동 생성!
-                            msg = build_perception_json(detections)
-                            await websocket.send(json.dumps(msg, ensure_ascii=False))
-                            logger.debug(f"Sent perception: {len(detections)} objects detected.")
-
-                            # 카메라 30fps 기준 약 33ms 대기 (서버 과부하 방지)
-                            await asyncio.sleep(0.033)
-                    finally:
-                        camera.stop()
-                else:
-                    # [더미 모드] 윈도우 개발 환경 (카메라 없음)
-                    logger.info("[DUMMY MODE] 3초 후 가짜 perception 데이터 1회 전송...")
-                    await asyncio.sleep(3)
-                    dummy_msg = {
-                        "type": "perception",
-                        "timestamp": str(time.time()),
-                        "objects": [{"name": "컵", "position_3d": {"x": 0.35, "y": 0.22, "z": 0.05}}]
-                    }
-                    await websocket.send(json.dumps(dummy_msg, ensure_ascii=False))
-                    logger.info("[DUMMY MODE] 더미 데이터 전송 완료. 하트비트 유지 중...")
-
-                # 랜선이 뽑히면 아래 await가 에러를 뱉고 밖으로(except 블록으로) 튕겨 나감
-                await asyncio.gather(hb_worker, recv_worker)
-                
-        except (websockets.exceptions.ConnectionClosedError, ConnectionRefusedError) as e:
-            logger.error(f"Connection lost or refused: {e}")
-        except Exception as e:
-            logger.error(f"Unexpected error: {e}")
+            while True:
+                hb_msg = {"type": "heartbeat", "timestamp": str(time.time())}
+                await websocket.send(json.dumps(hb_msg))
+                logger.debug("Sent heartbeat to server")
+                await asyncio.sleep(5.0)
+        except ConnectionClosed:
+            logger.warning("Heartbeat task stopped: Connection closed.")
             
-        # 연결이 끊겼을 경우 Exponential Backoff 재연결 (최대 30초까지만 대기)
-        logger.info(f"Reconnecting in {reconnect_delay} seconds...")
-        await asyncio.sleep(reconnect_delay)
-        reconnect_delay = min(reconnect_delay * 2, 30.0)
+    async def _message_receiver(self, websocket):
+        try:
+            async for message in websocket:
+                try:
+                    data = json.loads(message)
+                    if data.get("type") == "heartbeat_ack":
+                        logger.debug("Received heartbeat ACK")
+                    else:
+                        logger.info(f"Received Server Response: {data}")
+                except Exception:
+                    logger.info(f"Received raw message: {message}")
+        except ConnectionClosed:
+            logger.warning("Receiver task stopped: Connection closed.")
+            
+    async def _message_sender(self, websocket):
+        """메시지 큐에 데이터가 쌓이면 즉각 빼내서 실제 웹소켓으로 발송합니다."""
+        try:
+            while True:
+                message = await self.queue.get()
+                await websocket.send(json.dumps(message, ensure_ascii=False))
+                self.queue.task_done()
+                logger.info(f"Sent {message['type']} signal successfully.")
+        except ConnectionClosed:
+            logger.warning("Sender task stopped: Connection closed.")
 
+    async def _run_client(self):
+        reconnect_delay = 1.0
+        while True:
+            logger.info(f"Attempting to connect to {self.uri}...")
+            try:
+                async with websockets.connect(self.uri) as websocket:
+                    logger.info("Successfully connected to the server!")
+                    reconnect_delay = 1.0 # 징크스 타이머 초기화
+                    
+                    # 3인방 코루틴 투입 (생존신고, 응답수신, 데이터발송)
+                    hb_worker = asyncio.create_task(self._heartbeat_task(websocket))
+                    recv_worker = asyncio.create_task(self._message_receiver(websocket))
+                    send_worker = asyncio.create_task(self._message_sender(websocket))
+                    
+                    await asyncio.gather(hb_worker, recv_worker, send_worker)
+            except (websockets.exceptions.ConnectionClosedError, ConnectionRefusedError) as e:
+                logger.error(f"Connection lost or error: {e}")
+            except Exception as e:
+                logger.error(f"Unexpected WS Error: {e}")
+                
+            logger.info(f"Reconnecting in {reconnect_delay} seconds...")
+            await asyncio.sleep(reconnect_delay)
+            reconnect_delay = min(reconnect_delay * 2, 30.0)
+
+# 이 파일을 직접 실행할 때 돌아가는 테스트 코드 (비전 통신 데모용)
 if __name__ == "__main__":
-    logger.info("Starting Jetson 1 Client Pipeline...")
+    logger.info("Jabis 통신 인프라 단독 테스트 모드")
+    
+    # 1. 클라이언트 켜고 백그라운드로 밀어넣기
+    client = JabisClient()
+    client.start()
+    
+    # 2. 메인 스레드는 자기 할 일 (비전 무한루프) 자유롭게 수행
     try:
-        asyncio.run(run_client())
+        logger.info("더미 비전 루프 시작: 5초마다 Perception 데이터를 큐에 넣습니다...")
+        while True:
+            time.sleep(5)
+            # 가상 비전 데이터 쏘기 
+            dummy_objects = [{"name": "물병", "position_3d": {"x": 0.40, "y": 0.15, "z": 0.10}}]
+            client.send_perception(dummy_objects)
     except KeyboardInterrupt:
-        logger.info("Client stopped by User (Ctrl+C).")
+        logger.info("사용자 인터럽트(Ctrl+C). 테스트를 종료합니다.")
