@@ -11,7 +11,7 @@ interface DeskEnvProps {
 
 export function DeskEnv({ position, rotation }: DeskEnvProps) {
   // src/assets 밖의 public 폴더에 접근하므로 절대 경로 사용
-  const { scene } = useGLTF('/models/env/desk1000x500.glb');
+  const { scene } = useGLTF('/models/env/desk_1200x600x700.glb');
 
   // 책상 메쉬 그림자 설정
   scene.traverse((node: any) => {
@@ -26,4 +26,4 @@ export function DeskEnv({ position, rotation }: DeskEnvProps) {
 }
 
 // 다음 렌더링 최적화를 위한 프리로드
-useGLTF.preload('/models/env/desk1000x500.glb');
+useGLTF.preload('/models/env/desk_1200x600x700.glb');
