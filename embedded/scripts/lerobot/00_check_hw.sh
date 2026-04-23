@@ -243,6 +243,40 @@ run_check() {
   echo
 }
 
+run_optional_wrist_camera_mapping() {
+  local answer
+  local mapper="$ROOT_DIR/scripts/lerobot/diagnostics/identify_wrist_cameras.sh"
+
+  echo "==============================="
+  echo "  선택: 손목 카메라 left/right 확인"
+  echo "==============================="
+  echo "UVC 손목카메라 2대가 같은 serial 로 잡히면 자동 구분이 불가능합니다."
+  echo "record 전에 현재 화면을 보고 wrist_left / wrist_right 를 teleop.env 에 기록합니다."
+  read -r -p "지금 손목 카메라 left/right 확인을 진행할까요? [y/N]: " answer
+  if [[ "$answer" != "y" && "$answer" != "Y" ]]; then
+    RESULTS+=("SKIP 손목 카메라 left/right 확인")
+    echo
+    return 0
+  fi
+
+  if [[ ! -x "$mapper" ]]; then
+    echo "[error] mapper 스크립트가 실행 가능하지 않습니다: $mapper"
+    RESULTS+=("FAIL 손목 카메라 left/right 확인")
+    HAS_FAILURE=1
+    echo
+    return 1
+  fi
+
+  if "$mapper" --write-env; then
+    RESULTS+=("OK   손목 카메라 left/right 확인")
+    refresh_side_config
+  else
+    RESULTS+=("FAIL 손목 카메라 left/right 확인")
+    HAS_FAILURE=1
+  fi
+  echo
+}
+
 run_optional_motor_registration() {
   local answer port target_ids
 
@@ -601,6 +635,7 @@ migrate_env_to_stable_ports
 run_check "01 USB 장치" "$ROOT_DIR/scripts/lerobot/checks/01_check_usb.sh"
 run_check "02 포트 점유" "$ROOT_DIR/scripts/lerobot/checks/02_check_port_owner.sh"
 run_check "03 RealSense" "$ROOT_DIR/scripts/lerobot/checks/03_check_realsense.sh"
+run_optional_wrist_camera_mapping
 run_optional_motor_registration
 run_check "04 모터 응답/동작" "$ROOT_DIR/scripts/lerobot/checks/04_check_motors.sh"
 if ! confirm_runtime_mapping; then

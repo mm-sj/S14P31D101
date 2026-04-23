@@ -22,6 +22,7 @@ START_PREVIEW="${START_PREVIEW:-true}"
 
 RELAY_PIDS=()
 PREVIEW_PIDS=()
+LOG_DIR="$(mktemp -d)"
 
 echo "[5/5] ZMQ 스트림 상태 확인"
 echo
@@ -57,6 +58,7 @@ cleanup() {
       kill "$pid" 2>/dev/null || true
     fi
   done
+  rm -rf "$LOG_DIR"
 }
 trap cleanup EXIT INT TERM
 
@@ -79,7 +81,7 @@ wait_for_stream() {
 
 ensure_relay_stream() {
   local camera_key="$1"
-  local port camera_name relay_pid
+  local port camera_name relay_pid relay_log
   port="$(zmq_var "$camera_key" "PORT")"
   camera_name="$(zmq_var "$camera_key" "CAMERA_NAME")"
 
@@ -88,16 +90,27 @@ ensure_relay_stream() {
   fi
 
   echo "[info] ${camera_key} relay를 자동 시작합니다..."
-  "$ROOT_DIR/scripts/lerobot/relay/run_zmq_relay.sh" "$camera_key" &
+  relay_log="$LOG_DIR/${camera_key}.relay.log"
+  "$ROOT_DIR/scripts/lerobot/relay/run_zmq_relay.sh" "$camera_key" >"$relay_log" 2>&1 &
   relay_pid=$!
   RELAY_PIDS+=("$relay_pid")
 
   sleep 2
-  wait_for_stream "$port" "$camera_name"
   if ! kill -0 "$relay_pid" 2>/dev/null; then
     echo "[error] ${camera_key} relay가 바로 종료되었습니다."
+    echo "[relay log: ${camera_key}]"
+    sed -n '1,120p' "$relay_log" || true
     return 1
   fi
+
+  if wait_for_stream "$port" "$camera_name"; then
+    return 0
+  fi
+
+  echo "[error] ${camera_key} relay는 실행 중이지만 첫 프레임을 보내지 못했습니다."
+  echo "[relay log: ${camera_key}]"
+  sed -n '1,120p' "$relay_log" || true
+  return 1
 }
 
 start_preview() {

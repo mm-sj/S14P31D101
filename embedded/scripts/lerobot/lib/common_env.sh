@@ -111,6 +111,13 @@ zmq_var() {
     side:BACKEND) printf '%s' "${SIDE_RELAY_BACKEND:-200}" ;;
     side:FOURCC) printf '%s' "${SIDE_RELAY_FOURCC:-MJPG}" ;;
     side:PREVIEW) printf '%s' "true" ;;
+    *:WIDTH) printf '%s' "640" ;;
+    *:HEIGHT) printf '%s' "480" ;;
+    *:FPS) printf '%s' "30" ;;
+    *:JPEG_QUALITY) printf '%s' "80" ;;
+    *:BACKEND) printf '%s' "200" ;;
+    *:FOURCC) printf '%s' "MJPG" ;;
+    *:PREVIEW) printf '%s' "true" ;;
     *) return 1 ;;
   esac
 }

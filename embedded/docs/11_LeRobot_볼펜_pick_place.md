@@ -152,40 +152,40 @@ CAMERA_MODE=front_side
 
 ```bash
 ./scripts/lerobot/relay/run_zmq_relay.sh front
-./scripts/lerobot/relay/run_zmq_relay.sh side
-./scripts/lerobot/relay/run_zmq_relay.sh wrist
+./scripts/lerobot/relay/run_zmq_relay.sh wrist_left
+./scripts/lerobot/relay/run_zmq_relay.sh wrist_right
 ```
 
 2. 별도 미리보기 창 실행
 
 ```bash
 ./scripts/lerobot/diagnostics/preview_camera.sh front
-./scripts/lerobot/diagnostics/preview_camera.sh side
-./scripts/lerobot/diagnostics/preview_camera.sh wrist
+./scripts/lerobot/diagnostics/preview_camera.sh wrist_left
+./scripts/lerobot/diagnostics/preview_camera.sh wrist_right
 ```
 
 3. `teleop.env` 에 `ZMQ_CAMERA_KEYS` 와 카메라별 `ZMQ_<KEY>_*` 값을 설정하고,
    `ROBOT_CAMERAS` 또는 `ARM_<SIDE>_ROBOT_CAMERAS` 를 ZMQ consumer 기준으로 설정
 
 ```dotenv
-ZMQ_CAMERA_KEYS="front side wrist"
+ZMQ_CAMERA_KEYS="front wrist_left wrist_right"
 
 ZMQ_FRONT_KIND=realsense
 ZMQ_FRONT_CAMERA_NAME=front
 ZMQ_FRONT_PORT=5555
 ZMQ_FRONT_SERIAL=248622302354
 
-ZMQ_SIDE_KIND=opencv
-ZMQ_SIDE_CAMERA_NAME=side
-ZMQ_SIDE_PORT=5556
-ZMQ_SIDE_DEVICE=/dev/video0
+ZMQ_WRIST_LEFT_KIND=opencv
+ZMQ_WRIST_LEFT_CAMERA_NAME=wrist_left
+ZMQ_WRIST_LEFT_PORT=5556
+ZMQ_WRIST_LEFT_DEVICE=/dev/v4l/by-path/...-video-index0
 
-ZMQ_WRIST_KIND=opencv
-ZMQ_WRIST_CAMERA_NAME=wrist
-ZMQ_WRIST_PORT=5557
-ZMQ_WRIST_DEVICE=/dev/video2
+ZMQ_WRIST_RIGHT_KIND=opencv
+ZMQ_WRIST_RIGHT_CAMERA_NAME=wrist_right
+ZMQ_WRIST_RIGHT_PORT=5557
+ZMQ_WRIST_RIGHT_DEVICE=/dev/v4l/by-path/...-video-index0
 
-ARM_LEFT_ROBOT_CAMERAS='{ front: {type: zmq, server_address: "127.0.0.1", port: 5555, camera_name: "front", width: 640, height: 480, fps: 15}, side: {type: zmq, server_address: "127.0.0.1", port: 5556, camera_name: "side", width: 640, height: 480, fps: 30}, wrist: {type: zmq, server_address: "127.0.0.1", port: 5557, camera_name: "wrist", width: 640, height: 480, fps: 30}}'
+ROBOT_CAMERAS='{ front: {type: zmq, server_address: "127.0.0.1", port: 5555, camera_name: "front", width: 640, height: 480, fps: 15}, wrist_left: {type: zmq, server_address: "127.0.0.1", port: 5556, camera_name: "wrist_left", width: 640, height: 480, fps: 30}, wrist_right: {type: zmq, server_address: "127.0.0.1", port: 5557, camera_name: "wrist_right", width: 640, height: 480, fps: 30}}'
 ```
 
 이 구조에서는:
@@ -194,7 +194,7 @@ ARM_LEFT_ROBOT_CAMERAS='{ front: {type: zmq, server_address: "127.0.0.1", port: 
 - `diagnostics/preview_camera.sh <camera_key>` 는 같은 ZMQ 스트림을 구독해서 보여줍니다.
 - `20_record_pen.sh` / `10_run_teleop.sh` / `checks/05_check_zmq_streams.sh` 도 같은 ZMQ 스트림을 camera input 으로 사용합니다.
 
-즉 사람과 LeRobot 이 같은 `front/side/wrist` 영상을 보게 됩니다.
+즉 사람과 LeRobot 이 같은 `front/wrist_left/wrist_right` 영상을 보게 됩니다.
 
 매번 relay 와 preview 를 따로 올리기 불편하면 아래 래퍼를 써도 됩니다.
 
