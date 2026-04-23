@@ -14,7 +14,7 @@
 추가로 학습을 바로 이어서 하고 싶다면 아래 스크립트를 씁니다.
 
 ```bash
-./scripts/lerobot/train_pen.sh
+./scripts/lerobot/30_train_pen.sh
 ```
 
 ## 1. 전제
@@ -75,8 +75,8 @@ ROBOT_CAMERAS='{ front: {type: opencv, index_or_path: 0, width: 640, height: 480
 - `0`, `2`는 예시입니다.
 - 실제 카메라 번호는 장비마다 다를 수 있습니다.
 - `teleop.env` 는 bash가 읽기 때문에 `ROBOT_CAMERAS` 값 전체를 작은따옴표로 감싸야 합니다.
-- 가장 쉬운 확인 방법은 카메라 2대를 모두 연결한 뒤 `./scripts/lerobot/check_hw.sh` 를 실행하고,
-  카메라 하나를 잠깐 분리한 뒤 다시 `./scripts/lerobot/check_hw.sh` 를 실행해서
+- 가장 쉬운 확인 방법은 카메라 2대를 모두 연결한 뒤 `./scripts/lerobot/00_check_hw.sh` 를 실행하고,
+  카메라 하나를 잠깐 분리한 뒤 다시 `./scripts/lerobot/00_check_hw.sh` 를 실행해서
   사라진 `/dev/video*` 가 어떤 카메라인지 확인하는 것입니다.
 - 필요하면 `uv run lerobot-find-cameras opencv` 로 한 번 더 확인합니다.
 
@@ -113,9 +113,9 @@ cp config/lerobot/record.env.example config/lerobot/record.env
 
 ```dotenv
 ARM_SIDES="left"
-ARM_LEFT_ROBOT_PORT=/dev/ttyACM2
-ARM_LEFT_TELEOP_PORT=/dev/ttyACM1
-ARM_LEFT_ROBOT_ID=follower_left
+ARM_LEFT_ROBOT_PORT=/dev/so101_left
+ARM_LEFT_TELEOP_PORT=/dev/so101_leader_left
+ARM_LEFT_ROBOT_ID=left
 ARM_LEFT_TELEOP_ID=leader_left
 ```
 
@@ -144,48 +144,70 @@ CAMERA_MODE=front_side
 - `PUSH_TO_HUB=false`
   - 이번 단계에서는 Hub 업로드 안 함
 
-### 4-3. 같은 PC에서 RealSense 를 보면서 수집하기
+### 4-3. 같은 PC에서 ZMQ 카메라를 보면서 수집하기
 
-RealSense 를 학습 데이터에도 넣고, 동시에 네가 같은 영상을 보면서 teleop 하려면 아래처럼 구성합니다.
+학습 데이터에도 넣고, 동시에 네가 같은 영상을 보면서 teleop 하려면 카메라를 ZMQ relay 뒤로 붙이는 게 맞습니다.
 
-1. RealSense relay 실행
+1. 카메라별 relay 실행
 
 ```bash
-./scripts/lerobot/run_realsense_relay.sh
+./scripts/lerobot/relay/run_zmq_relay.sh front
+./scripts/lerobot/relay/run_zmq_relay.sh side
+./scripts/lerobot/relay/run_zmq_relay.sh wrist
 ```
 
 2. 별도 미리보기 창 실행
 
 ```bash
-./scripts/lerobot/preview_front.sh
+./scripts/lerobot/diagnostics/preview_camera.sh front
+./scripts/lerobot/diagnostics/preview_camera.sh side
+./scripts/lerobot/diagnostics/preview_camera.sh wrist
 ```
 
-3. `teleop.env` 의 `ROBOT_CAMERAS` 를 ZMQ consumer 기준으로 설정
+3. `teleop.env` 에 `ZMQ_CAMERA_KEYS` 와 카메라별 `ZMQ_<KEY>_*` 값을 설정하고,
+   `ROBOT_CAMERAS` 또는 `ARM_<SIDE>_ROBOT_CAMERAS` 를 ZMQ consumer 기준으로 설정
 
 ```dotenv
-ROBOT_CAMERAS='{ front: {type: zmq, server_address: "127.0.0.1", port: 5555, camera_name: "front", width: 640, height: 480, fps: 15}, side: {type: opencv, index_or_path: "/dev/video0", width: 640, height: 480, fps: 30, fourcc: "MJPG", backend: 200}}'
+ZMQ_CAMERA_KEYS="front side wrist"
+
+ZMQ_FRONT_KIND=realsense
+ZMQ_FRONT_CAMERA_NAME=front
+ZMQ_FRONT_PORT=5555
+ZMQ_FRONT_SERIAL=248622302354
+
+ZMQ_SIDE_KIND=opencv
+ZMQ_SIDE_CAMERA_NAME=side
+ZMQ_SIDE_PORT=5556
+ZMQ_SIDE_DEVICE=/dev/video0
+
+ZMQ_WRIST_KIND=opencv
+ZMQ_WRIST_CAMERA_NAME=wrist
+ZMQ_WRIST_PORT=5557
+ZMQ_WRIST_DEVICE=/dev/video2
+
+ARM_LEFT_ROBOT_CAMERAS='{ front: {type: zmq, server_address: "127.0.0.1", port: 5555, camera_name: "front", width: 640, height: 480, fps: 15}, side: {type: zmq, server_address: "127.0.0.1", port: 5556, camera_name: "side", width: 640, height: 480, fps: 30}, wrist: {type: zmq, server_address: "127.0.0.1", port: 5557, camera_name: "wrist", width: 640, height: 480, fps: 30}}'
 ```
 
 이 구조에서는:
 
-- `realsense_relay.py` 가 RealSense 장치를 **유일하게** 엽니다.
-- `preview_front.sh` 는 같은 ZMQ 스트림을 구독해서 보여줍니다.
-- `record_pen.sh` / `run_teleop.sh` 도 같은 ZMQ 스트림을 camera input 으로 사용합니다.
+- `relay/run_zmq_relay.sh <camera_key>` 가 각 카메라 장치를 **유일하게** 엽니다.
+- `diagnostics/preview_camera.sh <camera_key>` 는 같은 ZMQ 스트림을 구독해서 보여줍니다.
+- `20_record_pen.sh` / `10_run_teleop.sh` / `checks/05_check_zmq_streams.sh` 도 같은 ZMQ 스트림을 camera input 으로 사용합니다.
 
-즉 사람과 LeRobot 이 같은 front 영상을 보게 됩니다.
+즉 사람과 LeRobot 이 같은 `front/side/wrist` 영상을 보게 됩니다.
 
 매번 relay 와 preview 를 따로 올리기 불편하면 아래 래퍼를 써도 됩니다.
 
 ```bash
-./scripts/lerobot/record_with_preview.sh
+./scripts/lerobot/21_record_with_preview.sh
 ```
 
-- 내부적으로 `run_realsense_relay.sh` -> `preview_front.sh` -> `record_pen.sh` 순서로 자동 실행합니다.
+- 내부적으로 `relay/run_realsense_relay.sh` -> `diagnostics/preview_front.sh` -> `20_record_pen.sh` 순서로 자동 실행합니다.
 - 종료하면 preview 와 relay 도 같이 정리합니다.
 - preview 없이 기록만 하고 싶으면:
 
 ```bash
-START_PREVIEW=false ./scripts/lerobot/record_with_preview.sh
+START_PREVIEW=false ./scripts/lerobot/21_record_with_preview.sh
 ```
 
 ## 5. 성공 기준
@@ -203,7 +225,7 @@ START_PREVIEW=false ./scripts/lerobot/record_with_preview.sh
 실행:
 
 ```bash
-./scripts/lerobot/record_pen.sh
+./scripts/lerobot/20_record_pen.sh
 ```
 
 이 스크립트는 내부적으로 아래를 조합합니다.
@@ -228,7 +250,7 @@ START_PREVIEW=false ./scripts/lerobot/record_with_preview.sh
 - **`←` 왼쪽 화살표**: 현재 episode 를 **버리고** 같은 episode 를 다시 녹화. 이 동작은 `lerobot-record` 내부 재시작이라, wrapper 레벨의 rest prep 은 다시 돌지 않습니다.
 - **`ESC`**: 전체 세션 중단. 이미 저장된 episode 는 보존됨.
 
-`→` 이후에는 현재 `lerobot-record` 호출이 끝난 뒤, `record_pen.sh` 가 **rest prep** 을 한 번 더 실행하고 다음 episode 로 넘어갑니다.
+`→` 이후에는 현재 `lerobot-record` 호출이 끝난 뒤, `20_record_pen.sh` 가 **rest prep** 을 한 번 더 실행하고 다음 episode 로 넘어갑니다.
 
 ### 6-2. Ctrl+C 의 함정
 
@@ -244,7 +266,7 @@ Ctrl+C 는 **빠른 강제 종료**입니다.
 Ctrl+C 뒤에 rest 자세로 되돌리고 싶으면 수동으로 아래를 한 번 더 돌리면 됩니다.
 
 ```bash
-uv run python scripts/lerobot/goto_rest.py \
+uv run python scripts/lerobot/calibration/internal/goto_rest.py \
   --mode=park \
   --leader-rest-pose config/lerobot/leader_rest_pose.json \
   --follower-rest-pose config/lerobot/follower_rest_pose.json
@@ -264,7 +286,7 @@ ls ~/.cache/huggingface/lerobot/${DATASET_REPO_ID}/videos/chunk-000/observation.
 LeRobot 은 같은 `DATASET_REPO_ID` 에 대해 폴더가 이미 있으면 `FileExistsError` 를 냅니다. 매번 이름을 바꾸지 않고 같은 이름을 재사용하려면:
 
 ```bash
-RECORD_CLEAN=true ./scripts/lerobot/record_pen.sh
+RECORD_CLEAN=true ./scripts/lerobot/20_record_pen.sh
 ```
 
 `RECORD_CLEAN=true` 는 실행 전에 기존 데이터셋 경로를 **그대로 삭제**합니다.
@@ -276,7 +298,7 @@ RECORD_CLEAN=true ./scripts/lerobot/record_pen.sh
 
 ### 6-4. 에피소드별 rest 자세 자동 리셋
 
-`record_pen.sh` 는 내부적으로 각 에피소드를 **별도 lerobot-record 호출** 로 돌리고, 호출 사이에 `goto_rest.py` 를 실행해서 leader + follower 양쪽을 저장된 rest 자세로 복귀시킵니다.
+`20_record_pen.sh` 는 내부적으로 각 에피소드를 **별도 lerobot-record 호출** 로 돌리고, 호출 사이에 `calibration/internal/goto_rest.py` 를 실행해서 leader + follower 양쪽을 저장된 rest 자세로 복귀시킵니다.
 
 흐름:
 
@@ -293,8 +315,8 @@ RECORD_CLEAN=true ./scripts/lerobot/record_pen.sh
 처음 한 번은 leader 와 follower 의 rest 자세를 **각각 따로** 저장해야 합니다.
 
 ```bash
-./scripts/lerobot/capture_rest_pose.sh leader
-./scripts/lerobot/capture_rest_pose.sh follower
+./scripts/lerobot/13_capture_rest_pose.sh leader
+./scripts/lerobot/13_capture_rest_pose.sh follower
 ```
 
 - `leader`:
@@ -348,10 +370,10 @@ leader/follower calibration 이 다를 수 있으므로, 두 팔의 rest pose �
 
 ```bash
 # 1차 세션: 새 데이터셋 생성
-./scripts/lerobot/record_pen.sh
+./scripts/lerobot/20_record_pen.sh
 
 # 2차 세션: 같은 DATASET_REPO_ID 에 이어붙이기
-RESUME=true ./scripts/lerobot/record_pen.sh
+RESUME=true ./scripts/lerobot/20_record_pen.sh
 ```
 
 - 같은 `DATASET_REPO_ID` 에 episode 가 인덱스 이어서 쌓입니다 (`episode_000050.parquet`, ...).
@@ -366,13 +388,13 @@ RESUME=true ./scripts/lerobot/record_pen.sh
 episode 0 재생:
 
 ```bash
-./scripts/lerobot/replay_pen.sh 0
+./scripts/lerobot/31_replay_pen.sh 0
 ```
 
 다른 episode 재생:
 
 ```bash
-./scripts/lerobot/replay_pen.sh 3
+./scripts/lerobot/31_replay_pen.sh 3
 ```
 
 이 단계에서 확인할 것:
