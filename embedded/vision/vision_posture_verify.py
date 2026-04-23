@@ -64,12 +64,23 @@ WARN_M        = 0.015   # 1.5cm — forward_offset 경계 구간
 CVA_THRESHOLD_DEG = 52.0   # 이 미만이면 거북목 (실측 기반, 거북목 최대값 54.9° 안전선)
 CVA_WARN_DEG      = 56.0   # 경계 구간 (정상 최소값 56.2° 바로 아래)
 
-# ── 임계값: MediaPipe head pose pitch (신규 메인 판정) ─────────────────
-# pitch: 고개 앞뒤 기울기. MediaPipe 부호 규약에 따라 실측 튜닝 필요.
-# 초기값은 "절대값"으로 비교 — 정자세 대비 앞으로 숙인 크기.
-# 실측 후 baseline 대비 delta 방식으로 전환 권장.
-PITCH_WARN_DEG      = 20.0   # 이 초과면 경계
-PITCH_THRESHOLD_DEG = 25.0   # 이 초과면 거북목
+# ── 임계값: MediaPipe head pose pitch (절대 기준, fallback용) ──────────
+# baseline 캘리브레이션 전이나 측정 실패 시에만 쓰는 fallback 임계값.
+# 평상시에는 delta 임계값이 메인.
+PITCH_WARN_DEG      = 20.0
+PITCH_THRESHOLD_DEG = 25.0
+
+# ── Delta 임계값 (baseline 캘리브레이션 기반 — 메인) ───────────────────
+# 데이터 분석 결과(BJY/KKH) 기반 공통 값. 개인 정자세 대비 변화량(delta).
+# pitch: 값이 커지는 방향(앞으로 숙임)으로 delta 양수
+# cva:   값이 작아지는 방향(목이 앞으로 나감)으로 delta 양수
+PITCH_DELTA_WARN    = 5.0   # baseline 대비 5° 더 숙이면 경계
+PITCH_DELTA_TURTLE  = 7.0
+CVA_MP_DELTA_WARN   = 5.0   # baseline 대비 CVA 5° 떨어지면 경계
+CVA_MP_DELTA_TURTLE = 8.0
+
+# ── Baseline 캘리브레이션 설정 ────────────────────────────────────────
+BASELINE_DURATION_SEC = 3.0   # 샘플링 길이
 
 # ── Depth 유효 범위 (카메라 모델별 오버라이드) ─────────────────────────
 # D405Camera.is_depth_valid()의 기본값(10~70cm)은 D405 근거리 스펙 기준.
@@ -84,6 +95,119 @@ def _depth_in_range(depth_m) -> bool:
     if depth_m is None:
         return False
     return DEPTH_MIN_M <= depth_m <= DEPTH_MAX_M
+
+
+# ══════════════════════════════════════════════════════════════════════
+# Baseline 캘리브레이션
+# ══════════════════════════════════════════════════════════════════════
+
+
+class BaselineCalibrator:
+    """개인 정자세 기준값을 수집해 delta 판정에 사용.
+
+    사용 흐름
+    --------
+    1) `start(now)` 호출 → 샘플링 시작
+    2) 프레임마다 `update(now, pitch, cva_mp)` 호출
+       - 샘플링 중이면 내부에 수치 저장
+       - 기간(`duration`) 종료되면 median으로 baseline 확정
+    3) `calibrated`가 True가 되면 `delta_pitch() / delta_cva()` 로 변화량 조회
+    """
+
+    def __init__(self, duration_sec: float = BASELINE_DURATION_SEC) -> None:
+        self.duration = duration_sec
+        self.baseline_pitch: float | None = None
+        self.baseline_cva_mp: float | None = None
+        self._collecting: bool = False
+        self._start_time: float = 0.0
+        self._samples_pitch: list[float] = []
+        self._samples_cva: list[float] = []
+
+    def start(self, now: float) -> None:
+        """캘리브레이션 재시작 (이전 baseline 리셋)."""
+        self._collecting = True
+        self._start_time = now
+        self._samples_pitch = []
+        self._samples_cva = []
+        self.baseline_pitch = None
+        self.baseline_cva_mp = None
+
+    def update(
+        self, now: float,
+        pitch: float | None, cva_mp: float | None,
+    ) -> bool:
+        """샘플링 중이면 수집. 기간 종료되면 baseline 계산. 완료 순간에 True."""
+        if not self._collecting:
+            return False
+        if pitch is not None:
+            self._samples_pitch.append(pitch)
+        if cva_mp is not None:
+            self._samples_cva.append(cva_mp)
+        if now - self._start_time >= self.duration:
+            self._collecting = False
+            if self._samples_pitch:
+                self.baseline_pitch = float(
+                    np.median(np.abs(self._samples_pitch))
+                )
+            if self._samples_cva:
+                self.baseline_cva_mp = float(np.median(self._samples_cva))
+            return True
+        return False
+
+    @property
+    def calibrating(self) -> bool:
+        return self._collecting
+
+    @property
+    def calibrated(self) -> bool:
+        return self.baseline_pitch is not None or self.baseline_cva_mp is not None
+
+    def progress(self, now: float) -> float:
+        """샘플링 진행률 (0~1). 샘플링 중 아닐 때는 0."""
+        if not self._collecting:
+            return 0.0
+        return min((now - self._start_time) / self.duration, 1.0)
+
+    def delta_pitch(self, current_pitch: float | None) -> float | None:
+        """현재 pitch − baseline pitch (절대값 기준). 양수면 더 숙임."""
+        if current_pitch is None or self.baseline_pitch is None:
+            return None
+        return abs(current_pitch) - self.baseline_pitch
+
+    def delta_cva(self, current_cva: float | None) -> float | None:
+        """baseline CVA − 현재 CVA. 양수면 CVA가 떨어짐(거북목 방향)."""
+        if current_cva is None or self.baseline_cva_mp is None:
+            return None
+        return self.baseline_cva_mp - current_cva
+
+
+def status_from_delta(
+    delta_pitch: float | None,
+    delta_cva: float | None,
+) -> str:
+    """delta 기반 단일 지표 상태. 둘 다 None이면 invalid."""
+    statuses: list[str] = []
+
+    if delta_pitch is not None:
+        if delta_pitch >= PITCH_DELTA_TURTLE:
+            statuses.append("turtle_neck")
+        elif delta_pitch >= PITCH_DELTA_WARN:
+            statuses.append("warning")
+        else:
+            statuses.append("normal")
+
+    if delta_cva is not None:
+        if delta_cva >= CVA_MP_DELTA_TURTLE:
+            statuses.append("turtle_neck")
+        elif delta_cva >= CVA_MP_DELTA_WARN:
+            statuses.append("warning")
+        else:
+            statuses.append("normal")
+
+    if not statuses:
+        return "invalid"
+    priority = {"invalid": 0, "normal": 1, "warning": 2, "turtle_neck": 3}
+    return max(statuses, key=lambda s: priority[s])
 
 
 def compute_forward_offset(
@@ -279,6 +403,7 @@ def draw_overlay(
     cva_metrics: dict,
     cva_mp_metrics: dict,
     face_metrics: FaceMetrics | None,
+    calibrator: BaselineCalibrator,
     ground_truth: bool | None,
     fps: float,
 ) -> np.ndarray:
@@ -299,13 +424,21 @@ def draw_overlay(
         else:
             pitch_status = "normal"
 
-    # ── 조합 판정 (MAIN): pitch + CVA(MP) worst-case wins ──
-    # MediaPipe Pose 기반 CVA 사용 (웹캠만으로 depth 불필요).
-    # 기존 depth CVA(cva_metrics)는 아래 [ref depth]에 참고로만 표시.
-    priority = {"invalid": 0, "normal": 1, "warning": 2, "turtle_neck": 3}
-    p_prio = priority[pitch_status]
-    cmp_prio = priority[cva_mp_metrics["status"]]
-    main_status = pitch_status if p_prio >= cmp_prio else cva_mp_metrics["status"]
+    # ── 조합 판정 (MAIN) ──
+    # 우선순위: calibrated된 경우 delta 기반(개인 기준 변화량) > 절대 임계값 fallback
+    cva_mp_cur = cva_mp_metrics["cva_mean_deg"]
+    d_pitch = calibrator.delta_pitch(pitch)
+    d_cva   = calibrator.delta_cva(cva_mp_cur)
+
+    if calibrator.calibrated:
+        main_status = status_from_delta(d_pitch, d_cva)
+        main_mode = "delta"
+    else:
+        priority = {"invalid": 0, "normal": 1, "warning": 2, "turtle_neck": 3}
+        p_prio = priority[pitch_status]
+        cmp_prio = priority[cva_mp_metrics["status"]]
+        main_status = pitch_status if p_prio >= cmp_prio else cva_mp_metrics["status"]
+        main_mode = "abs"
 
     main_color = {
         "normal":      COLOR_OK,
@@ -388,27 +521,53 @@ def draw_overlay(
         f"pitch={pitch:+.1f}° [{pitch_status}]" if pitch is not None else "pitch=---"
     )
 
-    # ── 상태 박스: MAIN(조합) 크게 + pitch/CVA(mp/depth)/offset ──
-    cv2.rectangle(vis, (0, 0), (w, 165), (0, 0, 0), -1)
-    # MAIN
-    cv2.putText(vis, f"MAIN: {main_status.upper()}", (10, 38),
-                cv2.FONT_HERSHEY_SIMPLEX, 1.1, main_color, 2)
-    # 개별 지표 — pitch, CVA(MP 메인), CVA(depth 참고), offset(참고)
-    cv2.putText(vis, pitch_text, (10, 68),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.55, COLOR_TEXT, 1)
-    cv2.putText(vis, cva_mp_text, (10, 90),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.55, COLOR_TEXT, 1)
-    cv2.putText(vis, f"[ref] {cva_text}", (10, 112),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (180, 180, 180), 1)
-    cv2.putText(vis, f"[ref] {offset_text}", (10, 132),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (180, 180, 180), 1)
+    # ── baseline / delta 텍스트 ──
+    if calibrator.calibrated:
+        b_pitch = calibrator.baseline_pitch
+        b_cva   = calibrator.baseline_cva_mp
+        base_text = (
+            f"baseline: pitch={b_pitch:+.1f}°  cva_mp={b_cva:.1f}°"
+            if b_pitch is not None and b_cva is not None else
+            f"baseline: pitch={b_pitch if b_pitch is not None else '---'}  "
+            f"cva_mp={b_cva if b_cva is not None else '---'}"
+        )
+        delta_text = (
+            f"delta: pitch={d_pitch:+.1f}°  cva_mp={d_cva:+.1f}°"
+            if d_pitch is not None and d_cva is not None else
+            f"delta: pitch={d_pitch if d_pitch is not None else '---'}  "
+            f"cva_mp={d_cva if d_cva is not None else '---'}"
+        )
+    else:
+        base_text = "baseline: (미설정 — 'b' 눌러 캘리브레이션)"
+        delta_text = ""
+
+    # ── 상태 박스: MAIN + baseline/delta + 개별 지표 ──
+    cv2.rectangle(vis, (0, 0), (w, 200), (0, 0, 0), -1)
+    # MAIN (+ 판정 모드)
+    cv2.putText(vis, f"MAIN: {main_status.upper()}  [{main_mode}]", (10, 38),
+                cv2.FONT_HERSHEY_SIMPLEX, 1.0, main_color, 2)
+    # baseline / delta
+    cv2.putText(vis, base_text, (10, 64),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 220, 220), 1)
+    if delta_text:
+        cv2.putText(vis, delta_text, (10, 84),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 220, 220), 1)
+    # 개별 지표 — pitch, CVA(MP), CVA(depth), offset
+    cv2.putText(vis, pitch_text, (10, 108),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, COLOR_TEXT, 1)
+    cv2.putText(vis, cva_mp_text, (10, 128),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, COLOR_TEXT, 1)
+    cv2.putText(vis, f"[ref] {cva_text}", (10, 148),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (180, 180, 180), 1)
+    cv2.putText(vis, f"[ref] {offset_text}", (10, 166),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (180, 180, 180), 1)
     if face_metrics and face_metrics.head_yaw_deg is not None:
         yr_text = (
             f"yaw={face_metrics.head_yaw_deg:+.1f}° "
             f"roll={face_metrics.head_roll_deg:+.1f}°"
         )
-        cv2.putText(vis, yr_text, (10, 155),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (150, 150, 150), 1)
+        cv2.putText(vis, yr_text, (10, 188),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (150, 150, 150), 1)
 
     # 기존 offset 기준 status_text는 사용 안 함 (참고용으로만 남김)
     _ = status_text
@@ -440,6 +599,34 @@ def draw_overlay(
     # 임계값 기준선 표시 (수직 게이지)
     if offset is not None and metrics["depth_valid"]:
         _draw_gauge(vis, offset, x=w - 40, y_top=90, y_bot=h - 70)
+
+    # ── 캘리브레이션 중 오버레이 ──
+    if calibrator.calibrating:
+        now = time.monotonic()
+        ratio = calibrator.progress(now)
+        remaining = max(calibrator.duration * (1.0 - ratio), 0.0)
+
+        # 반투명 배경
+        overlay = vis.copy()
+        cx, cy = w // 2, h // 2
+        cv2.rectangle(overlay, (cx - 280, cy - 80), (cx + 280, cy + 80),
+                      (0, 0, 0), -1)
+        vis = cv2.addWeighted(overlay, 0.75, vis, 0.25, 0)
+
+        # 문구
+        cv2.putText(vis, "CALIBRATING — 바른 자세 유지",
+                    (cx - 260, cy - 30),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+        cv2.putText(vis, f"{remaining:.1f}s 남음",
+                    (cx - 60, cy + 10),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2)
+        # 진행 바
+        bar_w = 500
+        filled = int(bar_w * ratio)
+        cv2.rectangle(vis, (cx - bar_w // 2, cy + 40),
+                      (cx - bar_w // 2 + bar_w, cy + 60), (80, 80, 80), 2)
+        cv2.rectangle(vis, (cx - bar_w // 2, cy + 40),
+                      (cx - bar_w // 2 + filled, cy + 60), (0, 255, 255), -1)
 
     return vis
 
@@ -496,6 +683,7 @@ def main() -> None:
     detector = PoseDetector(model_path=args.model, conf=0.4)
     face_analyzer = FaceAnalyzer()     # MediaPipe FaceLandmarker (468점)
     mp_pose_detector = MPPoseDetector()  # MediaPipe Pose Landmarker (world 3D 33점)
+    calibrator = BaselineCalibrator()  # 개인 정자세 기준값 수집기
 
     csv_file = None
     csv_writer = None
@@ -510,6 +698,9 @@ def main() -> None:
             "cva_left_deg", "cva_right_deg", "cva_mean_deg", "cva_status",
             "cva_mp_left_deg", "cva_mp_right_deg", "cva_mp_mean_deg", "cva_mp_status",
             "pitch_deg", "yaw_deg", "roll_deg",
+            "baseline_pitch_deg", "baseline_cva_mp_deg",
+            "delta_pitch_deg", "delta_cva_mp_deg",
+            "main_status",
             "ground_truth",
         ])
         print(f"CSV 저장 시작: {args.out}")
@@ -517,10 +708,14 @@ def main() -> None:
     cam.start()
     print("=" * 60)
     print(f"거북목 검증/데이터 수집 — user={args.user}")
-    print(f"  [MAIN]   pitch 임계값: |pitch| > {PITCH_THRESHOLD_DEG:.0f}° → 거북목")
-    print(f"  [ref]    offset 임계값: {THRESHOLD_M*100:.1f}cm (참고용)")
-    print(f"  [ref]    CVA 임계값: {CVA_THRESHOLD_DEG:.0f}° 미만 (참고용)")
+    print("  [MAIN]   baseline 캘리브레이션 후 delta 기반 판정")
+    print(f"           delta 임계값: pitch +{PITCH_DELTA_WARN:.0f}/{PITCH_DELTA_TURTLE:.0f}°, "
+          f"cva_mp +{CVA_MP_DELTA_WARN:.0f}/{CVA_MP_DELTA_TURTLE:.0f}°")
+    print(f"  [fallback] 절대 임계값: pitch {PITCH_WARN_DEG:.0f}/{PITCH_THRESHOLD_DEG:.0f}°, "
+          f"cva_mp {CVA_WARN_DEG:.0f}/{CVA_THRESHOLD_DEG:.0f}°")
     print("-" * 60)
+    print("  [캘리브레이션]")
+    print(f"    b : {BASELINE_DURATION_SEC:.0f}초간 바른 자세 샘플링 → 개인 baseline 설정")
     print("  [라벨 키 — 지정 후 프레임마다 자동 기록]")
     print("    1~5 : normal_1 ~ normal_5   (정상 자세 5종)")
     print("    6~9,0 : turtle_1 ~ turtle_5 (거북목 자세 5종)")
@@ -561,6 +756,16 @@ def main() -> None:
                 mp_pose = mp_pose_detector.detect(frame.color)
                 cva_mp_metrics = compute_cva_mp(mp_pose)
                 face_metrics = face_analyzer.analyze(frame.color)
+
+                # baseline 캘리브레이션 샘플링 업데이트
+                pitch_cur  = face_metrics.head_pitch_deg if face_metrics else None
+                cva_mp_cur = cva_mp_metrics["cva_mean_deg"]
+                if calibrator.update(t_now, pitch_cur, cva_mp_cur):
+                    print(
+                        f"[CALIBRATION] baseline 설정 완료 — "
+                        f"pitch={calibrator.baseline_pitch:.1f}°  "
+                        f"cva_mp={calibrator.baseline_cva_mp:.1f}°"
+                    )
                 # bool ground_truth (draw_overlay 기존 시그니처 호환): "normal_*"면 False, "turtle_*"면 True
                 gt_bool: bool | None = None
                 if pose_label:
@@ -568,7 +773,7 @@ def main() -> None:
 
                 vis = draw_overlay(
                     frame.color, pose, metrics, cva_metrics, cva_mp_metrics,
-                    face_metrics, gt_bool, fps
+                    face_metrics, calibrator, gt_bool, fps
                 )
 
                 # ── 현재 라벨 / user / 샘플 수 표시 ──
@@ -587,6 +792,29 @@ def main() -> None:
                     pitch_v = face_metrics.head_pitch_deg if face_metrics else None
                     yaw_v   = face_metrics.head_yaw_deg   if face_metrics else None
                     roll_v  = face_metrics.head_roll_deg  if face_metrics else None
+
+                    # baseline / delta / MAIN 계산 (기록용)
+                    b_pitch_v = calibrator.baseline_pitch
+                    b_cva_v   = calibrator.baseline_cva_mp
+                    d_pitch_v = calibrator.delta_pitch(pitch_v)
+                    d_cva_v   = calibrator.delta_cva(cva_mp_metrics["cva_mean_deg"])
+                    if calibrator.calibrated:
+                        main_v = status_from_delta(d_pitch_v, d_cva_v)
+                    else:
+                        prio = {"invalid": 0, "normal": 1, "warning": 2, "turtle_neck": 3}
+                        # fallback: pitch 절대 임계값 + cva_mp 상태 worst-wins
+                        abs_p = abs(pitch_v) if pitch_v is not None else None
+                        if abs_p is None:
+                            ps = "invalid"
+                        elif abs_p >= PITCH_THRESHOLD_DEG:
+                            ps = "turtle_neck"
+                        elif abs_p >= PITCH_WARN_DEG:
+                            ps = "warning"
+                        else:
+                            ps = "normal"
+                        cs = cva_mp_metrics["status"]
+                        main_v = ps if prio[ps] >= prio[cs] else cs
+
                     csv_writer.writerow([
                         f"{t_now:.3f}",
                         args.user,
@@ -608,6 +836,11 @@ def main() -> None:
                         f"{pitch_v:.2f}" if pitch_v is not None else "",
                         f"{yaw_v:.2f}"   if yaw_v   is not None else "",
                         f"{roll_v:.2f}"  if roll_v  is not None else "",
+                        f"{b_pitch_v:.2f}" if b_pitch_v is not None else "",
+                        f"{b_cva_v:.2f}"   if b_cva_v   is not None else "",
+                        f"{d_pitch_v:.2f}" if d_pitch_v is not None else "",
+                        f"{d_cva_v:.2f}"   if d_cva_v   is not None else "",
+                        main_v,
                         "turtle" if gt_bool else "normal",
                     ])
                     # 샘플 카운트 누적
@@ -630,6 +863,10 @@ def main() -> None:
 
             if key == ord("q"):
                 break
+
+            elif key == ord("b"):
+                calibrator.start(time.monotonic())
+                print(f"[CALIBRATION] 시작 — {BASELINE_DURATION_SEC:.0f}초간 바른 자세 유지")
 
             elif key in label_map:
                 pose_label = label_map[key]
@@ -671,8 +908,32 @@ def main() -> None:
                     if cva_metrics["cva_mean_deg"] is not None else "cva_d=---"
                 )
 
-                # 조합 MAIN = pitch vs CVA(MP) worst-wins
-                main = p_status if priority[p_status] >= priority[cmp_status] else cmp_status
+                # MAIN: calibrated면 delta 기반, 아니면 절대 worst-wins
+                d_p = calibrator.delta_pitch(
+                    face_metrics.head_pitch_deg if face_metrics else None
+                )
+                d_c = calibrator.delta_cva(cva_mp_metrics["cva_mean_deg"])
+                if calibrator.calibrated:
+                    main = status_from_delta(d_p, d_c)
+                    mode_part = "delta"
+                else:
+                    main = p_status if priority[p_status] >= priority[cmp_status] else cmp_status
+                    mode_part = "abs"
+
+                # baseline/delta 출력 파트
+                if calibrator.calibrated:
+                    base_part = (
+                        f"base(pitch={calibrator.baseline_pitch:.1f}°, "
+                        f"cva_mp={calibrator.baseline_cva_mp:.1f}°)"
+                    )
+                    delta_part = (
+                        f"delta(pitch={d_p:+.1f}°, cva_mp={d_c:+.1f}°)"
+                        if d_p is not None and d_c is not None else
+                        f"delta(pitch={d_p}, cva_mp={d_c})"
+                    )
+                else:
+                    base_part = "base(미설정)"
+                    delta_part = ""
 
                 offset_part = (
                     f"offset={metrics['forward_offset']*100:+.2f}cm"
@@ -682,7 +943,8 @@ def main() -> None:
                 label_part = pose_label if pose_label else "unlabeled"
 
                 print(
-                    f"[SNAP] user={args.user}  MAIN={main.upper()} | "
+                    f"[SNAP] user={args.user}  MAIN={main.upper()} [{mode_part}]  "
+                    f"{base_part}  {delta_part}  | "
                     f"{pitch_part}  {cva_mp_part}  "
                     f"[ref] {cva_depth_part}  {offset_part}  label={label_part}"
                 )
