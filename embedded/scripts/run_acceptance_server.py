@@ -38,6 +38,11 @@ def main() -> int:
         help="ACT 프록시가 CUDA에 상주시킬 텐서 크기 (ACT-small ≈ 600MB)",
     )
     ap.add_argument("--no-act", action="store_true", help="ActRuntime 주입 생략 (GPU 프록시 없이 기동)")
+    ap.add_argument(
+        "--coexist",
+        action="store_true",
+        help="ACT 프록시 pause 시 언로드 생략, GPU 텐서 유지 (옵션 B 검증)",
+    )
     args = ap.parse_args()
 
     logging.basicConfig(
@@ -47,11 +52,12 @@ def main() -> int:
     log = logging.getLogger("136.server")
 
     if not args.no_act:
-        log.info("ActGpuProxy 로드 중 (%d MB on cuda)...", args.ckpt_size_mb)
-        act = ActGpuProxy(ckpt_size_mb=args.ckpt_size_mb)
+        mode_desc = "coexist (텐서 유지)" if args.coexist else "기본 (pause 시 언로드)"
+        log.info("ActGpuProxy 로드 중 (%d MB on cuda, %s)...", args.ckpt_size_mb, mode_desc)
+        act = ActGpuProxy(ckpt_size_mb=args.ckpt_size_mb, coexist_mode=args.coexist)
         act.resume()
         gpu_arbiter.set_act_runtime(act)
-        log.info("arbiter에 ActRuntime 주입 완료")
+        log.info("arbiter에 ActRuntime 주입 완료 (coexist=%s)", args.coexist)
     else:
         log.warning("--no-act: ActRuntime 주입 생략. 136 acceptance 테스트는 의미 없음.")
 

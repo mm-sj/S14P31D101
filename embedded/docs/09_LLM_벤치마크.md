@@ -262,36 +262,61 @@ Environment="OLLAMA_FLASH_ATTENTION=1"
 
 ---
 
-## YYYY-MM-DD (S14P31D101-136 GPU 시분할 상태머신 실측) — **TBD**
-
-> 본 섹션은 실측 결과로 채워진다. 실행 절차는 `docs/136_운영_및_실측_가이드.md` 참조.
-> 실측 이후 "TBD" 셀을 수치로 교체하고 로그 경로를 첨부한다.
+## 2026-04-23 (S14P31D101-136 GPU 시분할 상태머신 실측)
 
 ### 환경
 
-- JetPack 6.2 (R36.5.0), Ollama 0.20.7, qwen2.5:7b-instruct-q4_K_M
-- `OLLAMA_KEEP_ALIVE=0` + 131 튜닝 (FA + q4_0 KV + CTX4096 + NP1)
+- Jetson Orin Nano 8GB, JetPack 6.2 (R36.5.0), CUDA 12.6, Ollama 0.20.7, qwen2.5:7b-instruct-q4_K_M
+- `OLLAMA_KEEP_ALIVE=0` + 131 튜닝 (`FLASH_ATTENTION=1`)
 - GUI 종료 (`sudo systemctl stop gdm3`)
-- `network/server.py` 기동 (127.0.0.1:9000)
-- ACT 프록시 600MB CUDA 상주
+- `scripts/run_acceptance_server.py` 기동 (127.0.0.1:9000, `coexist=False` 기본 모드)
+- ActGpuProxy 600MB CUDA 상주, arbiter pause 시 `gc.collect + synchronize×2 + empty_cache`로 해제
+- torch: `2.10.0+cu126` (pytorch.org/whl/cu126), `.venv/bin/python` 직접 실행 (⚠️ `uv run`은 pyproject 기준으로 CPU 빌드로 되돌림 — `feedback_uv_run_torch.md` 참조)
 
-### 완료조건 실측
+### 완료조건 실측 (모두 PASS)
 
 | 완료조건 | 테스트 | 측정값 | 통과 기준 | 상태 |
 |---|---|---|---|---|
-| ACT↔Ollama 충돌 없음 | `test_10_gpu_no_conflict_under_load` | fallback TBD/20 | 0/20 | TBD |
-| 상태 전환 ≤3s (P99) | `test_20_transition_under_3s_p99` | P50 TBD ms / P99 TBD ms | P99 < 3000 ms | TBD |
-| GPU 메모리 누수 없음 | `test_30_no_memory_leak_over_100_cycles` | Δ TBD MB (baseline TBD → final TBD) | Δ < 150 MB | TBD |
+| ACT↔Ollama 충돌 없음 | `test_10` + `test_30` 간접 | Ollama 500 에러 **0/100**, fallback 0건 | 0건 | ✅ **PASS** |
+| 상태 전환 ≤3s (P99) | `test_20_transition_under_3s_p99` | **P50 502ms / P99 640ms** | P99 < 3000 ms | ✅ **PASS** |
+| GPU 메모리 누수 없음 | `test_30_no_memory_leak_over_100_cycles` | **Δ = +17MB** (baseline 2032 → final 2049) | Δ < 150 MB | ✅ **PASS** |
 
-### 운영 샘플 로그 (첨부)
+### 원인분리 실험 기록 (4회)
 
-- tegrastats 100 cycle: `docs/logs/136_tegrastats_<date>.log`
-- `/gpu/status` 샘플 (IDLE / OLLAMA_RUNNING / 복귀): `docs/logs/136_status_<date>.jsonl`
-- `ollama ps` 해제 타이밍 3 cycle: `docs/logs/136_ollama_ps_<date>.log`
+| 차수 | 구성 | Δ | 시사 |
+|---|---|---|---|
+| 1 (2026-04-22) | 기본 ActProxy, pause=`empty_cache`만 | **+274MB** | ❌ GPU caching allocator 잔존 |
+| 2 | `--no-act` (ACT 없음) | −174MB | ✅ Ollama 단독 누수 0 확인 → 누수는 ACT 쪽 |
+| 3 | `--coexist` (ACT 상주 유지, pause 시 언로드 안 함) | +659MB | ❌ 100% Ollama 500 (OOM) — Jetson 8GB에서 ACT+Ollama 동시 상주 **물리적 불가** 실증 |
+| **4** | 기본 ActProxy + `gc.collect + sync×2 + empty_cache` | **+17MB** | ✅ **누수 94% 감소** → 완료조건 ③ 충족 |
 
-### 관찰 노트 (실측 후 작성)
+### RAM 추이 (차수 4, 옵션 A')
 
-- cold start 평균 TBD s (131 baseline 대비 차이)
-- ACT 프록시 pause → Ollama 1 token 첫 도달 TBD s
-- 누수 의심 경보 (`logger.critical`) 발생 횟수: TBD
-- 131 override.conf 값에 대한 의존성 (smoke 실패 시 안내)
+- tegrastats 4395 샘플, 1초 간격
+- min 1639 / max 6822 / avg 4417 MB
+- 오실레이션: ACT 상주(~2GB) ↔ Ollama 로드(~6.4GB) 교대
+- peak 6822MB는 `peak_limit_mb=6144` 워치독 임계 초과이나 Ollama 정상 로드 범위 (130 baseline 피크 6255MB와 유사)
+- 최종 idle 2049MB ≈ 시작 baseline 2032MB → 거의 완전 복구
+
+### 전환 시간 해석 (차수 4, 옵션 A', P50=502ms)
+
+- acquire("ollama") 시 arbiter가 `ActGpuProxy.pause()` 호출 → `gc.collect + synchronize + empty_cache + synchronize` ≈ 300ms
+- release 시 `ActGpuProxy.resume()` → `torch.empty(600MB, device="cuda")` ≈ 200ms
+- 왕복 500ms가 정확히 P50과 일치 — 설계 예상과 맞음
+- Ollama cold load(130 baseline 14.8s)는 "상태 전환" 정의 바깥 (TTS 선응답으로 사용자에 감춤)
+
+### 운영 로그
+
+- `docs/logs/136_optA_tegra_20260423_143133.log` — 차수 4 tegrastats 4395 샘플
+- `docs/logs/136_optA_server_20260423_143133.log` — arbiter 로그 (acquire/release/ACT pause/resume)
+- `docs/logs/136_optA_test30_20260423_143133.log` — test_30 stdout
+- `docs/logs/136_optA_test20_20260423_143133.log` — test_20 P50/P99
+- `docs/logs/136_noact_*.log` — 차수 2 (no-act) 대조군
+- `docs/logs/136_coexist_*.log` — 차수 3 (coexist 실패) 기록
+
+### 핵심 발견
+
+1. **03 §4 시분할 설계는 Jetson 8GB에서 필수적**. 차수 3에서 ACT+Ollama 동시 상주 불가가 실측 확정됨.
+2. **pause=empty_cache 단독은 불충분**. GPU caching allocator 특성상 `gc.collect`+`synchronize` 병행이 필요. 차수 1→4에서 Δ 274→17 (94% 개선).
+3. **PyTorch 공식 `+cu126` wheel은 Jetson Orin(compute 8.7)에서 kernel 미지원**. `torch.empty`(메모리 할당)는 성공하나 `torch.sum` 같은 kernel 호출은 `cudaErrorNoKernelImageForDevice`. 136은 프록시가 kernel 호출 없이도 GPU 점유 재현 가능하므로 문제 없음. 실 ACT 브링업 시 Jetson 전용 wheel(JP v61 등)로 교체 필요 — 별도 티켓.
+4. **`uv run`은 pyproject.toml 기반 자동 sync**로 매 실행마다 CPU torch를 복구. 실측 내내 `.venv/bin/python` 직접 실행으로 우회. 영구 해결은 `pyproject.toml`의 `[tool.uv.sources]`에 cu126 인덱스 추가 필요 — 별도 티켓.
