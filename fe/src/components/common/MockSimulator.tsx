@@ -30,19 +30,19 @@ export function MockSimulator() {
     let tick = 0;
     const jointTimer = setInterval(() => {
       tick += 0.01; // 속도를 5배 늦춤
-      
+
       // 조인트별로 그럴싸한 가동 범위와 위상을 다르게 줌
       const pan = Math.sin(tick * 0.5) * 0.8;                     // 좌우 회전 (-45° ~ 45°)
       const lift = Math.sin(tick * 0.8 + 1) * 0.4 - 0.2;          // 어깨 상하 이동
       const elbow = Math.cos(tick * 0.9) * 0.6 + 0.6;             // 팔꿈치 굽힘
       const wristLift = Math.sin(tick * 1.2 + 2) * 0.5;           // 손목 까딱까딱
       const wristRoll = Math.cos(tick * 0.4) * 0.3;               // 손목 회전 (천천히)
-      
+
       const left: ArmJointState = {
         angles: [pan, lift, elbow, wristLift, wristRoll, 0],
         gripper: (Math.sin(tick * 1.5) + 1) / 2, // 0 ~ 1 사이로 부드럽게 열고 닫힘
       };
-      
+
       // 오른쪽 팔은 왼쪽과 반대 방향(대칭) 느낌으로 움직이게
       const right: ArmJointState = {
         angles: [-pan, lift, elbow, -wristLift, -wristRoll, 0],
@@ -64,7 +64,7 @@ export function MockSimulator() {
       ];
       const levels: ('info' | 'warn' | 'ai')[] = ['info', 'info', 'warn', 'ai'];
       const r = Math.floor(Math.random() * msgs.length);
-      
+
       addLog({ level: levels[r], message: msgs[r] });
     }, 2500);
 
@@ -108,11 +108,10 @@ export function MockSimulator() {
     <div className="fixed bottom-4 left-4 z-[9999]">
       <button
         onClick={() => setRunning(!running)}
-        className={`flex items-center gap-2 px-4 py-2 rounded-full shadow-lg font-bold text-sm transition-all ${
-          running
+        className={`flex items-center gap-2 px-4 py-2 rounded-full shadow-lg font-bold text-sm transition-all ${running
             ? 'bg-red-500 hover:bg-red-600 text-white animate-pulse'
             : 'bg-emerald-500 hover:bg-emerald-600 text-white'
-        }`}
+          }`}
       >
         {running ? <Square size={16} fill="currentColor" /> : <FlaskConical size={16} />}
         {running ? '시뮬레이션 중지' : 'UI 테스트 가동'}
