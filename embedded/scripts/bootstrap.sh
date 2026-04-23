@@ -57,7 +57,7 @@ cat <<'EOF'
   python3 --version   # 팀 표준: 3.10
   ./scripts/install_ros2_humble.sh
   ./scripts/check_ros2.sh
-  ./scripts/lerobot/check_hw.sh
+  ./scripts/lerobot/00_check_hw.sh
   cp config/lerobot/teleop.env.example config/lerobot/teleop.env
-  ./scripts/lerobot/run_teleop.sh
+  ./scripts/lerobot/10_run_teleop.sh
 EOF
