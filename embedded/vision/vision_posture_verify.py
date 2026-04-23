@@ -32,7 +32,14 @@ import cv2
 import numpy as np
 
 from vision.vision_D405_camera import D405Camera
-from vision.vision_pose import PoseDetector, PoseLandmarks
+from vision.vision_pose import (
+    FaceAnalyzer,
+    FaceMetrics,
+    MPPoseDetector,
+    MPPoseLandmarks,
+    PoseDetector,
+    PoseLandmarks,
+)
 
 
 # ── 시각화 색상 ────────────────────────────────────────────────────────
@@ -44,9 +51,39 @@ COLOR_TEXT    = (255, 255, 255)
 COLOR_LABEL   = (0, 200, 255)  # ground truth 라벨 (노랑)
 
 
-# ── 임계값 (계획서 v2 기준) ────────────────────────────────────────────
-THRESHOLD_M   = 0.025   # 2.5cm — 거북목 판정 기준
-WARN_M        = 0.015   # 1.5cm — 경계 구간
+# ── 임계값: forward_offset (기존) ─────────────────────────────────────
+THRESHOLD_M   = 0.025   # 2.5cm — forward_offset 거북목 판정 기준
+WARN_M        = 0.015   # 1.5cm — forward_offset 경계 구간
+
+# ── 임계값: 3D CVA (물리치료 표준) ─────────────────────────────────────
+# CVA (Craniovertebral Angle): 귀-어깨 3D 벡터가 수평선과 이루는 각도.
+#   정자세(귀가 어깨 바로 위) ≈ 80~90°
+#   거북목(귀가 앞으로 돌출)  → 감소
+# 카메라가 정면·수평으로 배치되어 카메라 Y축이 실제 수직과 일치한다고 가정
+# (책상 47.5cm 높이 정면 배치). 기울어져 있으면 1회 캘리브레이션 필요.
+CVA_THRESHOLD_DEG = 52.0   # 이 미만이면 거북목 (실측 기반, 거북목 최대값 54.9° 안전선)
+CVA_WARN_DEG      = 56.0   # 경계 구간 (정상 최소값 56.2° 바로 아래)
+
+# ── 임계값: MediaPipe head pose pitch (신규 메인 판정) ─────────────────
+# pitch: 고개 앞뒤 기울기. MediaPipe 부호 규약에 따라 실측 튜닝 필요.
+# 초기값은 "절대값"으로 비교 — 정자세 대비 앞으로 숙인 크기.
+# 실측 후 baseline 대비 delta 방식으로 전환 권장.
+PITCH_WARN_DEG      = 20.0   # 이 초과면 경계
+PITCH_THRESHOLD_DEG = 25.0   # 이 초과면 거북목
+
+# ── Depth 유효 범위 (카메라 모델별 오버라이드) ─────────────────────────
+# D405Camera.is_depth_valid()의 기본값(10~70cm)은 D405 근거리 스펙 기준.
+# 현재 D456으로 교체 운영 중이므로 사용자 트래킹 범위에 맞춰 확장.
+# D456 유효범위: 0.2m ~ 5m. 사용자는 의자에 앉아 약 50~100cm 거리에 위치.
+DEPTH_MIN_M = 0.20   # 20cm
+DEPTH_MAX_M = 1.20   # 1.2m — 뒷배경 분리 목적의 상한
+
+
+def _depth_in_range(depth_m) -> bool:
+    """compute_* 함수용 depth 유효성 체크 (D456 범위)."""
+    if depth_m is None:
+        return False
+    return DEPTH_MIN_M <= depth_m <= DEPTH_MAX_M
 
 
 def compute_forward_offset(
@@ -94,11 +131,143 @@ def compute_forward_offset(
     if result["shoulder_z"] is not None and result["head_z"] is not None:
         offset = result["shoulder_z"] - result["head_z"]
         result["forward_offset"] = offset
-        # 두 값 모두 유효 범위인지 체크
+        # 두 값 모두 D456 트래킹 범위(0.2~1.2m)인지 체크
         result["depth_valid"] = (
-            cam.is_depth_valid(result["shoulder_z"])
-            and cam.is_depth_valid(result["head_z"])
+            _depth_in_range(result["shoulder_z"])
+            and _depth_in_range(result["head_z"])
         )
+
+    return result
+
+
+def compute_cva_3d(
+    cam: D405Camera,
+    frame,
+    pose: PoseLandmarks,
+) -> dict:
+    """3D Craniovertebral Angle (CVA) 계산.
+
+    좌/우 귀-어깨 쌍을 각각 3D 좌표로 역투영한 뒤, 각 쌍이
+    수평선과 이루는 각도를 구해 평균을 낸다.
+
+    수식
+    ----
+        v          = ear_3d - shoulder_3d         (mm, 카메라 프레임)
+        vertical   = |v.y|                        (카메라 +Y = 아래)
+        horizontal = sqrt(v.x^2 + v.z^2)          (좌우 + 앞뒤)
+        CVA(deg)   = degrees(atan2(vertical, horizontal))
+
+    Returns
+    -------
+    dict with keys:
+        cva_left_deg, cva_right_deg, cva_mean_deg,
+        status ("normal"|"warning"|"turtle_neck"|"invalid"),
+        valid (bool)
+    """
+    result = {
+        "cva_left_deg": None,
+        "cva_right_deg": None,
+        "cva_mean_deg": None,
+        "status": "invalid",
+        "valid": False,
+    }
+
+    def _get_3d(kp, window: int = 5):
+        """Keypoint (u,v) → 3D (x,y,z) mm. 실패 시 None.
+
+        유효 depth 범위는 D456 트래킹 범위(DEPTH_MIN_M ~ DEPTH_MAX_M).
+        """
+        if kp is None:
+            return None
+        u, v = int(kp.x), int(kp.y)
+        depth_m = cam.sample_depth(frame, u, v, window=window)
+        if not _depth_in_range(depth_m):
+            return None
+        return np.asarray(cam.deproject(u, v, depth_m), dtype=float)
+
+    def _cva_pair(ear_3d, shoulder_3d):
+        if ear_3d is None or shoulder_3d is None:
+            return None
+        v = ear_3d - shoulder_3d  # 어깨 → 귀
+        vertical = float(abs(v[1]))
+        horizontal = float(np.sqrt(v[0] ** 2 + v[2] ** 2))
+        if vertical + horizontal < 1.0:  # mm 단위, 거의 0이면 의미 없음
+            return None
+        return float(np.degrees(np.arctan2(vertical, horizontal)))
+
+    left_ear_3d       = _get_3d(pose.left_ear)
+    right_ear_3d      = _get_3d(pose.right_ear)
+    left_shoulder_3d  = _get_3d(pose.left_shoulder)
+    right_shoulder_3d = _get_3d(pose.right_shoulder)
+
+    cva_l = _cva_pair(left_ear_3d, left_shoulder_3d)
+    cva_r = _cva_pair(right_ear_3d, right_shoulder_3d)
+    result["cva_left_deg"]  = cva_l
+    result["cva_right_deg"] = cva_r
+
+    values = [v for v in (cva_l, cva_r) if v is not None]
+    if values:
+        mean = sum(values) / len(values)
+        result["cva_mean_deg"] = mean
+        result["valid"] = True
+        if mean >= CVA_WARN_DEG:
+            result["status"] = "normal"
+        elif mean >= CVA_THRESHOLD_DEG:
+            result["status"] = "warning"
+        else:
+            result["status"] = "turtle_neck"
+
+    return result
+
+
+def compute_cva_mp(mp_pose: MPPoseLandmarks | None) -> dict:
+    """MediaPipe Pose world landmarks(미터 단위, hip 원점) 기반 CVA.
+
+    depth 카메라 없이 단일 RGB 입력만으로 계산됨.
+    귀-어깨 3D 벡터가 수평선과 이루는 각도 (도).
+
+    Returns
+    -------
+    dict: cva_left_deg, cva_right_deg, cva_mean_deg, status, valid
+    """
+    result = {
+        "cva_left_deg": None,
+        "cva_right_deg": None,
+        "cva_mean_deg": None,
+        "status": "invalid",
+        "valid": False,
+    }
+    if mp_pose is None:
+        return result
+
+    def _cva_pair(ear, shoulder):
+        if ear is None or shoulder is None:
+            return None
+        v_x = ear.x - shoulder.x
+        v_y = ear.y - shoulder.y
+        v_z = ear.z - shoulder.z
+        vertical = float(abs(v_y))
+        horizontal = float(np.sqrt(v_x ** 2 + v_z ** 2))
+        if vertical + horizontal < 1e-4:  # 미터 단위, 거의 0이면 의미 없음
+            return None
+        return float(np.degrees(np.arctan2(vertical, horizontal)))
+
+    cva_l = _cva_pair(mp_pose.left_ear, mp_pose.left_shoulder)
+    cva_r = _cva_pair(mp_pose.right_ear, mp_pose.right_shoulder)
+    result["cva_left_deg"] = cva_l
+    result["cva_right_deg"] = cva_r
+
+    values = [v for v in (cva_l, cva_r) if v is not None]
+    if values:
+        mean = sum(values) / len(values)
+        result["cva_mean_deg"] = mean
+        result["valid"] = True
+        if mean >= CVA_WARN_DEG:
+            result["status"] = "normal"
+        elif mean >= CVA_THRESHOLD_DEG:
+            result["status"] = "warning"
+        else:
+            result["status"] = "turtle_neck"
 
     return result
 
@@ -107,12 +276,48 @@ def draw_overlay(
     image: np.ndarray,
     pose: PoseLandmarks,
     metrics: dict,
+    cva_metrics: dict,
+    cva_mp_metrics: dict,
+    face_metrics: FaceMetrics | None,
     ground_truth: bool | None,
     fps: float,
 ) -> np.ndarray:
     """화면에 keypoint, 수치, 상태 오버레이."""
     vis = image.copy()
     h, w = vis.shape[:2]
+
+    # ── Pitch 상태 산출 ──
+    pitch = face_metrics.head_pitch_deg if face_metrics else None
+    if pitch is None:
+        pitch_status = "invalid"
+    else:
+        abs_pitch = abs(pitch)
+        if abs_pitch >= PITCH_THRESHOLD_DEG:
+            pitch_status = "turtle_neck"
+        elif abs_pitch >= PITCH_WARN_DEG:
+            pitch_status = "warning"
+        else:
+            pitch_status = "normal"
+
+    # ── 조합 판정 (MAIN): pitch + CVA(MP) worst-case wins ──
+    # MediaPipe Pose 기반 CVA 사용 (웹캠만으로 depth 불필요).
+    # 기존 depth CVA(cva_metrics)는 아래 [ref depth]에 참고로만 표시.
+    priority = {"invalid": 0, "normal": 1, "warning": 2, "turtle_neck": 3}
+    p_prio = priority[pitch_status]
+    cmp_prio = priority[cva_mp_metrics["status"]]
+    main_status = pitch_status if p_prio >= cmp_prio else cva_mp_metrics["status"]
+
+    main_color = {
+        "normal":      COLOR_OK,
+        "warning":     COLOR_WARN,
+        "turtle_neck": COLOR_ALERT,
+    }.get(main_status, COLOR_HOLE)
+
+    # ── FaceMesh 468 landmark 점으로 그리기 (옵션 B 시각화) ──
+    # 조합 상태에 따라 색상: 정상=초록, 경계=주황, 거북목=빨강
+    if face_metrics is not None and face_metrics.landmarks_px is not None:
+        for (fx, fy) in face_metrics.landmarks_px:
+            cv2.circle(vis, (int(fx), int(fy)), 1, main_color, -1)
 
     # ── keypoint 그리기 ──
     pts = [pose.nose, pose.left_ear, pose.right_ear,
@@ -162,12 +367,52 @@ def draw_overlay(
         status_color = COLOR_OK
         offset_text = f"offset = {offset*100:+.1f} cm"
 
-    # 상태 박스
-    cv2.rectangle(vis, (0, 0), (w, 80), (0, 0, 0), -1)
-    cv2.putText(vis, status_text, (10, 40),
-                cv2.FONT_HERSHEY_SIMPLEX, 1.2, status_color, 2)
-    cv2.putText(vis, offset_text, (10, 68),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.65, COLOR_TEXT, 1)
+    # ── MP-CVA 텍스트 (메인 판정용 — RGB만으로 계산) ──
+    cva_mp_mean = cva_mp_metrics["cva_mean_deg"]
+    cva_mp_status = cva_mp_metrics["status"]
+    if cva_mp_mean is None:
+        cva_mp_text = "CVA(mp) = ---"
+    else:
+        cva_mp_text = f"CVA(mp) = {cva_mp_mean:.1f}° [{cva_mp_status}]"
+
+    # ── Depth CVA 텍스트 (참고용 — D405 depth 기반) ──
+    cva_mean = cva_metrics["cva_mean_deg"]
+    cva_status = cva_metrics["status"]
+    if cva_mean is None:
+        cva_text = "CVA(depth) = ---"
+    else:
+        cva_text = f"CVA(depth) = {cva_mean:.1f}° [{cva_status}]"
+
+    # ── 개별 지표 텍스트 ──
+    pitch_text = (
+        f"pitch={pitch:+.1f}° [{pitch_status}]" if pitch is not None else "pitch=---"
+    )
+
+    # ── 상태 박스: MAIN(조합) 크게 + pitch/CVA(mp/depth)/offset ──
+    cv2.rectangle(vis, (0, 0), (w, 165), (0, 0, 0), -1)
+    # MAIN
+    cv2.putText(vis, f"MAIN: {main_status.upper()}", (10, 38),
+                cv2.FONT_HERSHEY_SIMPLEX, 1.1, main_color, 2)
+    # 개별 지표 — pitch, CVA(MP 메인), CVA(depth 참고), offset(참고)
+    cv2.putText(vis, pitch_text, (10, 68),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.55, COLOR_TEXT, 1)
+    cv2.putText(vis, cva_mp_text, (10, 90),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.55, COLOR_TEXT, 1)
+    cv2.putText(vis, f"[ref] {cva_text}", (10, 112),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (180, 180, 180), 1)
+    cv2.putText(vis, f"[ref] {offset_text}", (10, 132),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (180, 180, 180), 1)
+    if face_metrics and face_metrics.head_yaw_deg is not None:
+        yr_text = (
+            f"yaw={face_metrics.head_yaw_deg:+.1f}° "
+            f"roll={face_metrics.head_roll_deg:+.1f}°"
+        )
+        cv2.putText(vis, yr_text, (10, 155),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (150, 150, 150), 1)
+
+    # 기존 offset 기준 status_text는 사용 안 함 (참고용으로만 남김)
+    _ = status_text
+    _ = status_color
 
     # depth 세부 수치
     sz = metrics["shoulder_z"]
@@ -235,12 +480,22 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="yolov8n-pose.pt")
     parser.add_argument("--save", action="store_true",
-                        help="CSV 저장 (ground truth 수집용)")
-    parser.add_argument("--out", default="posture_verify_log.csv")
+                        help="CSV 저장 (기본: 팀원별 자동 파일명)")
+    parser.add_argument("--user", default="unknown",
+                        help="측정 대상자 이름 (alice, bob, ...)")
+    parser.add_argument("--out", default=None,
+                        help="CSV 출력 경로. 미지정 시 posture_<user>_<timestamp>.csv")
     args = parser.parse_args()
+
+    # 파일명 자동 생성: posture_<user>_YYYYMMDD_HHMMSS.csv
+    if args.save and args.out is None:
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        args.out = f"posture_{args.user}_{stamp}.csv"
 
     cam = D405Camera(width=1280, height=720, fps=30)
     detector = PoseDetector(model_path=args.model, conf=0.4)
+    face_analyzer = FaceAnalyzer()     # MediaPipe FaceLandmarker (468점)
+    mp_pose_detector = MPPoseDetector()  # MediaPipe Pose Landmarker (world 3D 33점)
 
     csv_file = None
     csv_writer = None
@@ -248,24 +503,43 @@ def main() -> None:
         csv_file = open(args.out, "w", newline="", encoding="utf-8")
         csv_writer = csv.writer(csv_file)
         csv_writer.writerow([
-            "timestamp", "shoulder_z_m", "head_z_m",
+            "timestamp", "user", "pose_label",
+            "shoulder_z_m", "head_z_m",
             "forward_offset_m", "depth_valid",
-            "hole_shoulder", "hole_head", "ground_truth"
+            "hole_shoulder", "hole_head",
+            "cva_left_deg", "cva_right_deg", "cva_mean_deg", "cva_status",
+            "cva_mp_left_deg", "cva_mp_right_deg", "cva_mp_mean_deg", "cva_mp_status",
+            "pitch_deg", "yaw_deg", "roll_deg",
+            "ground_truth",
         ])
         print(f"CSV 저장 시작: {args.out}")
 
     cam.start()
-    print("=" * 55)
-    print("거북목 검증 스크립트 시작")
-    print(f"  임계값: {THRESHOLD_M*100:.1f}cm (shoulder_z - head_z)")
-    print("  n: 누르는 동안 → 정상 라벨")
-    print("  t: 누르는 동안 → 거북목 라벨")
-    print("  r: 라벨 리셋 (unlabeled)")
-    print("  s: 현재 수치 터미널 스냅샷")
-    print("  q: 종료")
-    print("=" * 55)
+    print("=" * 60)
+    print(f"거북목 검증/데이터 수집 — user={args.user}")
+    print(f"  [MAIN]   pitch 임계값: |pitch| > {PITCH_THRESHOLD_DEG:.0f}° → 거북목")
+    print(f"  [ref]    offset 임계값: {THRESHOLD_M*100:.1f}cm (참고용)")
+    print(f"  [ref]    CVA 임계값: {CVA_THRESHOLD_DEG:.0f}° 미만 (참고용)")
+    print("-" * 60)
+    print("  [라벨 키 — 지정 후 프레임마다 자동 기록]")
+    print("    1~5 : normal_1 ~ normal_5   (정상 자세 5종)")
+    print("    6~9,0 : turtle_1 ~ turtle_5 (거북목 자세 5종)")
+    print("    r   : 라벨 리셋 (unlabeled)")
+    print("  [기타]")
+    print("    s : 현재 수치 스냅샷")
+    print("    q : 종료")
+    print("=" * 60)
 
-    ground_truth: bool | None = None
+    # 키 → 라벨 매핑
+    label_map = {
+        ord("1"): "normal_1", ord("2"): "normal_2", ord("3"): "normal_3",
+        ord("4"): "normal_4", ord("5"): "normal_5",
+        ord("6"): "turtle_1", ord("7"): "turtle_2", ord("8"): "turtle_3",
+        ord("9"): "turtle_4", ord("0"): "turtle_5",
+    }
+
+    pose_label: str | None = None   # 현재 라벨 (None이면 unlabeled)
+    sample_counts: dict[str, int] = {}  # 라벨별 누적 프레임 수
     fps = 0.0
     t_prev = time.monotonic()
 
@@ -283,20 +557,62 @@ def main() -> None:
 
             if pose is not None:
                 metrics = compute_forward_offset(cam, frame, pose)
-                vis = draw_overlay(frame.color, pose, metrics, ground_truth, fps)
+                cva_metrics = compute_cva_3d(cam, frame, pose)
+                mp_pose = mp_pose_detector.detect(frame.color)
+                cva_mp_metrics = compute_cva_mp(mp_pose)
+                face_metrics = face_analyzer.analyze(frame.color)
+                # bool ground_truth (draw_overlay 기존 시그니처 호환): "normal_*"면 False, "turtle_*"면 True
+                gt_bool: bool | None = None
+                if pose_label:
+                    gt_bool = pose_label.startswith("turtle")
 
-                # CSV 기록
-                if csv_writer:
+                vis = draw_overlay(
+                    frame.color, pose, metrics, cva_metrics, cva_mp_metrics,
+                    face_metrics, gt_bool, fps
+                )
+
+                # ── 현재 라벨 / user / 샘플 수 표시 ──
+                h_vis = vis.shape[0]
+                label_disp = pose_label if pose_label else "unlabeled"
+                count = sample_counts.get(f"{args.user}/{label_disp}", 0) if pose_label else 0
+                cv2.putText(
+                    vis,
+                    f"user={args.user}  label={label_disp}  n={count}",
+                    (10, h_vis - 30),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, COLOR_LABEL, 2,
+                )
+
+                # CSV 기록 (라벨 있을 때만)
+                if csv_writer and pose_label is not None:
+                    pitch_v = face_metrics.head_pitch_deg if face_metrics else None
+                    yaw_v   = face_metrics.head_yaw_deg   if face_metrics else None
+                    roll_v  = face_metrics.head_roll_deg  if face_metrics else None
                     csv_writer.writerow([
                         f"{t_now:.3f}",
+                        args.user,
+                        pose_label,
                         f"{metrics['shoulder_z']:.4f}" if metrics["shoulder_z"] else "",
                         f"{metrics['head_z']:.4f}" if metrics["head_z"] else "",
                         f"{metrics['forward_offset']:.4f}" if metrics["forward_offset"] else "",
                         metrics["depth_valid"],
                         metrics["hole_shoulder"],
                         metrics["hole_head"],
-                        "" if ground_truth is None else ("turtle" if ground_truth else "normal"),
+                        f"{cva_metrics['cva_left_deg']:.2f}"  if cva_metrics["cva_left_deg"]  is not None else "",
+                        f"{cva_metrics['cva_right_deg']:.2f}" if cva_metrics["cva_right_deg"] is not None else "",
+                        f"{cva_metrics['cva_mean_deg']:.2f}"  if cva_metrics["cva_mean_deg"]  is not None else "",
+                        cva_metrics["status"],
+                        f"{cva_mp_metrics['cva_left_deg']:.2f}"  if cva_mp_metrics["cva_left_deg"]  is not None else "",
+                        f"{cva_mp_metrics['cva_right_deg']:.2f}" if cva_mp_metrics["cva_right_deg"] is not None else "",
+                        f"{cva_mp_metrics['cva_mean_deg']:.2f}"  if cva_mp_metrics["cva_mean_deg"]  is not None else "",
+                        cva_mp_metrics["status"],
+                        f"{pitch_v:.2f}" if pitch_v is not None else "",
+                        f"{yaw_v:.2f}"   if yaw_v   is not None else "",
+                        f"{roll_v:.2f}"  if roll_v  is not None else "",
+                        "turtle" if gt_bool else "normal",
                     ])
+                    # 샘플 카운트 누적
+                    key_ = f"{args.user}/{pose_label}"
+                    sample_counts[key_] = sample_counts.get(key_, 0) + 1
             else:
                 # pose 미검출
                 vis = frame.color.copy()
@@ -315,37 +631,72 @@ def main() -> None:
             if key == ord("q"):
                 break
 
-            elif key == ord("n"):
-                ground_truth = False
-                print("[LABEL] → 정상")
-
-            elif key == ord("t"):
-                ground_truth = True
-                print("[LABEL] → 거북목")
+            elif key in label_map:
+                pose_label = label_map[key]
+                print(f"[LABEL] → {pose_label}  (user={args.user})")
 
             elif key == ord("r"):
-                ground_truth = None
+                pose_label = None
                 print("[LABEL] → 리셋 (unlabeled)")
 
             elif key == ord("s"):
-                # 스냅샷 출력
-                if pose and metrics["forward_offset"] is not None:
-                    print(
-                        f"[SNAP] "
-                        f"shoulder_z={metrics['shoulder_z']*100:.1f}cm  "
-                        f"head_z={metrics['head_z']*100:.1f}cm  "
-                        f"offset={metrics['forward_offset']*100:+.2f}cm  "
-                        f"valid={metrics['depth_valid']}  "
-                        f"label={'거북목' if ground_truth else '정상' if ground_truth is not None else 'unlabeled'}"
-                    )
-                else:
-                    print("[SNAP] 유효한 수치 없음 (hole or keypoint 미검출)")
+                # 스냅샷: MAIN(조합) + pitch + CVA(MP) | ref: CVA(depth), offset
+                priority = {"invalid": 0, "normal": 1, "warning": 2, "turtle_neck": 3}
+
+                # pitch 개별 상태
+                p_status = "invalid"
+                pitch_part = "pitch=---"
+                if face_metrics and face_metrics.head_pitch_deg is not None:
+                    p = face_metrics.head_pitch_deg
+                    abs_p = abs(p)
+                    if abs_p >= PITCH_THRESHOLD_DEG:
+                        p_status = "turtle_neck"
+                    elif abs_p >= PITCH_WARN_DEG:
+                        p_status = "warning"
+                    else:
+                        p_status = "normal"
+                    pitch_part = f"pitch={p:+.1f}° [{p_status}]"
+
+                # CVA(MP) — 메인
+                cmp_status = cva_mp_metrics["status"]
+                cva_mp_part = (
+                    f"cva_mp={cva_mp_metrics['cva_mean_deg']:.1f}° [{cmp_status}]"
+                    if cva_mp_metrics["cva_mean_deg"] is not None else "cva_mp=---"
+                )
+
+                # CVA(depth) — 참고
+                c_status = cva_metrics["status"]
+                cva_depth_part = (
+                    f"cva_d={cva_metrics['cva_mean_deg']:.1f}° [{c_status}]"
+                    if cva_metrics["cva_mean_deg"] is not None else "cva_d=---"
+                )
+
+                # 조합 MAIN = pitch vs CVA(MP) worst-wins
+                main = p_status if priority[p_status] >= priority[cmp_status] else cmp_status
+
+                offset_part = (
+                    f"offset={metrics['forward_offset']*100:+.2f}cm"
+                    if metrics["forward_offset"] is not None else "offset=---"
+                )
+
+                label_part = pose_label if pose_label else "unlabeled"
+
+                print(
+                    f"[SNAP] user={args.user}  MAIN={main.upper()} | "
+                    f"{pitch_part}  {cva_mp_part}  "
+                    f"[ref] {cva_depth_part}  {offset_part}  label={label_part}"
+                )
 
     finally:
         cam.stop()
+        face_analyzer.close()
+        mp_pose_detector.close()
         if csv_file:
             csv_file.close()
             print(f"CSV 저장 완료: {args.out}")
+            print("라벨별 수집 샘플 수:")
+            for k, v in sorted(sample_counts.items()):
+                print(f"  {k}: {v}")
         cv2.destroyAllWindows()
 
 
