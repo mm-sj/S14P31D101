@@ -719,8 +719,14 @@ def draw_overlay(
 
     # ── Trunk lean override (yaw 게이팅 안 됐을 때만) ──
     # 척추 자체가 기울었으면 거북목 판정 보류 (정자세-상체숙임 vs 거북목 분리 목적).
-    # 캘리 + lean 측정 가능할 때만 동작. lean이 임계 미만이면 기존 판정 유지.
-    if not yaw_gated and lean_deg is not None and lean_deg >= LEAN_THRESHOLD_DEG:
+    # 단, base가 이미 turtle_neck이면 override 안 함 — CVA/pitch가 명확히
+    # 거북목이라고 말하면 "lean+turtle 복합"(모니터로 목 빼기)이므로 turtle 우선.
+    if (
+        not yaw_gated
+        and lean_deg is not None
+        and lean_deg >= LEAN_THRESHOLD_DEG
+        and main_status != "turtle_neck"
+    ):
         main_status = "posture_lean"
         main_mode = "lean"
 
@@ -1164,6 +1170,7 @@ def main() -> None:
                         not yaw_gated_v
                         and lean_deg is not None
                         and lean_deg >= LEAN_THRESHOLD_DEG
+                        and main_v != "turtle_neck"
                     ):
                         main_v = "posture_lean"
                     if yaw_gated_v:
@@ -1293,6 +1300,7 @@ def main() -> None:
                     not yaw_gated_s
                     and lean_deg is not None
                     and lean_deg >= LEAN_THRESHOLD_DEG
+                    and main != "turtle_neck"
                 ):
                     main = "posture_lean"
                     mode_part = "lean"
