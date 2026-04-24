@@ -32,6 +32,11 @@ import cv2
 import numpy as np
 
 from vision.posture.calibrator import BaselineCalibrator
+from vision.posture.classifier import (
+    base_status,
+    pitch_abs_status,
+    resolve_main_status,
+)
 from vision.posture.geometry import (
     compute_cva_3d,
     compute_cva_mp,
@@ -82,35 +87,6 @@ COLOR_INVALID = (100, 100, 100)  # 회색 — 거리 한계 측정 보류 (BGR)
 COLOR_YAW     = (200, 0, 200)    # 자홍 — 회전 게이팅 (BGR)
 
 
-def status_from_delta(
-    delta_pitch: float | None,
-    delta_cva: float | None,
-) -> str:
-    """delta 기반 단일 지표 상태. 둘 다 None이면 invalid."""
-    statuses: list[str] = []
-
-    if delta_pitch is not None:
-        if delta_pitch >= PITCH_DELTA_TURTLE:
-            statuses.append("turtle_neck")
-        elif delta_pitch >= PITCH_DELTA_WARN:
-            statuses.append("warning")
-        else:
-            statuses.append("normal")
-
-    if delta_cva is not None:
-        if delta_cva >= CVA_MP_DELTA_TURTLE:
-            statuses.append("turtle_neck")
-        elif delta_cva >= CVA_MP_DELTA_WARN:
-            statuses.append("warning")
-        else:
-            statuses.append("normal")
-
-    if not statuses:
-        return "invalid"
-    priority = {"invalid": 0, "normal": 1, "warning": 2, "turtle_neck": 3}
-    return max(statuses, key=lambda s: priority[s])
-
-
 def draw_overlay(
     image: np.ndarray,
     pose: PoseLandmarks,
@@ -130,69 +106,26 @@ def draw_overlay(
     vis = image.copy()
     h, w = vis.shape[:2]
 
-    # ── Pitch 상태 산출 ──
+    # ── Pitch 상태 산출 (pitch 개별 지표 표시용) ──
     pitch = face_metrics.head_pitch_deg if face_metrics else None
-    if pitch is None:
-        pitch_status = "invalid"
-    else:
-        abs_pitch = abs(pitch)
-        if abs_pitch >= PITCH_THRESHOLD_DEG:
-            pitch_status = "turtle_neck"
-        elif abs_pitch >= PITCH_WARN_DEG:
-            pitch_status = "warning"
-        else:
-            pitch_status = "normal"
+    pitch_status = pitch_abs_status(pitch)
 
-    # ── 조합 판정 (MAIN) ──
-    # 우선순위: calibrated된 경우 delta 기반(개인 기준 변화량) > 절대 임계값 fallback
+    # ── 조합 판정 (MAIN) — classifier 위임 ──
     cva_mp_cur = cva_mp_metrics["cva_mean_deg"]
     d_pitch = calibrator.delta_pitch(pitch)
     d_cva   = calibrator.delta_cva(cva_mp_cur)
-
-    if calibrator.calibrated:
-        main_status = status_from_delta(d_pitch, d_cva)
-        main_mode = "delta"
-    else:
-        priority = {"invalid": 0, "normal": 1, "warning": 2, "turtle_neck": 3}
-        p_prio = priority[pitch_status]
-        cmp_prio = priority[cva_mp_metrics["status"]]
-        main_status = pitch_status if p_prio >= cmp_prio else cva_mp_metrics["status"]
-        main_mode = "abs"
-
-    # ── Yaw 게이팅 (hard) — head/shoulder yaw + 어깨 폭 비율 통합 ──
-    # 회전 중에는 lean이 잘못 발화할 뿐 아니라 perspective shortening으로
-    # CVA가 떨어져 turtle_neck 오판도 발생 → 거북목 판정까지 보류.
+    base, base_mode = base_status(
+        calibrator, pitch, cva_mp_cur, cva_mp_metrics["status"]
+    )
     head_yaw_now = face_metrics.head_yaw_deg if face_metrics else None
     yaw_gated = calibrator.is_yaw_gated(
         head_yaw_now, shoulder_yaw_deg, shoulder_dist_px
     )
-
-    # ── Trunk lean override (yaw 게이팅 안 됐을 때만) ──
-    # 척추 자체가 기울었으면 거북목 판정 보류 (정자세-상체숙임 vs 거북목 분리 목적).
-    # 단, base가 이미 turtle_neck이면 override 안 함 — CVA/pitch가 명확히
-    # 거북목이라고 말하면 "lean+turtle 복합"(모니터로 목 빼기)이므로 turtle 우선.
-    if (
-        not yaw_gated
-        and lean_deg is not None
-        and lean_deg >= LEAN_THRESHOLD_DEG
-        and main_status != "turtle_neck"
-    ):
-        main_status = "posture_lean"
-        main_mode = "lean"
-
-    # ── Yaw invalid override (lean 다음 적용 — lean도 덮어씀) ──
-    # 회전 중엔 거북목·lean·CVA 모두 신뢰 불가 → 측정 보류. 사용자에게
-    # "정면 응시" 안내 의미.
-    if yaw_gated:
-        main_status = "yaw_invalid"
-        main_mode = "yaw"
-
-    # ── 거리 한계 invalid (최우선 override) ──
-    # 어깨가 baseline 대비 너무 멀어졌거나 카메라 인지 한계 초과 → 모든
-    # 거북목/lean 판정 보류. 의자 뒤로 기댄 케이스 등.
-    if calibrator.is_distance_invalid(shoulder_3d_mm):
-        main_status = "distance_invalid"
-        main_mode = "dist"
+    main_status, main_mode = resolve_main_status(
+        base, base_mode,
+        lean_deg, yaw_gated,
+        calibrator.is_distance_invalid(shoulder_3d_mm),
+    )
 
     main_color = {
         "normal":           COLOR_OK,
@@ -590,43 +523,23 @@ def main() -> None:
                     yaw_v   = face_metrics.head_yaw_deg   if face_metrics else None
                     roll_v  = face_metrics.head_roll_deg  if face_metrics else None
 
-                    # baseline / delta / MAIN 계산 (기록용)
+                    # baseline / delta / MAIN 계산 (기록용) — classifier 위임
                     b_pitch_v = calibrator.baseline_pitch
                     b_cva_v   = calibrator.baseline_cva_mp
                     d_pitch_v = calibrator.delta_pitch(pitch_v)
                     d_cva_v   = calibrator.delta_cva(cva_mp_metrics["cva_mean_deg"])
-                    if calibrator.calibrated:
-                        main_v = status_from_delta(d_pitch_v, d_cva_v)
-                    else:
-                        prio = {"invalid": 0, "normal": 1, "warning": 2, "turtle_neck": 3}
-                        # fallback: pitch 절대 임계값 + cva_mp 상태 worst-wins
-                        abs_p = abs(pitch_v) if pitch_v is not None else None
-                        if abs_p is None:
-                            ps = "invalid"
-                        elif abs_p >= PITCH_THRESHOLD_DEG:
-                            ps = "turtle_neck"
-                        elif abs_p >= PITCH_WARN_DEG:
-                            ps = "warning"
-                        else:
-                            ps = "normal"
-                        cs = cva_mp_metrics["status"]
-                        main_v = ps if prio[ps] >= prio[cs] else cs
-
-                    # yaw 게이팅 (hard) + lean override + 거리 한계 (draw_overlay와 동일 우선순위)
+                    base_v, base_mode_v = base_status(
+                        calibrator, pitch_v,
+                        cva_mp_metrics["cva_mean_deg"], cva_mp_metrics["status"],
+                    )
                     yaw_gated_v = calibrator.is_yaw_gated(
                         head_yaw, shoulder_yaw, shoulder_dist_px
                     )
-                    if (
-                        not yaw_gated_v
-                        and lean_deg is not None
-                        and lean_deg >= LEAN_THRESHOLD_DEG
-                        and main_v != "turtle_neck"
-                    ):
-                        main_v = "posture_lean"
-                    if yaw_gated_v:
-                        main_v = "yaw_invalid"
-                    if calibrator.is_distance_invalid(shoulder_3d_mm):
-                        main_v = "distance_invalid"
+                    main_v, _ = resolve_main_status(
+                        base_v, base_mode_v,
+                        lean_deg, yaw_gated_v,
+                        calibrator.is_distance_invalid(shoulder_3d_mm),
+                    )
 
                     sx, sy, sz = (
                         (shoulder_3d_mm[0], shoulder_3d_mm[1], shoulder_3d_mm[2])
@@ -700,21 +613,12 @@ def main() -> None:
 
             elif key == ord("s"):
                 # 스냅샷: MAIN(조합) + pitch + CVA(MP) | ref: CVA(depth), offset
-                priority = {"invalid": 0, "normal": 1, "warning": 2, "turtle_neck": 3}
-
-                # pitch 개별 상태
-                p_status = "invalid"
-                pitch_part = "pitch=---"
-                if face_metrics and face_metrics.head_pitch_deg is not None:
-                    p = face_metrics.head_pitch_deg
-                    abs_p = abs(p)
-                    if abs_p >= PITCH_THRESHOLD_DEG:
-                        p_status = "turtle_neck"
-                    elif abs_p >= PITCH_WARN_DEG:
-                        p_status = "warning"
-                    else:
-                        p_status = "normal"
-                    pitch_part = f"pitch={p:+.1f}° [{p_status}]"
+                p_cur = face_metrics.head_pitch_deg if face_metrics else None
+                p_status = pitch_abs_status(p_cur)
+                pitch_part = (
+                    f"pitch={p_cur:+.1f}° [{p_status}]"
+                    if p_cur is not None else "pitch=---"
+                )
 
                 # CVA(MP) — 메인
                 cmp_status = cva_mp_metrics["status"]
@@ -730,36 +634,21 @@ def main() -> None:
                     if cva_metrics["cva_mean_deg"] is not None else "cva_d=---"
                 )
 
-                # MAIN: calibrated면 delta 기반, 아니면 절대 worst-wins
-                d_p = calibrator.delta_pitch(
-                    face_metrics.head_pitch_deg if face_metrics else None
-                )
+                # MAIN — classifier 위임
+                d_p = calibrator.delta_pitch(p_cur)
                 d_c = calibrator.delta_cva(cva_mp_metrics["cva_mean_deg"])
-                if calibrator.calibrated:
-                    main = status_from_delta(d_p, d_c)
-                    mode_part = "delta"
-                else:
-                    main = p_status if priority[p_status] >= priority[cmp_status] else cmp_status
-                    mode_part = "abs"
-
-                # yaw 게이팅 (hard) + lean override + 거리 한계 (draw_overlay/CSV와 동일 우선순위)
+                base_s, base_mode_s = base_status(
+                    calibrator, p_cur,
+                    cva_mp_metrics["cva_mean_deg"], cmp_status,
+                )
                 yaw_gated_s = calibrator.is_yaw_gated(
                     head_yaw, shoulder_yaw, shoulder_dist_px
                 )
-                if (
-                    not yaw_gated_s
-                    and lean_deg is not None
-                    and lean_deg >= LEAN_THRESHOLD_DEG
-                    and main != "turtle_neck"
-                ):
-                    main = "posture_lean"
-                    mode_part = "lean"
-                if yaw_gated_s:
-                    main = "yaw_invalid"
-                    mode_part = "yaw"
-                if calibrator.is_distance_invalid(shoulder_3d_mm):
-                    main = "distance_invalid"
-                    mode_part = "dist"
+                main, mode_part = resolve_main_status(
+                    base_s, base_mode_s,
+                    lean_deg, yaw_gated_s,
+                    calibrator.is_distance_invalid(shoulder_3d_mm),
+                )
                 lean_part = (
                     f"lean={lean_deg:.1f}°" if lean_deg is not None else "lean=---"
                 )
