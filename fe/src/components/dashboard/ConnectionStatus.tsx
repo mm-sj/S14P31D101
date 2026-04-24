@@ -12,7 +12,7 @@ export function ConnectionStatus() {
   const heartbeat = useSystemStore((s) => s.heartbeat);
 
   // 마지막 하트비트가 10초 이내면 건강, 아니면 불안정
-  const isHealthy = wsConnected && (Date.now() - heartbeat.lastReceivedAt < 10_000 || heartbeat.lastReceivedAt === 0);
+  const isHealthy = wsConnected && (heartbeat.lastReceivedAt === 0 || Date.now() - heartbeat.lastReceivedAt < 10_000);
 
   const status = wsConnected
     ? isHealthy
