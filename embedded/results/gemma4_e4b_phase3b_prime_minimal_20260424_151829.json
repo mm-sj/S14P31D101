@@ -1,0 +1,222 @@
+{
+  "experiment": "phase3b_prime_minimal_fields",
+  "hypothesis": "required 필드를 5→3개로 줄이면 manipulation 성공률 개선",
+  "experimental_variables_changed": [
+    "required_fields: 5 -> 3 (target_object, tts_text, priority만)",
+    "description_length: full(2~6줄) -> 1-line 축약"
+  ],
+  "note": "두 변수 동시 변경. Phase 3-B와 직접 비교 시 이 점 고려. Phase 3-A 실험 2에서 '짧은 desc + 12 tools' 조합도 실패한 사실을 참조하면, 필드 개수가 주요 변수일 가능성 높음. 필드/desc를 각각 단독으로 바꾼 후속 실험(3-B'' 등)이 필요.",
+  "config": {
+    "model": "gemma4:e4b",
+    "host": "192.168.100.155:11434",
+    "timeout_sec": 30.0,
+    "tools": [
+      "pick_and_place",
+      "push",
+      "mount",
+      "cover",
+      "uncover",
+      "pour"
+    ],
+    "required_fields": [
+      "target_object",
+      "tts_text",
+      "priority"
+    ],
+    "fixture": "/home/gunho/S14P31D101/embedded/llm/fixtures/action_utterances.json",
+    "timestamp": "2026-04-24T15:18:29"
+  },
+  "baseline_phase3b": {
+    "correct": 1,
+    "total": 13,
+    "accuracy": 0.07692307692307693,
+    "fail_breakdown": {
+      "no_tool_call": 11,
+      "wrong_action": 1
+    }
+  },
+  "result": {
+    "correct": 2,
+    "total": 13,
+    "accuracy": 0.15384615384615385,
+    "delta_pp_vs_baseline": 7.6923076923076925,
+    "failure_breakdown": {
+      "no_tool_call": 8,
+      "hallucinated_tool": 3
+    },
+    "cases": [
+      {
+        "id": "pp1",
+        "text": "컵 치워줘",
+        "expected_action": "pick_and_place",
+        "got_action": null,
+        "got_args": null,
+        "is_valid": false,
+        "action_match": false,
+        "duration_sec": 3.2940292960010993,
+        "eval_count": 23,
+        "fail_reason": "no_tool_call",
+        "raw_content": ""
+      },
+      {
+        "id": "pp2",
+        "text": "펜 정리해줘",
+        "expected_action": "pick_and_place",
+        "got_action": null,
+        "got_args": null,
+        "is_valid": false,
+        "action_match": false,
+        "duration_sec": 3.680567729003087,
+        "eval_count": 23,
+        "fail_reason": "no_tool_call",
+        "raw_content": ""
+      },
+      {
+        "id": "pp3",
+        "text": "모니터 옮겨줘",
+        "expected_action": "pick_and_place",
+        "got_action": "move_object",
+        "got_args": {
+          "object_name": "obj_monitor",
+          "target_location": "desk"
+        },
+        "is_valid": false,
+        "action_match": false,
+        "duration_sec": 3.48361850999936,
+        "eval_count": 27,
+        "fail_reason": "hallucinated_tool"
+      },
+      {
+        "id": "ps1",
+        "text": "물병 이쪽으로 밀어줘",
+        "expected_action": "push",
+        "got_action": null,
+        "got_args": null,
+        "is_valid": false,
+        "action_match": false,
+        "duration_sec": 2.862341740001284,
+        "eval_count": 21,
+        "fail_reason": "no_tool_call",
+        "raw_content": ""
+      },
+      {
+        "id": "ps2",
+        "text": "컵 저쪽으로 밀어줘",
+        "expected_action": "push",
+        "got_action": null,
+        "got_args": null,
+        "is_valid": false,
+        "action_match": false,
+        "duration_sec": 2.8519972239992057,
+        "eval_count": 23,
+        "fail_reason": "no_tool_call",
+        "raw_content": ""
+      },
+      {
+        "id": "mt1",
+        "text": "핸드폰 충전해줘",
+        "expected_action": "mount",
+        "got_action": null,
+        "got_args": null,
+        "is_valid": false,
+        "action_match": false,
+        "duration_sec": 5.753191028998117,
+        "eval_count": 45,
+        "fail_reason": "no_tool_call",
+        "raw_content": ""
+      },
+      {
+        "id": "mt2",
+        "text": "폰 거치대에 올려줘",
+        "expected_action": "mount",
+        "got_action": "place_object",
+        "got_args": {
+          "object_name": "obj_phone",
+          "target_location": "obj_phone_stand"
+        },
+        "is_valid": false,
+        "action_match": false,
+        "duration_sec": 4.296903278001992,
+        "eval_count": 31,
+        "fail_reason": "hallucinated_tool"
+      },
+      {
+        "id": "cv1",
+        "text": "키보드 덮어줘",
+        "expected_action": "cover",
+        "got_action": null,
+        "got_args": null,
+        "is_valid": false,
+        "action_match": false,
+        "duration_sec": 4.300858767997852,
+        "eval_count": 41,
+        "fail_reason": "no_tool_call",
+        "raw_content": ""
+      },
+      {
+        "id": "cv2",
+        "text": "수건으로 덮어줘",
+        "expected_action": "cover",
+        "got_action": null,
+        "got_args": null,
+        "is_valid": false,
+        "action_match": false,
+        "duration_sec": 3.6864082729989605,
+        "eval_count": 21,
+        "fail_reason": "no_tool_call",
+        "raw_content": ""
+      },
+      {
+        "id": "uc1",
+        "text": "수건 걷어줘",
+        "expected_action": "uncover",
+        "got_action": null,
+        "got_args": null,
+        "is_valid": false,
+        "action_match": false,
+        "duration_sec": 4.607382415000757,
+        "eval_count": 39,
+        "fail_reason": "no_tool_call",
+        "raw_content": "어떤 수건을 걷어드릴까요? 수건이 놓인 위치를 알려주시거나, 걷어내고 싶은 물건을 말씀해주시면 도와드릴게요."
+      },
+      {
+        "id": "uc2",
+        "text": "키보드 다시 꺼내줘",
+        "expected_action": "uncover",
+        "got_action": "unspecified",
+        "got_args": {},
+        "is_valid": false,
+        "action_match": false,
+        "duration_sec": 2.268553892001364,
+        "eval_count": 8,
+        "fail_reason": "hallucinated_tool"
+      },
+      {
+        "id": "pr1",
+        "text": "물 따라줘",
+        "expected_action": "pour",
+        "got_action": "pour",
+        "got_args": {
+          "target_object": "obj_bottle,target_location:obj_cup"
+        },
+        "is_valid": true,
+        "action_match": true,
+        "duration_sec": 3.26708589899863,
+        "eval_count": 23
+      },
+      {
+        "id": "pr2",
+        "text": "물 좀 따라줄래",
+        "expected_action": "pour",
+        "got_action": "pour",
+        "got_args": {
+          "target_object": "obj_bottle,target_location:obj_cup"
+        },
+        "is_valid": true,
+        "action_match": true,
+        "duration_sec": 3.9878695590014104,
+        "eval_count": 23
+      }
+    ]
+  }
+}

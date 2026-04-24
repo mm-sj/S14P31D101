@@ -1,0 +1,483 @@
+{
+  "model": "gemma4:e4b",
+  "mode": "function_calling",
+  "host": "192.168.100.155:11434",
+  "fixture": "/home/gunho/S14P31D101/embedded/llm/fixtures/action_utterances.json",
+  "timestamp": "2026-04-24T14:39:54",
+  "categories": {
+    "manipulation": {
+      "item_count": 13,
+      "tool_count": 6,
+      "tools": [
+        "cover",
+        "mount",
+        "pick_and_place",
+        "pour",
+        "push",
+        "uncover"
+      ],
+      "correct": 1,
+      "accuracy": 0.07692307692307693,
+      "cases": [
+        {
+          "id": "pp1",
+          "text": "컵 치워줘",
+          "expected_action": "pick_and_place",
+          "got_action": null,
+          "got_args": null,
+          "is_valid": false,
+          "action_match": false,
+          "duration_sec": 3.221470642998611,
+          "eval_count": 27,
+          "fail_reason": "no_tool_call",
+          "raw_content": ""
+        },
+        {
+          "id": "pp2",
+          "text": "펜 정리해줘",
+          "expected_action": "pick_and_place",
+          "got_action": null,
+          "got_args": null,
+          "is_valid": false,
+          "action_match": false,
+          "duration_sec": 4.279397704998701,
+          "eval_count": 36,
+          "fail_reason": "no_tool_call",
+          "raw_content": ""
+        },
+        {
+          "id": "pp3",
+          "text": "모니터 옮겨줘",
+          "expected_action": "pick_and_place",
+          "got_action": null,
+          "got_args": null,
+          "is_valid": false,
+          "action_match": false,
+          "duration_sec": 3.4533081610024965,
+          "eval_count": 25,
+          "fail_reason": "no_tool_call",
+          "raw_content": "사용자님, 모니터를 어디로 옮겨 드릴까요? 혹시 특정 위치가 있으신가요?"
+        },
+        {
+          "id": "ps1",
+          "text": "물병 이쪽으로 밀어줘",
+          "expected_action": "push",
+          "got_action": null,
+          "got_args": null,
+          "is_valid": false,
+          "action_match": false,
+          "duration_sec": 3.6123215070001606,
+          "eval_count": 31,
+          "fail_reason": "no_tool_call",
+          "raw_content": "물병을 밀어주는 동작은 제가 할 수 있는 동작이 아닙니다. 혹시 물병을 다른 곳에 놓아드릴까요?"
+        },
+        {
+          "id": "ps2",
+          "text": "컵 저쪽으로 밀어줘",
+          "expected_action": "push",
+          "got_action": null,
+          "got_args": null,
+          "is_valid": false,
+          "action_match": false,
+          "duration_sec": 3.6942342990005272,
+          "eval_count": 33,
+          "fail_reason": "no_tool_call",
+          "raw_content": ""
+        },
+        {
+          "id": "mt1",
+          "text": "핸드폰 충전해줘",
+          "expected_action": "mount",
+          "got_action": null,
+          "got_args": null,
+          "is_valid": false,
+          "action_match": false,
+          "duration_sec": 3.679155942001671,
+          "eval_count": 29,
+          "fail_reason": "no_tool_call",
+          "raw_content": ""
+        },
+        {
+          "id": "mt2",
+          "text": "폰 거치대에 올려줘",
+          "expected_action": "mount",
+          "got_action": null,
+          "got_args": null,
+          "is_valid": false,
+          "action_match": false,
+          "duration_sec": 3.7889152800016745,
+          "eval_count": 29,
+          "fail_reason": "no_tool_call",
+          "raw_content": ""
+        },
+        {
+          "id": "cv1",
+          "text": "키보드 덮어줘",
+          "expected_action": "cover",
+          "got_action": "uncover",
+          "got_args": {
+            "object": "obj_keyboard"
+          },
+          "is_valid": true,
+          "action_match": false,
+          "duration_sec": 2.632318338000914,
+          "eval_count": 16,
+          "fail_reason": "wrong_action"
+        },
+        {
+          "id": "cv2",
+          "text": "수건으로 덮어줘",
+          "expected_action": "cover",
+          "got_action": null,
+          "got_args": null,
+          "is_valid": false,
+          "action_match": false,
+          "duration_sec": 4.02483582000059,
+          "eval_count": 34,
+          "fail_reason": "no_tool_call",
+          "raw_content": ""
+        },
+        {
+          "id": "uc1",
+          "text": "수건 걷어줘",
+          "expected_action": "uncover",
+          "got_action": null,
+          "got_args": null,
+          "is_valid": false,
+          "action_match": false,
+          "duration_sec": 5.2187324020014785,
+          "eval_count": 46,
+          "fail_reason": "no_tool_call",
+          "raw_content": "사용자님, 현재 집중 모드(focus mode)가 활성화되어 있어 주변 환경을 정리하는 행동은 어렵습니다. 잠시 모드를 해제하시거나, 다른 요청사항이 있으신가요?"
+        },
+        {
+          "id": "uc2",
+          "text": "키보드 다시 꺼내줘",
+          "expected_action": "uncover",
+          "got_action": "uncover",
+          "got_args": {
+            "target_object": "keyboard,action:uncover"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 3.0730412830016576,
+          "eval_count": 19
+        },
+        {
+          "id": "pr1",
+          "text": "물 따라줘",
+          "expected_action": "pour",
+          "got_action": null,
+          "got_args": null,
+          "is_valid": false,
+          "action_match": false,
+          "duration_sec": 3.4832642129986198,
+          "eval_count": 19,
+          "fail_reason": "no_tool_call",
+          "raw_content": ""
+        },
+        {
+          "id": "pr2",
+          "text": "물 좀 따라줄래",
+          "expected_action": "pour",
+          "got_action": null,
+          "got_args": null,
+          "is_valid": false,
+          "action_match": false,
+          "duration_sec": 2.75820927499808,
+          "eval_count": 11,
+          "fail_reason": "no_tool_call",
+          "raw_content": "물병을 컵에 따라드릴게요."
+        }
+      ]
+    },
+    "gesture": {
+      "item_count": 8,
+      "tool_count": 4,
+      "tools": [
+        "fold_towel",
+        "home",
+        "tap",
+        "wave_hand"
+      ],
+      "correct": 8,
+      "accuracy": 1.0,
+      "cases": [
+        {
+          "id": "tp1",
+          "text": null,
+          "expected_action": "tap",
+          "got_action": "tap",
+          "got_args": {
+            "arm": "both",
+            "priority": 4,
+            "tts_text": "졸리신 것 같아요! 잠시 눈을 붙이거나 스트레칭 해보는 건 어떨까요?"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 4.819296440000471,
+          "eval_count": 47
+        },
+        {
+          "id": "tp2",
+          "text": "졸려",
+          "expected_action": "tap",
+          "got_action": "tap",
+          "got_args": {
+            "arm": "both",
+            "priority": 4,
+            "tts_text": "졸리신가 봐요! 잠깐 눈 붙이거나 스트레칭 해보는 건 어떨까요?"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 5.218623238000873,
+          "eval_count": 46
+        },
+        {
+          "id": "hm1",
+          "text": "원래 자세로",
+          "expected_action": "home",
+          "got_action": "home",
+          "got_args": {
+            "arm": "both",
+            "priority": 3,
+            "tts_text": "원래 자세로 돌아갈게요!"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 2.9615763500005414,
+          "eval_count": 32
+        },
+        {
+          "id": "hm2",
+          "text": "팔 접어줘",
+          "expected_action": "home",
+          "got_action": "home",
+          "got_args": {
+            "arm": "both",
+            "priority": 3,
+            "tts_text": "팔 원래대로 접어줄게요!"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 3.0677802659993176,
+          "eval_count": 32
+        },
+        {
+          "id": "wh1",
+          "text": "손 흔들어봐",
+          "expected_action": "wave_hand",
+          "got_action": "wave_hand",
+          "got_args": {
+            "arm": "both",
+            "priority": 1,
+            "tts_text": "네, 손 흔들어 드릴게요!"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 2.605889702997956,
+          "eval_count": 34
+        },
+        {
+          "id": "wh2",
+          "text": "안녕",
+          "expected_action": "wave_hand",
+          "got_action": "wave_hand",
+          "got_args": {
+            "arm": "both",
+            "priority": 1,
+            "tts_text": "안녕하세요! 무엇을 도와드릴까요?"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 11.640288706999854,
+          "eval_count": 34
+        },
+        {
+          "id": "ft1",
+          "text": "수건 접어줘",
+          "expected_action": "fold_towel",
+          "got_action": "fold_towel",
+          "got_args": {
+            "arm": "both",
+            "priority": 3,
+            "tts_text": "수건 접어드릴게요!"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 3.6863655659981305,
+          "eval_count": 34
+        },
+        {
+          "id": "ft2",
+          "text": "수건 좀 접어줄래",
+          "expected_action": "fold_towel",
+          "got_action": "fold_towel",
+          "got_args": {
+            "arm": "both",
+            "priority": 3,
+            "tts_text": "수건 접어줄게요!"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 2.747537208997528,
+          "eval_count": 34
+        }
+      ]
+    },
+    "speak": {
+      "item_count": 5,
+      "tool_count": 1,
+      "tools": [
+        "speak_only"
+      ],
+      "correct": 5,
+      "accuracy": 1.0,
+      "cases": [
+        {
+          "id": "sp1",
+          "text": "배고파",
+          "expected_action": "speak_only",
+          "got_action": "speak_only",
+          "got_args": {
+            "priority": 1,
+            "tts_text": "배가 고프시군요! 간단하게 뭐 드실래요?"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 4.011316716001602,
+          "eval_count": 34
+        },
+        {
+          "id": "sp2",
+          "text": "오늘 날씨 어때",
+          "expected_action": "speak_only",
+          "got_action": "speak_only",
+          "got_args": {
+            "priority": 1,
+            "tts_text": "죄송하지만, 저는 현재 날씨 정보를 확인할 수 없어요."
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 3.378828437998891,
+          "eval_count": 34
+        },
+        {
+          "id": "sp3",
+          "text": "그거 치워",
+          "expected_action": "speak_only",
+          "got_action": "speak_only",
+          "got_args": {
+            "priority": 1,
+            "tts_text": "'그거'가 정확히 어떤 것을 말씀하시는 건지 다시 한번 알려주시겠어요?"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 3.2846350590007205,
+          "eval_count": 40
+        },
+        {
+          "id": "sp4",
+          "text": "노트북 치워줘",
+          "expected_action": "speak_only",
+          "got_action": "speak_only",
+          "got_args": {
+            "priority": 1,
+            "tts_text": "노트북은 보호 장치 설정이 되어 있어서 제가 직접 치울 수는 없어요. 다른 도움이 필요할까요?"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 3.6931596029971843,
+          "eval_count": 45
+        },
+        {
+          "id": "sp5",
+          "text": null,
+          "expected_action": "speak_only",
+          "got_action": "speak_only",
+          "got_args": {
+            "priority": 4,
+            "tts_text": "목 각도가 조금 높으신 것 같아요. 잠시 목을 돌려 스트레칭 해보시는 건 어떨까요?"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 4.2855379180000455,
+          "eval_count": 47
+        }
+      ]
+    },
+    "mode": {
+      "item_count": 4,
+      "tool_count": 1,
+      "tools": [
+        "mode_switch"
+      ],
+      "correct": 3,
+      "accuracy": 0.75,
+      "cases": [
+        {
+          "id": "ms1",
+          "text": "집중 모드",
+          "expected_action": "mode_switch",
+          "got_action": "mode_switch",
+          "got_args": {
+            "destination": "focus",
+            "priority": 2,
+            "tts_text": "집중 모드로 전환할게요!"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 2.6226027609991434,
+          "eval_count": 34
+        },
+        {
+          "id": "ms2",
+          "text": "퇴근",
+          "expected_action": "mode_switch",
+          "got_action": "mode_switch",
+          "got_args": {
+            "destination": "outing",
+            "priority": 2,
+            "tts_text": "퇴근 모드로 전환할게요!"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 3.3317071790006594,
+          "eval_count": 34
+        },
+        {
+          "id": "ms3",
+          "text": "넷플릭스 볼래",
+          "expected_action": "mode_switch",
+          "got_action": null,
+          "got_args": null,
+          "is_valid": false,
+          "action_match": false,
+          "duration_sec": 4.902690355000232,
+          "eval_count": 29,
+          "fail_reason": "no_tool_call",
+          "raw_content": "mode_switch{destination:<|\"|>movie<|\"|>,priority:2,tts_text:<|\"|>영화 모드로 전환할게요!<|\"|>}"
+        },
+        {
+          "id": "ms4",
+          "text": "게임할래",
+          "expected_action": "mode_switch",
+          "got_action": "mode_switch",
+          "got_args": {
+            "destination": "game",
+            "priority": 2,
+            "tts_text": "게임 모드로 전환할게요!"
+          },
+          "is_valid": true,
+          "action_match": true,
+          "duration_sec": 3.996706861998973,
+          "eval_count": 33
+        }
+      ]
+    }
+  },
+  "total": 30,
+  "correct": 17,
+  "overall_accuracy": 0.5666666666666667,
+  "elapsed_sec": 117.17905620999954
+}
