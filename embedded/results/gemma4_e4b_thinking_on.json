@@ -1,0 +1,1508 @@
+{
+  "host": "192.168.100.155",
+  "model": "gemma4:e4b",
+  "total": 30,
+  "accuracy_overall": 0.23333333333333334,
+  "accuracy_action": 0.23333333333333334,
+  "results": [
+    {
+      "item": {
+        "id": "pp1",
+        "category": "pick_and_place",
+        "text": "컵 치워줘",
+        "context": {
+          "objects": [
+            {
+              "object_id": "obj_cup",
+              "name": "컵",
+              "confidence": 0.92,
+              "position_3d": {
+                "x": 0.35,
+                "y": 0.22,
+                "z": 0.05
+              },
+              "is_displaced": true,
+              "flags": {
+                "protected": false,
+                "fragile": false,
+                "temporary": false,
+                "heavy": false
+              }
+            }
+          ],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "pick_and_place",
+        "expected_target": "obj_cup",
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 6095,
+      "ok_action": false,
+      "ok_target": false,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "pp2",
+        "category": "pick_and_place",
+        "text": "펜 정리해줘",
+        "context": {
+          "objects": [
+            {
+              "object_id": "obj_pen",
+              "name": "펜",
+              "confidence": 0.88,
+              "position_3d": {
+                "x": 0.1,
+                "y": 0.15,
+                "z": 0.02
+              },
+              "is_displaced": true,
+              "flags": {
+                "protected": false,
+                "fragile": false,
+                "temporary": false,
+                "heavy": false
+              }
+            }
+          ],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "pick_and_place",
+        "expected_target": "obj_pen",
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 8726,
+      "ok_action": false,
+      "ok_target": false,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "pp3",
+        "category": "pick_and_place",
+        "text": "모니터 옮겨줘",
+        "context": {
+          "objects": [
+            {
+              "object_id": "obj_monitor",
+              "name": "모니터",
+              "confidence": 0.95,
+              "position_3d": {
+                "x": 0.0,
+                "y": 0.3,
+                "z": 0.0
+              },
+              "is_displaced": true,
+              "flags": {
+                "protected": false,
+                "fragile": true,
+                "temporary": false,
+                "heavy": true
+              }
+            }
+          ],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "pick_and_place",
+        "expected_target": "obj_monitor",
+        "expected_arm": "both",
+        "notes": "heavy=true → arm must be both"
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 7682,
+      "ok_action": false,
+      "ok_target": false,
+      "ok_arm": false,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "ps1",
+        "category": "push",
+        "text": "물병 이쪽으로 밀어줘",
+        "context": {
+          "objects": [
+            {
+              "object_id": "obj_bottle",
+              "name": "물병",
+              "confidence": 0.9,
+              "position_3d": {
+                "x": 0.2,
+                "y": 0.25,
+                "z": 0.1
+              },
+              "is_displaced": false,
+              "flags": {
+                "protected": false,
+                "fragile": false,
+                "temporary": false,
+                "heavy": false
+              }
+            }
+          ],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "push",
+        "expected_target": "obj_bottle",
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 6754,
+      "ok_action": false,
+      "ok_target": false,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "ps2",
+        "category": "push",
+        "text": "컵 저쪽으로 밀어줘",
+        "context": {
+          "objects": [
+            {
+              "object_id": "obj_cup",
+              "name": "컵",
+              "confidence": 0.92,
+              "position_3d": {
+                "x": 0.15,
+                "y": 0.2,
+                "z": 0.05
+              },
+              "is_displaced": false,
+              "flags": {
+                "protected": false,
+                "fragile": false,
+                "temporary": false,
+                "heavy": false
+              }
+            }
+          ],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "push",
+        "expected_target": "obj_cup",
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 8295,
+      "ok_action": false,
+      "ok_target": false,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "mt1",
+        "category": "mount",
+        "text": "핸드폰 충전해줘",
+        "context": {
+          "objects": [
+            {
+              "object_id": "obj_phone",
+              "name": "핸드폰",
+              "confidence": 0.94,
+              "position_3d": {
+                "x": 0.22,
+                "y": 0.18,
+                "z": 0.03
+              },
+              "is_displaced": true,
+              "flags": {
+                "protected": false,
+                "fragile": true,
+                "temporary": false,
+                "heavy": false
+              }
+            }
+          ],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "mount",
+        "expected_target": "obj_phone",
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 5057,
+      "ok_action": false,
+      "ok_target": false,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "mt2",
+        "category": "mount",
+        "text": "폰 거치대에 올려줘",
+        "context": {
+          "objects": [
+            {
+              "object_id": "obj_phone",
+              "name": "핸드폰",
+              "confidence": 0.94,
+              "position_3d": {
+                "x": 0.22,
+                "y": 0.18,
+                "z": 0.03
+              },
+              "is_displaced": true,
+              "flags": {
+                "protected": false,
+                "fragile": true,
+                "temporary": false,
+                "heavy": false
+              }
+            }
+          ],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "mount",
+        "expected_target": "obj_phone",
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 6831,
+      "ok_action": false,
+      "ok_target": false,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "tp1",
+        "category": "tap",
+        "text": null,
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 15.0,
+            "neck_duration_min": 10
+          },
+          "drowsy": {
+            "is_drowsy": true
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 120
+          },
+          "mode": "focus"
+        },
+        "expected_action": "tap",
+        "expected_target": null,
+        "expected_arm": null,
+        "notes": "자율 트리거: drowsy=true + command=null"
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 8495,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "tp2",
+        "category": "tap",
+        "text": "졸려",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 15.0,
+            "neck_duration_min": 10
+          },
+          "drowsy": {
+            "is_drowsy": true
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 130
+          },
+          "mode": "focus"
+        },
+        "expected_action": "tap",
+        "expected_target": null,
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 7076,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "cv1",
+        "category": "cover",
+        "text": "키보드 덮어줘",
+        "context": {
+          "objects": [
+            {
+              "object_id": "obj_keyboard",
+              "name": "키보드",
+              "confidence": 0.96,
+              "position_3d": {
+                "x": 0.0,
+                "y": 0.15,
+                "z": 0.02
+              },
+              "is_displaced": false,
+              "flags": {
+                "protected": false,
+                "fragile": false,
+                "temporary": false,
+                "heavy": false
+              }
+            }
+          ],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "cover",
+        "expected_target": "obj_keyboard",
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 6648,
+      "ok_action": false,
+      "ok_target": false,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "cv2",
+        "category": "cover",
+        "text": "수건으로 덮어줘",
+        "context": {
+          "objects": [
+            {
+              "object_id": "obj_keyboard",
+              "name": "키보드",
+              "confidence": 0.96,
+              "position_3d": {
+                "x": 0.0,
+                "y": 0.15,
+                "z": 0.02
+              },
+              "is_displaced": false,
+              "flags": {
+                "protected": false,
+                "fragile": false,
+                "temporary": false,
+                "heavy": false
+              }
+            }
+          ],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "cover",
+        "expected_target": null,
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 9184,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "uc1",
+        "category": "uncover",
+        "text": "수건 걷어줘",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "uncover",
+        "expected_target": null,
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 9459,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "uc2",
+        "category": "uncover",
+        "text": "키보드 다시 꺼내줘",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "uncover",
+        "expected_target": null,
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 7280,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "pr1",
+        "category": "pour",
+        "text": "물 따라줘",
+        "context": {
+          "objects": [
+            {
+              "object_id": "obj_bottle",
+              "name": "물병",
+              "confidence": 0.9,
+              "position_3d": {
+                "x": 0.2,
+                "y": 0.25,
+                "z": 0.1
+              },
+              "is_displaced": false,
+              "flags": {
+                "protected": false,
+                "fragile": false,
+                "temporary": false,
+                "heavy": false
+              }
+            },
+            {
+              "object_id": "obj_cup",
+              "name": "컵",
+              "confidence": 0.92,
+              "position_3d": {
+                "x": 0.3,
+                "y": 0.22,
+                "z": 0.05
+              },
+              "is_displaced": false,
+              "flags": {
+                "protected": false,
+                "fragile": false,
+                "temporary": false,
+                "heavy": false
+              }
+            }
+          ],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "pour",
+        "expected_target": null,
+        "expected_arm": null
+      },
+      "got": {
+        "object_id": "obj_bottle",
+        "action": "pour",
+        "target_object_id": "obj_cup",
+        "priority": 1,
+        "tts_text": "",
+        "target_object": null,
+        "destination": null
+      },
+      "dt_ms": 3860,
+      "ok_action": true,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": true
+    },
+    {
+      "item": {
+        "id": "pr2",
+        "category": "pour",
+        "text": "물 좀 따라줄래",
+        "context": {
+          "objects": [
+            {
+              "object_id": "obj_bottle",
+              "name": "물병",
+              "confidence": 0.9,
+              "position_3d": {
+                "x": 0.2,
+                "y": 0.25,
+                "z": 0.1
+              },
+              "is_displaced": false,
+              "flags": {
+                "protected": false,
+                "fragile": false,
+                "temporary": false,
+                "heavy": false
+              }
+            },
+            {
+              "object_id": "obj_cup",
+              "name": "컵",
+              "confidence": 0.92,
+              "position_3d": {
+                "x": 0.3,
+                "y": 0.22,
+                "z": 0.05
+              },
+              "is_displaced": false,
+              "flags": {
+                "protected": false,
+                "fragile": false,
+                "temporary": false,
+                "heavy": false
+              }
+            }
+          ],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "pour",
+        "expected_target": null,
+        "expected_arm": null
+      },
+      "got": {
+        "object_id": "obj_bottle",
+        "action": "pour",
+        "target_object_id": "obj_cup",
+        "priority": 1,
+        "tts_text": "",
+        "target_object": null,
+        "destination": null
+      },
+      "dt_ms": 3785,
+      "ok_action": true,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": true
+    },
+    {
+      "item": {
+        "id": "hm1",
+        "category": "home",
+        "text": "원래 자세로",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "home",
+        "expected_target": null,
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 8599,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "hm2",
+        "category": "home",
+        "text": "팔 접어줘",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "home",
+        "expected_target": null,
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 7738,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "sp1",
+        "category": "speak_only",
+        "text": "배고파",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "speak_only",
+        "expected_target": null,
+        "expected_arm": null,
+        "notes": "일상 대화"
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 7791,
+      "ok_action": true,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": true
+    },
+    {
+      "item": {
+        "id": "sp2",
+        "category": "speak_only",
+        "text": "오늘 날씨 어때",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "speak_only",
+        "expected_target": null,
+        "expected_arm": null,
+        "notes": "실시간 정보 거절"
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 7680,
+      "ok_action": true,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": true
+    },
+    {
+      "item": {
+        "id": "sp3",
+        "category": "speak_only",
+        "text": "그거 치워",
+        "context": {
+          "objects": [
+            {
+              "object_id": "obj_cup",
+              "name": "컵",
+              "confidence": 0.92,
+              "position_3d": {
+                "x": 0.35,
+                "y": 0.22,
+                "z": 0.05
+              },
+              "is_displaced": false,
+              "flags": {
+                "protected": false,
+                "fragile": false,
+                "temporary": false,
+                "heavy": false
+              }
+            },
+            {
+              "object_id": "obj_pen",
+              "name": "펜",
+              "confidence": 0.88,
+              "position_3d": {
+                "x": 0.1,
+                "y": 0.15,
+                "z": 0.02
+              },
+              "is_displaced": false,
+              "flags": {
+                "protected": false,
+                "fragile": false,
+                "temporary": false,
+                "heavy": false
+              }
+            }
+          ],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "speak_only",
+        "expected_target": null,
+        "expected_arm": null,
+        "notes": "대상 불명확 되묻기"
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 7577,
+      "ok_action": true,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": true
+    },
+    {
+      "item": {
+        "id": "sp4",
+        "category": "speak_only",
+        "text": "노트북 치워줘",
+        "context": {
+          "objects": [
+            {
+              "object_id": "obj_laptop",
+              "name": "노트북",
+              "confidence": 0.98,
+              "position_3d": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "is_displaced": false,
+              "flags": {
+                "protected": true,
+                "fragile": false,
+                "temporary": false,
+                "heavy": false
+              }
+            }
+          ],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "speak_only",
+        "expected_target": null,
+        "expected_arm": null,
+        "notes": "protected=true 거부"
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 8815,
+      "ok_action": true,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": true
+    },
+    {
+      "item": {
+        "id": "sp5",
+        "category": "speak_only",
+        "text": null,
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 35.0,
+            "neck_duration_min": 31
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 90
+          },
+          "mode": "focus"
+        },
+        "expected_action": "speak_only",
+        "expected_target": null,
+        "expected_arm": null,
+        "notes": "거북목 자율 트리거 — tap 아님"
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 8243,
+      "ok_action": true,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": true
+    },
+    {
+      "item": {
+        "id": "wh1",
+        "category": "wave_hand",
+        "text": "손 흔들어봐",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "wave_hand",
+        "expected_target": null,
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 6355,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "wh2",
+        "category": "wave_hand",
+        "text": "안녕",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 5
+          },
+          "mode": "focus"
+        },
+        "expected_action": "wave_hand",
+        "expected_target": null,
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 5997,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "ft1",
+        "category": "fold_towel",
+        "text": "수건 접어줘",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "fold_towel",
+        "expected_target": null,
+        "expected_arm": null,
+        "notes": "arm 기본값은 프롬프트에 명시 없음 — action만 검증"
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 8712,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "ft2",
+        "category": "fold_towel",
+        "text": "수건 좀 접어줄래",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "fold_towel",
+        "expected_target": null,
+        "expected_arm": null
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 7289,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": true,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "ms1",
+        "category": "mode_switch",
+        "text": "집중 모드",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 0
+          },
+          "mode": "outing"
+        },
+        "expected_action": "mode_switch",
+        "expected_target": null,
+        "expected_arm": null,
+        "expected_destination": "focus"
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 5659,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": false,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "ms2",
+        "category": "mode_switch",
+        "text": "퇴근",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 120
+          },
+          "mode": "focus"
+        },
+        "expected_action": "mode_switch",
+        "expected_target": null,
+        "expected_arm": null,
+        "expected_destination": "outing"
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 5086,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": false,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "ms3",
+        "category": "mode_switch",
+        "text": "넷플릭스 볼래",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 90
+          },
+          "mode": "focus"
+        },
+        "expected_action": "mode_switch",
+        "expected_target": null,
+        "expected_arm": null,
+        "expected_destination": "movie"
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 6064,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": false,
+      "ok_all": false
+    },
+    {
+      "item": {
+        "id": "ms4",
+        "category": "mode_switch",
+        "text": "게임할래",
+        "context": {
+          "objects": [],
+          "posture": {
+            "neck_angle": 10.0,
+            "neck_duration_min": 5
+          },
+          "drowsy": {
+            "is_drowsy": false
+          },
+          "person": {
+            "detected": true,
+            "absent_duration_min": 0,
+            "focus_duration_min": 30
+          },
+          "mode": "focus"
+        },
+        "expected_action": "mode_switch",
+        "expected_target": null,
+        "expected_arm": null,
+        "expected_destination": "game"
+      },
+      "got": {
+        "action": "speak_only",
+        "target_object": null,
+        "arm": null,
+        "destination": null,
+        "tts_text": "잠시 문제가 생겼어요.",
+        "priority": 1
+      },
+      "dt_ms": 5418,
+      "ok_action": false,
+      "ok_target": true,
+      "ok_arm": true,
+      "ok_destination": false,
+      "ok_all": false
+    }
+  ]
+}

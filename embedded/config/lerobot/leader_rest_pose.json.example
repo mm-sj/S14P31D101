@@ -1,5 +1,5 @@
 {
-  "_comment": "Leader rest pose 템플릿. capture_rest_pose.sh leader 로 덮어쓰세요.",
+  "_comment": "Leader rest pose 템플릿. 13_capture_rest_pose.sh leader 로 덮어쓰세요.",
   "pose": {
     "shoulder_pan.pos": 0.0,
     "shoulder_lift.pos": 0.0,
