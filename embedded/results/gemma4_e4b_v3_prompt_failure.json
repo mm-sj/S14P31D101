@@ -1,0 +1,31 @@
+{
+  "test_name": "v3_prompt_with_format_json",
+  "timestamp": "2026-04-23T17:40:00+09:00",
+  "model": "gemma4:e4b",
+  "think": false,
+  "format": "json",
+  "system_prompt": "SYSTEM_PROMPT_V3 (from llm/prompt_v3.py)",
+  "user_command": "컵 치워줘",
+  "duration_s": 3.99,
+  "raw_content": "{\"object_id\": \"obj_cup\", \"action\": \"move\", \"target_location\": \"kitchen\"}",
+  "is_valid": false,
+  "normalized_action": {
+    "action": "speak_only",
+    "target_object": null,
+    "arm": null,
+    "destination": null,
+    "tts_text": "잠시 문제가 생겼어요.",
+    "priority": 1,
+    "_note": "FALLBACK_RESPONSE from validation.py due to schema violation"
+  },
+  "diagnosis": {
+    "summary": "Gemma ignored v3 prompt schema, generated invalid field names",
+    "invalid_fields": [
+      "object_id (should be target_object)",
+      "action=move (not in VALID_ACTIONS enum)",
+      "target_location (not in schema)"
+    ],
+    "missing_required_fields": ["arm", "destination", "tts_text", "priority"],
+    "conclusion": "v3 prompt is Qwen-specialized; Gemma cannot follow its complex schema via format=json alone. Function calling required."
+  }
+}
