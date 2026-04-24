@@ -51,7 +51,8 @@ COLOR_HOLE    = (128, 128, 128) # depth hole (회색)
 COLOR_TEXT    = (255, 255, 255)
 COLOR_LABEL   = (0, 200, 255)  # ground truth 라벨 (노랑)
 COLOR_LEAN    = (255, 255, 0)  # 시안 — trunk lean (BGR)
-COLOR_INVALID = (100, 100, 100)  # 회색 — 거리 한계 등 측정 보류 (BGR)
+COLOR_INVALID = (100, 100, 100)  # 회색 — 거리 한계 측정 보류 (BGR)
+COLOR_YAW     = (200, 0, 200)    # 자홍 — 회전 게이팅 (BGR)
 
 
 # ── 임계값: forward_offset (기존) ─────────────────────────────────────
@@ -101,10 +102,13 @@ VIRTUAL_HIP_OFFSET_M = 0.30   # 좌위 어깨-허리 가정 거리 (카메라 +Y
 LEAN_THRESHOLD_DEG   = 10.0   # 척추가 baseline 대비 이만큼 기울면 lean
 LEAN_WARN_DEG        = 6.0    # 경계 (참고용, 현 우선순위 로직엔 미사용)
 
-# ── Yaw 게이팅 (회전 시 lean override 보류 — soft 게이팅) ───────────────
-# 머리 또는 어깨가 baseline 대비 이만큼 회전하면 lean 신호가 회전 기여로
-# 오염되었다고 판단해 lean override만 보류 (CVA/pitch 거북목 판단은 계속).
-YAW_GATE_DEG = 15.0
+# ── Yaw 게이팅 (회전 시 lean + 거북목 모두 invalid — hard 게이팅) ──────
+# 머리/어깨가 baseline 대비 회전했거나 어깨 폭이 baseline 대비 일정 비율
+# 미만이면(=한쪽이 카메라에 가까워지는 sidelateral 회전) lean·거북목 모두
+# 측정 신뢰 불가 → MAIN=YAW_INVALID. 회전 중 perspective shortening으로
+# CVA가 떨어져 turtle_neck 오판하던 문제 차단.
+YAW_GATE_DEG        = 15.0   # head/shoulder yaw delta 임계
+YAW_GATE_DIST_RATIO = 0.75   # 어깨 폭 baseline 대비 이 비율 미만이면 회전
 
 # ── 픽셀 폴백 안전장치 ─────────────────────────────────────────────────
 # baseline 어깨 사이 거리(px)가 이 값 미만이면 사용자가 너무 멀리 있다는
@@ -332,6 +336,38 @@ class BaselineCalibrator:
         if yaw_now is None or self.baseline_shoulder_yaw_deg is None:
             return None
         return yaw_now - self.baseline_shoulder_yaw_deg
+
+    def is_yaw_gated(
+        self,
+        head_yaw_now: float | None = None,
+        shoulder_yaw_now: float | None = None,
+        shoulder_dist_px_now: float | None = None,
+    ) -> bool:
+        """회전 게이팅 — head/shoulder yaw delta 또는 어깨 폭 축소 중 하나라도
+        임계 초과면 True.
+
+        어깨 폭 축소(`shoulder_dist_px / baseline < YAW_GATE_DIST_RATIO`)는
+        sidelateral 회전 시 한쪽 어깨가 가려지면서 perspective shortening 으로
+        CVA가 떨어지는 케이스를 잡기 위함. yaw 측정 자체가 None일 때도 동작.
+
+        baseline 폴백 안전장치(`baseline_dist_px < MIN_*`) 적용 — 멀리서
+        잡힌 baseline은 픽셀 비율 신뢰 불가하므로 폭 신호 비활성.
+        """
+        d_h = self.delta_head_yaw(head_yaw_now)
+        if d_h is not None and abs(d_h) >= YAW_GATE_DEG:
+            return True
+        d_s = self.delta_shoulder_yaw(shoulder_yaw_now)
+        if d_s is not None and abs(d_s) >= YAW_GATE_DEG:
+            return True
+        if (
+            shoulder_dist_px_now is not None
+            and self.baseline_shoulder_dist_px is not None
+            and self.baseline_shoulder_dist_px >= MIN_BASELINE_SHOULDER_DIST_PX
+        ):
+            ratio = shoulder_dist_px_now / self.baseline_shoulder_dist_px
+            if ratio < YAW_GATE_DIST_RATIO:
+                return True
+        return False
 
     def is_distance_invalid(
         self, shoulder_3d_mm_now: np.ndarray | None
@@ -638,6 +674,7 @@ def draw_overlay(
     lean_deg: float | None = None,
     shoulder_3d_mm: np.ndarray | None = None,
     shoulder_yaw_deg: float | None = None,
+    shoulder_dist_px: float | None = None,
 ) -> np.ndarray:
     """화면에 keypoint, 수치, 상태 오버레이."""
     vis = image.copy()
@@ -672,24 +709,33 @@ def draw_overlay(
         main_status = pitch_status if p_prio >= cmp_prio else cva_mp_metrics["status"]
         main_mode = "abs"
 
-    # ── Yaw 게이팅 (soft) ──
-    # 머리 또는 어깨가 baseline 대비 크게 회전 중이면 어깨 mid 위치 변화에
-    # yaw 기여가 섞여 lean이 잘못 발화. lean override만 보류, CVA/pitch
-    # 거북목 판단은 계속.
+    # ── Yaw 게이팅 (hard) — head/shoulder yaw + 어깨 폭 비율 통합 ──
+    # 회전 중에는 lean이 잘못 발화할 뿐 아니라 perspective shortening으로
+    # CVA가 떨어져 turtle_neck 오판도 발생 → 거북목 판정까지 보류.
     head_yaw_now = face_metrics.head_yaw_deg if face_metrics else None
-    d_head_yaw = calibrator.delta_head_yaw(head_yaw_now)
-    d_shoulder_yaw = calibrator.delta_shoulder_yaw(shoulder_yaw_deg)
-    yaw_gated = (
-        (d_head_yaw is not None and abs(d_head_yaw) >= YAW_GATE_DEG)
-        or (d_shoulder_yaw is not None and abs(d_shoulder_yaw) >= YAW_GATE_DEG)
+    yaw_gated = calibrator.is_yaw_gated(
+        head_yaw_now, shoulder_yaw_deg, shoulder_dist_px
     )
 
     # ── Trunk lean override (yaw 게이팅 안 됐을 때만) ──
     # 척추 자체가 기울었으면 거북목 판정 보류 (정자세-상체숙임 vs 거북목 분리 목적).
-    # 캘리 + lean 측정 가능할 때만 동작. lean이 임계 미만이면 기존 판정 유지.
-    if not yaw_gated and lean_deg is not None and lean_deg >= LEAN_THRESHOLD_DEG:
+    # 단, base가 이미 turtle_neck이면 override 안 함 — CVA/pitch가 명확히
+    # 거북목이라고 말하면 "lean+turtle 복합"(모니터로 목 빼기)이므로 turtle 우선.
+    if (
+        not yaw_gated
+        and lean_deg is not None
+        and lean_deg >= LEAN_THRESHOLD_DEG
+        and main_status != "turtle_neck"
+    ):
         main_status = "posture_lean"
         main_mode = "lean"
+
+    # ── Yaw invalid override (lean 다음 적용 — lean도 덮어씀) ──
+    # 회전 중엔 거북목·lean·CVA 모두 신뢰 불가 → 측정 보류. 사용자에게
+    # "정면 응시" 안내 의미.
+    if yaw_gated:
+        main_status = "yaw_invalid"
+        main_mode = "yaw"
 
     # ── 거리 한계 invalid (최우선 override) ──
     # 어깨가 baseline 대비 너무 멀어졌거나 카메라 인지 한계 초과 → 모든
@@ -703,6 +749,7 @@ def draw_overlay(
         "warning":          COLOR_WARN,
         "turtle_neck":      COLOR_ALERT,
         "posture_lean":     COLOR_LEAN,
+        "yaw_invalid":      COLOR_YAW,
         "distance_invalid": COLOR_INVALID,
     }.get(main_status, COLOR_HOLE)
 
@@ -984,7 +1031,8 @@ def main() -> None:
           f"cva_mp {CVA_WARN_DEG:.0f}/{CVA_THRESHOLD_DEG:.0f}°")
     print(f"  [LEAN]   lean ≥ {LEAN_THRESHOLD_DEG:.0f}° 면 거북목 판정 보류 (POSTURE_LEAN). "
           f"가상 hip 어깨 −{VIRTUAL_HIP_OFFSET_M*100:.0f}cm")
-    print(f"  [YAW]    head/shoulder yaw delta ≥ {YAW_GATE_DEG:.0f}° 면 lean override 보류 (회전 노이즈)")
+    print(f"  [YAW]    head/shoulder yaw delta ≥ {YAW_GATE_DEG:.0f}° 또는 어깨 폭 < baseline×{YAW_GATE_DIST_RATIO:.2f} → "
+          f"YAW_INVALID (lean·거북목 모두 보류)")
     print(f"  [DIST]   어깨 z > {DISTANCE_INVALID_MAX_Z_M:.2f}m 또는 baseline +{DISTANCE_INVALID_DELTA_Z_M*100:.0f}cm 멀어지면 "
           f"전체 invalid (DISTANCE_INVALID)")
     print("-" * 60)
@@ -1072,6 +1120,7 @@ def main() -> None:
                     lean_deg=lean_deg,
                     shoulder_3d_mm=shoulder_3d_mm,
                     shoulder_yaw_deg=shoulder_yaw,
+                    shoulder_dist_px=shoulder_dist_px,
                 )
 
                 # ── 현재 라벨 / user / 샘플 수 표시 ──
@@ -1113,19 +1162,19 @@ def main() -> None:
                         cs = cva_mp_metrics["status"]
                         main_v = ps if prio[ps] >= prio[cs] else cs
 
-                    # yaw 게이팅 (soft) + lean override + 거리 한계 (draw_overlay와 동일)
-                    d_head_yaw_v = calibrator.delta_head_yaw(head_yaw)
-                    d_shoulder_yaw_v = calibrator.delta_shoulder_yaw(shoulder_yaw)
-                    yaw_gated_v = (
-                        (d_head_yaw_v is not None and abs(d_head_yaw_v) >= YAW_GATE_DEG)
-                        or (d_shoulder_yaw_v is not None and abs(d_shoulder_yaw_v) >= YAW_GATE_DEG)
+                    # yaw 게이팅 (hard) + lean override + 거리 한계 (draw_overlay와 동일 우선순위)
+                    yaw_gated_v = calibrator.is_yaw_gated(
+                        head_yaw, shoulder_yaw, shoulder_dist_px
                     )
                     if (
                         not yaw_gated_v
                         and lean_deg is not None
                         and lean_deg >= LEAN_THRESHOLD_DEG
+                        and main_v != "turtle_neck"
                     ):
                         main_v = "posture_lean"
+                    if yaw_gated_v:
+                        main_v = "yaw_invalid"
                     if calibrator.is_distance_invalid(shoulder_3d_mm):
                         main_v = "distance_invalid"
 
@@ -1243,20 +1292,21 @@ def main() -> None:
                     main = p_status if priority[p_status] >= priority[cmp_status] else cmp_status
                     mode_part = "abs"
 
-                # yaw 게이팅 + lean override + 거리 한계 (draw_overlay/CSV와 동일)
-                d_head_yaw_s = calibrator.delta_head_yaw(head_yaw)
-                d_shoulder_yaw_s = calibrator.delta_shoulder_yaw(shoulder_yaw)
-                yaw_gated_s = (
-                    (d_head_yaw_s is not None and abs(d_head_yaw_s) >= YAW_GATE_DEG)
-                    or (d_shoulder_yaw_s is not None and abs(d_shoulder_yaw_s) >= YAW_GATE_DEG)
+                # yaw 게이팅 (hard) + lean override + 거리 한계 (draw_overlay/CSV와 동일 우선순위)
+                yaw_gated_s = calibrator.is_yaw_gated(
+                    head_yaw, shoulder_yaw, shoulder_dist_px
                 )
                 if (
                     not yaw_gated_s
                     and lean_deg is not None
                     and lean_deg >= LEAN_THRESHOLD_DEG
+                    and main != "turtle_neck"
                 ):
                     main = "posture_lean"
                     mode_part = "lean"
+                if yaw_gated_s:
+                    main = "yaw_invalid"
+                    mode_part = "yaw"
                 if calibrator.is_distance_invalid(shoulder_3d_mm):
                     main = "distance_invalid"
                     mode_part = "dist"
