@@ -37,13 +37,7 @@ from vision.posture.classifier import (
     pitch_abs_status,
     resolve_main_status,
 )
-from vision.posture.geometry import (
-    compute_cva_3d,
-    compute_cva_mp,
-    compute_forward_offset,
-    compute_shoulder_geometry,
-    compute_shoulder_yaw_deg,
-)
+from vision.posture.engine import PostureEngine
 from vision.posture.thresholds import (
     BASELINE_DURATION_SEC,
     CVA_MP_DELTA_TURTLE,
@@ -65,13 +59,7 @@ from vision.posture.thresholds import (
     YAW_GATE_DIST_RATIO,
 )
 from vision.vision_D405_camera import D405Camera
-from vision.vision_pose import (
-    FaceAnalyzer,
-    FaceMetrics,
-    MPPoseDetector,
-    PoseDetector,
-    PoseLandmarks,
-)
+from vision.vision_pose import FaceMetrics, PoseLandmarks
 from vision.vision_utils import put_korean
 
 
@@ -377,10 +365,8 @@ def main() -> None:
         args.out = f"posture_{args.user}_{stamp}.csv"
 
     cam = D405Camera(width=1280, height=720, fps=30)
-    detector = PoseDetector(model_path=args.model, conf=0.4)
-    face_analyzer = FaceAnalyzer()     # MediaPipe FaceLandmarker (468점)
-    mp_pose_detector = MPPoseDetector()  # MediaPipe Pose Landmarker (world 3D 33점)
-    calibrator = BaselineCalibrator()  # 개인 정자세 기준값 수집기
+    engine = PostureEngine(cam, model_path=args.model, pose_conf=0.4)
+    calibrator = engine.calibrator  # 기존 코드 하위호환
 
     csv_file = None
     csv_writer = None
@@ -453,29 +439,21 @@ def main() -> None:
             fps = 0.9 * fps + 0.1 * (1.0 / max(t_now - t_prev, 1e-6))
             t_prev = t_now
 
-            pose = detector.detect(frame.color)
+            result = engine.process(frame, t_now)
 
-            if pose is not None:
-                metrics = compute_forward_offset(cam, frame, pose)
-                cva_metrics = compute_cva_3d(cam, frame, pose)
-                mp_pose = mp_pose_detector.detect(frame.color)
-                cva_mp_metrics = compute_cva_mp(mp_pose)
-                face_metrics = face_analyzer.analyze(frame.color)
-                # 어깨 mid 기하 (lean 판정용) — 3D 우선, 픽셀 폴백
-                shoulder_3d_mm, shoulder_px, shoulder_dist_px = (
-                    compute_shoulder_geometry(cam, frame, pose)
-                )
-                shoulder_yaw = compute_shoulder_yaw_deg(cam, frame, pose)
-                head_yaw = face_metrics.head_yaw_deg if face_metrics else None
+            if result is not None:
+                pose = result.pose
+                metrics = result.forward_offset_metrics
+                cva_metrics = result.cva_depth_metrics
+                cva_mp_metrics = result.cva_mp_metrics
+                face_metrics = result.face_metrics
+                shoulder_3d_mm = result.shoulder_3d_mm
+                shoulder_dist_px = result.shoulder_dist_px
+                shoulder_yaw = result.shoulder_yaw_deg
+                head_yaw = result.head_yaw_deg
+                lean_deg = result.lean_deg
 
-                # baseline 캘리브레이션 샘플링 업데이트
-                pitch_cur  = face_metrics.head_pitch_deg if face_metrics else None
-                cva_mp_cur = cva_mp_metrics["cva_mean_deg"]
-                if calibrator.update(
-                    t_now, pitch_cur, cva_mp_cur,
-                    shoulder_3d_mm, shoulder_px, shoulder_dist_px,
-                    head_yaw, shoulder_yaw,
-                ):
+                if result.calibration_just_completed:
                     anchor_str = (
                         f"shoulder=({calibrator.baseline_shoulder_3d_mm[0]/1000:+.2f},"
                         f"{calibrator.baseline_shoulder_3d_mm[1]/1000:+.2f},"
@@ -489,8 +467,6 @@ def main() -> None:
                         f"cva_mp={calibrator.baseline_cva_mp:.1f}°  "
                         f"{anchor_str}"
                     )
-                # 현재 lean 각도 (캘리 안 됐으면 None)
-                lean_deg = calibrator.lean_angle_deg(shoulder_3d_mm, shoulder_px)
 
                 # bool ground_truth (draw_overlay 기존 시그니처 호환): "normal_*"면 False, "turtle_*"면 True
                 gt_bool: bool | None = None
@@ -686,8 +662,7 @@ def main() -> None:
 
     finally:
         cam.stop()
-        face_analyzer.close()
-        mp_pose_detector.close()
+        engine.close()
         if csv_file:
             csv_file.close()
             print(f"CSV 저장 완료: {args.out}")
