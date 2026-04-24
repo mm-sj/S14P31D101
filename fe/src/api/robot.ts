@@ -3,7 +3,7 @@
 // ──────────────────────────────────────────────
 
 import { apiClient, unwrapResponse } from './client';
-import type { RobotState, RobotMode, ReasonResponse, ApiResponse } from '@/types/robot';
+import type { RobotState, RobotMode, ReasonResponse } from '@/types/robot';
 
 // ─── 로봇 상태 ───────────────────────────────
 
@@ -69,8 +69,8 @@ export interface ActionConfirmPayload {
 /** 액션 승인/취소 (POST /api/robot/action-confirm) */
 export function confirmAction(
   payload: ActionConfirmPayload,
-): Promise<ApiResponse<null>> {
-  return unwrapResponse<ApiResponse<null>>(
+): Promise<null> {
+  return unwrapResponse<null>(
     apiClient.post('/api/robot/action-confirm', payload),
   );
 }

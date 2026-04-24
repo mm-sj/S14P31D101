@@ -15,11 +15,12 @@ export function PerceptionInfo() {
   const posture = usePerceptionStore((s) => s.posture);
   const drowsiness = usePerceptionStore((s) => s.drowsiness);
 
-  const postureConfig = {
+  const postureConfigMap = {
     good: { label: '양호', color: 'text-emerald-400', bg: 'bg-emerald-400/10' },
     warning: { label: '주의', color: 'text-amber-400', bg: 'bg-amber-400/10' },
     bad: { label: '위험', color: 'text-red-400', bg: 'bg-red-400/10' },
-  }[posture.status];
+  };
+  const postureConfig = postureConfigMap[posture.status] ?? postureConfigMap.good;
 
   return (
     <div className="flex-1 overflow-hidden bg-zinc-900 rounded-xl border border-zinc-800 p-4 space-y-3">
