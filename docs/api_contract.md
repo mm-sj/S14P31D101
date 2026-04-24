@@ -358,10 +358,13 @@ BE에서 2호기로 REST API 호출로 전달한다.
     "mode": "focus",
     "joint_state": { "left": { ... }, "right": { ... } },
     "task_queue": [ ... ],
-    "e_stopped": false
+    "e_stopped": false,
+    "brain": "local"
   }
 }
 ```
+
+> `brain` 값: `"local"` (Jetson Ollama) | `"cloud"` (Claude API, 현재 미지원 — stub 유지)
 
 #### 로봇 제어
 
@@ -400,9 +403,25 @@ BE에서 2호기로 REST API 호출로 전달한다.
 | BE 엔드포인트 | 메서드 | 2호기 엔드포인트 | 설명 |
 |--------------|--------|-----------------|------|
 | `/api/objects` | GET | — | 등록된 물체 목록 조회 (BE DB) |
-| `/api/objects` | POST | `/robot/objects/sync` | 물체 신규 등록 + 2호기 동기화 |
+| `/api/objects` | POST | `/robot/objects/sync` | 물체 수동 등록 + 2호기 동기화 |
 | `/api/objects/{id}` | PUT | `/robot/objects/sync` | 물체 플래그 수정 + 2호기 동기화 |
+| `/api/objects/{id}` | DELETE | — | 물체 삭제 |
 | `/api/objects/detected` | GET | (→ 1호기) | 현재 감지된 물체 목록 (1호기 YOLO 최신 결과) |
+
+#### 물체 등록 세션 (1호기 카메라 학습)
+
+| BE 엔드포인트 | 메서드 | 연동 | 설명 |
+|--------------|--------|--------|------|
+| `/api/objects/register/start` | POST | WS `capture_start` → 1호기 | 물체 캡처(학습) 시작 트리거 |
+| `/api/objects/register/{id}/status` | GET | — | 캡처 진행 상황 폴링 |
+| `/api/objects/register/{id}/confirm` | POST | DB 저장 | 캡처 완료 후 이름 확정 및 등록 |
+
+#### 모드별 원위치
+
+| BE 엔드포인트 | 메서드 | 연동 | 설명 |
+|--------------|--------|--------|------|
+| `/api/objects/{id}/positions` | GET | — | 물체의 모드별 홈 위치 전체 조회 |
+| `/api/objects/{id}/positions/{mode}` | PUT | — | 특정 모드일 때 해당 물체가 정리되어야 할 위치 지정 |
 
 #### 금지 구역 (No-Go Zone)
 
@@ -426,9 +445,33 @@ BE에서 2호기로 REST API 호출로 전달한다.
 
 | BE 엔드포인트 | 메서드 | 설명 |
 |--------------|--------|------|
-| `/api/history` | GET | 동작 이력 조회 (날짜별) |
+| `/api/history` | GET | 동작 이력 조회 (날짜, type 등 선택 필터) |
 | `/api/history/summary` | GET | 요약 통계 |
 | `/api/history/export` | GET | CSV 다운로드 |
+
+#### 두뇌 전환
+
+| BE 엔드포인트 | 메서드 | 설명 |
+|--------------|--------|------|
+| `/api/brain/switch` | POST | LLM 엔진 전환 (현재는 local 고정, cloud 대비 stub) |
+
+#### 비전 파지 힌트
+
+| BE 엔드포인트 | 메서드 | 연동 | 설명 |
+|--------------|--------|--------|------|
+| `/api/vision/grasp-hint/{id}` | GET | 2호기 데이터 | 로봇팔의 파지 접근 방향 및 그리퍼 너비 제공 |
+
+#### 카메라 스트림 (MJPEG)
+
+> 1호기 카메라 영상을 실시간으로 FE에 스트리밍. BE가 2호기를 경유하여 1호기 MJPEG 피드를 릴레이하는 구조.
+
+| BE 엔드포인트 | 메서드 | 설명 |
+|--------------|--------|------|
+| `/api/camera/main` | GET | 메인 카메라 MJPEG 스트림 |
+| `/api/camera/wrist-left` | GET | 왼손목 카메라 MJPEG 스트림 |
+| `/api/camera/wrist-right` | GET | 오른손목 카메라 MJPEG 스트림 |
+
+> FE에서는 `<img src="http://BE_HOST:8000/api/camera/main">` 형태로 연결하면 돼.
 
 ### 5.2 2호기 → BE → 웹 (상태 방향)
 
