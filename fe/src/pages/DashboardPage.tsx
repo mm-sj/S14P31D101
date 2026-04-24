@@ -15,7 +15,7 @@ export default function DashboardPage() {
           {/* 우측 상단 안내 배너 */}
           <div className="absolute top-4 left-4 z-10 pointer-events-none">
             <span className="bg-zinc-800/80 text-zinc-300 text-xs px-3 py-1.5 rounded-full border border-zinc-700/50 backdrop-blur-sm">
-              쌍팔 로봇 시뮬레이
+              쌍팔 로봇 시뮬레이터
             </span>
           </div>
 
@@ -26,18 +26,18 @@ export default function DashboardPage() {
             <directionalLight position={[0, 2, -2]} intensity={0.5} />
             <Environment preset="city" />
 
-            <Grid infiniteGrid position={[0, 0.001, 0]} fadeDistance={4} cellColor="#3f3f46" sectionColor="#52525b" />
+            <Grid infiniteGrid position={[0, -0.7, 0]} fadeDistance={4} cellColor="#3f3f46" sectionColor="#52525b" />
 
             {/* 책상 */}
             <DeskEnv position={[0, 0, 0]} />
 
-            {/* 왼쪽 팔 — 책상 뒤쪽 가장자리, 앞(+Z)을 바라봄 */}
-            <RobotTwin side="left" position={[-0.215, 0.69, -0.225]} rotation={[0, -Math.PI / 2, 0]} />
+            {/* 왼쪽 팔 — 동쪽(+X)을 바라봄 */}
+            <RobotTwin side="left" position={[-0.55, 0, 0.12]} rotation={[0, 0, 0]} />
 
-            {/* 오른쪽 팔 — 책상 뒤쪽 가장자리, 앞(+Z)을 바라봄 */}
-            <RobotTwin side="right" position={[0.215, 0.69, -0.225]} rotation={[0, -Math.PI / 2, 0]} />
+            {/* 오른쪽 팔 — 서쪽(-X)을 바라봄 */}
+            <RobotTwin side="right" position={[0.55, 0, 0.12]} rotation={[0, Math.PI, 0]} />
 
-            <OrbitControls makeDefault target={[0, 0.69, -0.225]} minPolarAngle={0} maxPolarAngle={Math.PI / 2 + 0.1} />
+            <OrbitControls makeDefault target={[0, 0, 0.12]} minPolarAngle={0} maxPolarAngle={Math.PI / 2 + 0.1} />
           </Canvas>
         </div>
 

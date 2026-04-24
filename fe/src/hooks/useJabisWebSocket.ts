@@ -52,10 +52,6 @@ interface EStopData {
   eStopped: boolean;
 }
 
-/** 물체 인식 메시지 데이터 */
-interface DetectionsData {
-  detections: Detection[];
-}
 
 /** 자세 분석 메시지 데이터 */
 interface PostureData {
@@ -150,10 +146,10 @@ export function useJabisWebSocket() {
             break;
           }
 
-          // YOLO 물체 인식 결과
-          case 'detections': {
-            const d = msg.data as DetectionsData;
-            setDetections(d.detections);
+          // YOLO 물체 인식 결과 (objects가 최상위에 있음)
+          case 'perception': {
+            const objects = (raw as { objects?: unknown }).objects;
+            setDetections(Array.isArray(objects) ? snakeToCamel(objects) as Detection[] : []);
             break;
           }
 

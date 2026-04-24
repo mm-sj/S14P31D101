@@ -80,7 +80,7 @@ export function BottomPanel() {
                   <span className="absolute left-[7px] top-1.5 w-1.5 h-1.5 rounded-full bg-emerald-500 ring-4 ring-zinc-900" />
                   <div className="bg-zinc-800/50 rounded-lg p-2.5 border border-zinc-800/50">
                     <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium text-zinc-200">{det.label}</span>
+                      <span className="text-sm font-medium text-zinc-200">{det.name}</span>
                       <span className="text-xs text-zinc-500">{Math.round(det.confidence * 100)}%</span>
                     </div>
                   </div>
