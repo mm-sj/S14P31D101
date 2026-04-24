@@ -20,18 +20,17 @@ interface RobotTwinProps {
 }
 
 let lutCache: any = null;
+let lutFetchPromise: Promise<void> | null = null;
 
 export function RobotTwin({ side, position, rotation }: RobotTwinProps) {
   const [robot, setRobot] = useState<any>(null);
 
   useEffect(() => {
     // 1. LUT(룩업 테이블) 최초 한 번 로드
-    if (!lutCache) {
-      fetch('/models/robot/pincopen_lookup_table.json')
+    if (!lutCache && !lutFetchPromise) {
+      lutFetchPromise = fetch('/models/robot/pincopen_lookup_table.json')
         .then((res) => res.json())
-        .then((data) => {
-          lutCache = data.table;
-        })
+        .then((data) => { lutCache = data.table; })
         .catch((err) => console.error('LUT 로딩 실패:', err));
     }
 

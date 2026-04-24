@@ -90,7 +90,7 @@ export async function unwrapResponse<T>(
 ): Promise<T> {
   const { data: apiResponse } = await request;
 
-  if (apiResponse.code !== 200 && apiResponse.code !== 201) {
+  if (apiResponse.code !== 0) {
     const msg = apiResponse.message || '알 수 없는 오류';
     toast.error(msg);
     throw new Error(msg);

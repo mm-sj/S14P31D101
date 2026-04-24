@@ -101,9 +101,6 @@ export function MockSimulator() {
     };
   }, [running]);
 
-  // 프로덕션 빌드에서는 아예 렌더링하지 않음
-  if (!import.meta.env.DEV) return null;
-
   return (
     <div className="fixed bottom-4 left-4 z-[9999]">
       <button
