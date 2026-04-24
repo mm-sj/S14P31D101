@@ -26,18 +26,16 @@ from __future__ import annotations
 import argparse
 import csv
 import time
-from pathlib import Path
 
 import cv2
-import numpy as np
 
-from vision.posture.calibrator import BaselineCalibrator
 from vision.posture.classifier import (
     base_status,
     pitch_abs_status,
     resolve_main_status,
 )
 from vision.posture.engine import PostureEngine
+from vision.posture.overlay import COLOR_ALERT, COLOR_LABEL, draw_overlay
 from vision.posture.thresholds import (
     BASELINE_DURATION_SEC,
     CVA_MP_DELTA_TURTLE,
@@ -59,293 +57,7 @@ from vision.posture.thresholds import (
     YAW_GATE_DIST_RATIO,
 )
 from vision.vision_D405_camera import D405Camera
-from vision.vision_pose import FaceMetrics, PoseLandmarks
-from vision.vision_utils import put_korean
 
-
-# ── 시각화 색상 ────────────────────────────────────────────────────────
-COLOR_OK      = (0, 255, 0)    # 정상 (초록)
-COLOR_WARN    = (0, 165, 255)  # 경계 (주황)
-COLOR_ALERT   = (0, 0, 255)    # 거북목 (빨강)
-COLOR_HOLE    = (128, 128, 128) # depth hole (회색)
-COLOR_TEXT    = (255, 255, 255)
-COLOR_LABEL   = (0, 200, 255)  # ground truth 라벨 (노랑)
-COLOR_LEAN    = (255, 255, 0)  # 시안 — trunk lean (BGR)
-COLOR_INVALID = (100, 100, 100)  # 회색 — 거리 한계 측정 보류 (BGR)
-COLOR_YAW     = (200, 0, 200)    # 자홍 — 회전 게이팅 (BGR)
-
-
-def draw_overlay(
-    image: np.ndarray,
-    pose: PoseLandmarks,
-    metrics: dict,
-    cva_metrics: dict,
-    cva_mp_metrics: dict,
-    face_metrics: FaceMetrics | None,
-    calibrator: BaselineCalibrator,
-    ground_truth: bool | None,
-    fps: float,
-    lean_deg: float | None = None,
-    shoulder_3d_mm: np.ndarray | None = None,
-    shoulder_yaw_deg: float | None = None,
-    shoulder_dist_px: float | None = None,
-) -> np.ndarray:
-    """화면에 keypoint, 수치, 상태 오버레이."""
-    vis = image.copy()
-    h, w = vis.shape[:2]
-
-    # ── Pitch 상태 산출 (pitch 개별 지표 표시용) ──
-    pitch = face_metrics.head_pitch_deg if face_metrics else None
-    pitch_status = pitch_abs_status(pitch)
-
-    # ── 조합 판정 (MAIN) — classifier 위임 ──
-    cva_mp_cur = cva_mp_metrics["cva_mean_deg"]
-    d_pitch = calibrator.delta_pitch(pitch)
-    d_cva   = calibrator.delta_cva(cva_mp_cur)
-    base, base_mode = base_status(
-        calibrator, pitch, cva_mp_cur, cva_mp_metrics["status"]
-    )
-    head_yaw_now = face_metrics.head_yaw_deg if face_metrics else None
-    yaw_gated = calibrator.is_yaw_gated(
-        head_yaw_now, shoulder_yaw_deg, shoulder_dist_px
-    )
-    main_status, main_mode = resolve_main_status(
-        base, base_mode,
-        lean_deg, yaw_gated,
-        calibrator.is_distance_invalid(shoulder_3d_mm),
-    )
-
-    main_color = {
-        "normal":           COLOR_OK,
-        "warning":          COLOR_WARN,
-        "turtle_neck":      COLOR_ALERT,
-        "posture_lean":     COLOR_LEAN,
-        "yaw_invalid":      COLOR_YAW,
-        "distance_invalid": COLOR_INVALID,
-    }.get(main_status, COLOR_HOLE)
-
-    # ── FaceMesh 468 landmark 점으로 그리기 (옵션 B 시각화) ──
-    # 조합 상태에 따라 색상: 정상=초록, 경계=주황, 거북목=빨강
-    if face_metrics is not None and face_metrics.landmarks_px is not None:
-        for (fx, fy) in face_metrics.landmarks_px:
-            cv2.circle(vis, (int(fx), int(fy)), 1, main_color, -1)
-
-    # ── keypoint 그리기 ──
-    pts = [pose.nose, pose.left_ear, pose.right_ear,
-           pose.left_shoulder, pose.right_shoulder]
-    for p in pts:
-        if p:
-            cv2.circle(vis, (int(p.x), int(p.y)), 5, COLOR_OK, -1)
-
-    # 어깨 라인
-    ls, rs = pose.left_shoulder, pose.right_shoulder
-    if ls and rs:
-        cv2.line(vis, (int(ls.x), int(ls.y)), (int(rs.x), int(rs.y)),
-                 (0, 200, 255), 2)
-        mid = (int((ls.x + rs.x) / 2), int((ls.y + rs.y) / 2))
-        cv2.circle(vis, mid, 6, (0, 200, 255), -1)
-        # 코-어깨중점 라인
-        if pose.nose:
-            cv2.line(vis, (int(pose.nose.x), int(pose.nose.y)), mid,
-                     (255, 200, 0), 2)
-
-    # ── 수치 패널 ──
-    offset = metrics["forward_offset"]
-
-    if offset is None:
-        # depth hole 또는 keypoint 미검출
-        if metrics["hole_shoulder"] or metrics["hole_head"]:
-            status_text = "DEPTH HOLE"
-            status_color = COLOR_HOLE
-        else:
-            status_text = "KEYPOINT MISSING"
-            status_color = COLOR_HOLE
-        offset_text = "offset = ---"
-    elif not metrics["depth_valid"]:
-        status_text = "RANGE OUT"
-        status_color = COLOR_WARN
-        offset_text = f"offset = {offset*100:+.1f} cm  [범위 밖]"
-    elif offset >= THRESHOLD_M:
-        status_text = "TURTLE NECK"
-        status_color = COLOR_ALERT
-        offset_text = f"offset = {offset*100:+.1f} cm  > {THRESHOLD_M*100:.1f}cm"
-    elif offset >= WARN_M:
-        status_text = "WARNING"
-        status_color = COLOR_WARN
-        offset_text = f"offset = {offset*100:+.1f} cm"
-    else:
-        status_text = "NORMAL"
-        status_color = COLOR_OK
-        offset_text = f"offset = {offset*100:+.1f} cm"
-
-    # ── MP-CVA 텍스트 (메인 판정용 — RGB만으로 계산) ──
-    cva_mp_mean = cva_mp_metrics["cva_mean_deg"]
-    cva_mp_status = cva_mp_metrics["status"]
-    if cva_mp_mean is None:
-        cva_mp_text = "CVA(mp) = ---"
-    else:
-        cva_mp_text = f"CVA(mp) = {cva_mp_mean:.1f}° [{cva_mp_status}]"
-
-    # ── Depth CVA 텍스트 (참고용 — D405 depth 기반) ──
-    cva_mean = cva_metrics["cva_mean_deg"]
-    cva_status = cva_metrics["status"]
-    if cva_mean is None:
-        cva_text = "CVA(depth) = ---"
-    else:
-        cva_text = f"CVA(depth) = {cva_mean:.1f}° [{cva_status}]"
-
-    # ── 개별 지표 텍스트 ──
-    pitch_text = (
-        f"pitch={pitch:+.1f}° [{pitch_status}]" if pitch is not None else "pitch=---"
-    )
-    if lean_deg is None:
-        lean_text = "lean=---"
-    else:
-        lean_tag = "LEAN" if lean_deg >= LEAN_THRESHOLD_DEG else (
-            "warn" if lean_deg >= LEAN_WARN_DEG else "ok"
-        )
-        if yaw_gated:
-            lean_tag += "/YAW-GATED"
-        lean_text = f"lean={lean_deg:.1f}° [{lean_tag}]"
-
-    # ── baseline / delta 텍스트 ──
-    if calibrator.calibrated:
-        b_pitch = calibrator.baseline_pitch
-        b_cva   = calibrator.baseline_cva_mp
-        base_text = (
-            f"baseline: pitch={b_pitch:+.1f}°  cva_mp={b_cva:.1f}°"
-            if b_pitch is not None and b_cva is not None else
-            f"baseline: pitch={b_pitch if b_pitch is not None else '---'}  "
-            f"cva_mp={b_cva if b_cva is not None else '---'}"
-        )
-        delta_text = (
-            f"delta: pitch={d_pitch:+.1f}°  cva_mp={d_cva:+.1f}°"
-            if d_pitch is not None and d_cva is not None else
-            f"delta: pitch={d_pitch if d_pitch is not None else '---'}  "
-            f"cva_mp={d_cva if d_cva is not None else '---'}"
-        )
-    else:
-        base_text = "baseline: (미설정 — 'b' 눌러 캘리브레이션)"
-        delta_text = ""
-
-    # ── 상태 박스: MAIN + baseline/delta + 개별 지표 ──
-    cv2.rectangle(vis, (0, 0), (w, 200), (0, 0, 0), -1)
-    # MAIN (+ 판정 모드)
-    cv2.putText(vis, f"MAIN: {main_status.upper()}  [{main_mode}]", (10, 38),
-                cv2.FONT_HERSHEY_SIMPLEX, 1.0, main_color, 2)
-    # baseline / delta — base_text는 미캘리 시 한글 포함
-    vis = put_korean(vis, base_text, (10, 50), color=(0, 220, 220), size=14)
-    if delta_text:
-        cv2.putText(vis, delta_text, (10, 84),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 220, 220), 1)
-    # 개별 지표 — pitch + lean, CVA(MP), CVA(depth), offset
-    cv2.putText(vis, f"{pitch_text}  {lean_text}", (10, 108),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, COLOR_TEXT, 1)
-    cv2.putText(vis, cva_mp_text, (10, 128),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, COLOR_TEXT, 1)
-    cv2.putText(vis, f"[ref] {cva_text}", (10, 148),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (180, 180, 180), 1)
-    cv2.putText(vis, f"[ref] {offset_text}", (10, 166),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (180, 180, 180), 1)
-    if face_metrics and face_metrics.head_yaw_deg is not None:
-        yr_text = (
-            f"yaw={face_metrics.head_yaw_deg:+.1f}° "
-            f"roll={face_metrics.head_roll_deg:+.1f}°"
-        )
-        cv2.putText(vis, yr_text, (10, 188),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (150, 150, 150), 1)
-
-    # 기존 offset 기준 status_text는 사용 안 함 (참고용으로만 남김)
-    _ = status_text
-    _ = status_color
-
-    # depth 세부 수치
-    sz = metrics["shoulder_z"]
-    hz = metrics["head_z"]
-    detail = (
-        f"shoulder_z={sz*100:.1f}cm  head_z={hz*100:.1f}cm"
-        if sz and hz else
-        f"shoulder_z={'HOLE' if metrics['hole_shoulder'] else f'{sz*100:.1f}cm' if sz else '---'}"
-        f"  head_z={'HOLE' if metrics['hole_head'] else f'{hz*100:.1f}cm' if hz else '---'}"
-    )
-    cv2.putText(vis, detail, (10, h - 50),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (180, 180, 180), 1)
-
-    # ground truth 라벨
-    if ground_truth is not None:
-        gt_text = "LABEL: 거북목" if ground_truth else "LABEL: 정상"
-        vis = put_korean(vis, gt_text, (10, h - 48), color=COLOR_LABEL, size=20)
-
-    # FPS + 조작 안내
-    vis = put_korean(
-        vis,
-        f"FPS:{fps:.1f}  b=캘리브레이션  1~5=normal  6~9,0=turtle  r=리셋  s=스냅샷  q=종료",
-        (10, h - 21), color=(180, 180, 180), size=13,
-    )
-
-    # 임계값 기준선 표시 (수직 게이지)
-    if offset is not None and metrics["depth_valid"]:
-        _draw_gauge(vis, offset, x=w - 40, y_top=90, y_bot=h - 70)
-
-    # ── 캘리브레이션 중 오버레이 ──
-    if calibrator.calibrating:
-        now = time.monotonic()
-        ratio = calibrator.progress(now)
-        remaining = max(calibrator.duration * (1.0 - ratio), 0.0)
-
-        # 반투명 배경
-        overlay = vis.copy()
-        cx, cy = w // 2, h // 2
-        cv2.rectangle(overlay, (cx - 280, cy - 80), (cx + 280, cy + 80),
-                      (0, 0, 0), -1)
-        vis = cv2.addWeighted(overlay, 0.75, vis, 0.25, 0)
-
-        # 문구
-        vis = put_korean(vis, "CALIBRATING — 바른 자세 유지",
-                         (cx - 260, cy - 54), color=(0, 255, 255), size=24)
-        vis = put_korean(vis, f"{remaining:.1f}s 남음",
-                         (cx - 60, cy - 18), color=(255, 255, 255), size=26)
-        # 진행 바
-        bar_w = 500
-        filled = int(bar_w * ratio)
-        cv2.rectangle(vis, (cx - bar_w // 2, cy + 40),
-                      (cx - bar_w // 2 + bar_w, cy + 60), (80, 80, 80), 2)
-        cv2.rectangle(vis, (cx - bar_w // 2, cy + 40),
-                      (cx - bar_w // 2 + filled, cy + 60), (0, 255, 255), -1)
-
-    return vis
-
-
-def _draw_gauge(
-    image: np.ndarray,
-    offset_m: float,
-    x: int,
-    y_top: int,
-    y_bot: int,
-) -> None:
-    """오른쪽에 수직 게이지로 offset 시각화."""
-    gauge_h = y_bot - y_top
-    max_m = 0.08  # 8cm 기준 풀스케일
-
-    # 배경
-    cv2.rectangle(image, (x - 10, y_top), (x + 10, y_bot), (50, 50, 50), -1)
-
-    # 현재값 바
-    fill = min(abs(offset_m) / max_m, 1.0)
-    fill_h = int(gauge_h * fill)
-    color = COLOR_ALERT if offset_m >= THRESHOLD_M else (
-        COLOR_WARN if offset_m >= WARN_M else COLOR_OK
-    )
-    cv2.rectangle(image,
-                  (x - 8, y_bot - fill_h),
-                  (x + 8, y_bot),
-                  color, -1)
-
-    # 임계값 선 (2.5cm)
-    thresh_y = y_bot - int(gauge_h * THRESHOLD_M / max_m)
-    cv2.line(image, (x - 12, thresh_y), (x + 12, thresh_y), COLOR_ALERT, 1)
-    cv2.putText(image, "2.5", (x - 9, thresh_y - 3),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.35, COLOR_ALERT, 1)
 
 
 def main() -> None:
@@ -442,7 +154,6 @@ def main() -> None:
             result = engine.process(frame, t_now)
 
             if result is not None:
-                pose = result.pose
                 metrics = result.forward_offset_metrics
                 cva_metrics = result.cva_depth_metrics
                 cva_mp_metrics = result.cva_mp_metrics
@@ -473,14 +184,7 @@ def main() -> None:
                 if pose_label:
                     gt_bool = pose_label.startswith("turtle")
 
-                vis = draw_overlay(
-                    frame.color, pose, metrics, cva_metrics, cva_mp_metrics,
-                    face_metrics, calibrator, gt_bool, fps,
-                    lean_deg=lean_deg,
-                    shoulder_3d_mm=shoulder_3d_mm,
-                    shoulder_yaw_deg=shoulder_yaw,
-                    shoulder_dist_px=shoulder_dist_px,
-                )
+                vis = draw_overlay(frame.color, result, calibrator, gt_bool, fps)
 
                 # ── 현재 라벨 / user / 샘플 수 표시 ──
                 h_vis = vis.shape[0]
