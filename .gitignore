@@ -472,8 +472,11 @@ calibration_data/
 embedded/scripts/_kws_samples/
 
 # Vision runtime artifacts (자동 다운로드/생성)
-embedded/vision/face_landmarker.task
+embedded/vision/*.task
 embedded/vision/dataset/data.yaml
+
+# Posture verify CSV (실측 수집 데이터 — 라벨링된 샘플)
+embedded/posture_*.csv
 
 # End of https://www.toptal.com/developers/gitignore/api/windows,macos,linux,node,visualstudiocode,python
 !embedded/tts/models/

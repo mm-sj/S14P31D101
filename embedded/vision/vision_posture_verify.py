@@ -40,6 +40,7 @@ from vision.vision_pose import (
     PoseDetector,
     PoseLandmarks,
 )
+from vision.vision_utils import put_korean
 
 
 # ── 시각화 색상 ────────────────────────────────────────────────────────
@@ -49,6 +50,8 @@ COLOR_ALERT   = (0, 0, 255)    # 거북목 (빨강)
 COLOR_HOLE    = (128, 128, 128) # depth hole (회색)
 COLOR_TEXT    = (255, 255, 255)
 COLOR_LABEL   = (0, 200, 255)  # ground truth 라벨 (노랑)
+COLOR_LEAN    = (255, 255, 0)  # 시안 — trunk lean (BGR)
+COLOR_INVALID = (100, 100, 100)  # 회색 — 거리 한계 등 측정 보류 (BGR)
 
 
 # ── 임계값: forward_offset (기존) ─────────────────────────────────────
@@ -89,6 +92,31 @@ BASELINE_DURATION_SEC = 3.0   # 샘플링 길이
 DEPTH_MIN_M = 0.20   # 20cm
 DEPTH_MAX_M = 1.20   # 1.2m — 뒷배경 분리 목적의 상한
 
+# ── Trunk lean 감지 (가상 hip 기반 척추 축) ────────────────────────────
+# baseline 시점 어깨 mid를 anchor로 잡고, 그 바로 아래 VIRTUAL_HIP_OFFSET_M
+# 만큼에 가상 hip을 배치 → baseline 척추 벡터 정의. 매 프레임 어깨 mid 위치
+# 변화로 척추가 카메라 쪽으로 기울어진 각도(lean_deg) 측정.
+# trunk_lean이면 거북목 판정 보류 — 곧은 척추로 상체 숙임/거북목 분리 목적.
+VIRTUAL_HIP_OFFSET_M = 0.30   # 좌위 어깨-허리 가정 거리 (카메라 +Y 축 = 아래)
+LEAN_THRESHOLD_DEG   = 10.0   # 척추가 baseline 대비 이만큼 기울면 lean
+LEAN_WARN_DEG        = 6.0    # 경계 (참고용, 현 우선순위 로직엔 미사용)
+
+# ── Yaw 게이팅 (회전 시 lean override 보류 — soft 게이팅) ───────────────
+# 머리 또는 어깨가 baseline 대비 이만큼 회전하면 lean 신호가 회전 기여로
+# 오염되었다고 판단해 lean override만 보류 (CVA/pitch 거북목 판단은 계속).
+YAW_GATE_DEG = 15.0
+
+# ── 픽셀 폴백 안전장치 ─────────────────────────────────────────────────
+# baseline 어깨 사이 거리(px)가 이 값 미만이면 사용자가 너무 멀리 있다는
+# 뜻 → 픽셀 폴백 정확도 신뢰 불가 → lean 픽셀 폴백 비활성.
+MIN_BASELINE_SHOULDER_DIST_PX = 50.0
+
+# ── 거리 한계 invalid (D405/D456 인지 한계 + 의자 뒤로 기댐) ─────────────
+# baseline 시점 어깨 z 대비 너무 멀어졌거나 절대 깊이가 일정 이상이면
+# 모든 거북목/lean 판정 보류 (MAIN=DISTANCE_INVALID).
+DISTANCE_INVALID_DELTA_Z_M = 0.15  # baseline 대비 +15cm 이상 멀어지면 invalid
+DISTANCE_INVALID_MAX_Z_M   = 1.00  # 절대 깊이 1.0m 초과면 invalid (D456 권장 트래킹 범위 안전선)
+
 
 def _depth_in_range(depth_m) -> bool:
     """compute_* 함수용 depth 유효성 체크 (D456 범위)."""
@@ -118,10 +146,24 @@ class BaselineCalibrator:
         self.duration = duration_sec
         self.baseline_pitch: float | None = None
         self.baseline_cva_mp: float | None = None
+        # Trunk lean: 어깨 mid 3D anchor + 가상 hip
+        self.baseline_shoulder_3d_mm: np.ndarray | None = None  # shape (3,)
+        self.virtual_hip_3d_mm: np.ndarray | None = None
+        # 폴백(픽셀) — depth hole 또는 웹캠 모드
+        self.baseline_shoulder_px: tuple[int, int] | None = None
+        self.baseline_shoulder_dist_px: float | None = None  # 어깨 사이 거리(px)
+        # Yaw 게이팅용 baseline
+        self.baseline_head_yaw_deg: float | None = None
+        self.baseline_shoulder_yaw_deg: float | None = None
         self._collecting: bool = False
         self._start_time: float = 0.0
         self._samples_pitch: list[float] = []
         self._samples_cva: list[float] = []
+        self._samples_shoulder_3d_mm: list[np.ndarray] = []
+        self._samples_shoulder_px: list[tuple[int, int]] = []
+        self._samples_shoulder_dist_px: list[float] = []
+        self._samples_head_yaw: list[float] = []
+        self._samples_shoulder_yaw: list[float] = []
 
     def start(self, now: float) -> None:
         """캘리브레이션 재시작 (이전 baseline 리셋)."""
@@ -129,12 +171,28 @@ class BaselineCalibrator:
         self._start_time = now
         self._samples_pitch = []
         self._samples_cva = []
+        self._samples_shoulder_3d_mm = []
+        self._samples_shoulder_px = []
+        self._samples_shoulder_dist_px = []
+        self._samples_head_yaw = []
+        self._samples_shoulder_yaw = []
         self.baseline_pitch = None
         self.baseline_cva_mp = None
+        self.baseline_shoulder_3d_mm = None
+        self.virtual_hip_3d_mm = None
+        self.baseline_shoulder_px = None
+        self.baseline_shoulder_dist_px = None
+        self.baseline_head_yaw_deg = None
+        self.baseline_shoulder_yaw_deg = None
 
     def update(
         self, now: float,
         pitch: float | None, cva_mp: float | None,
+        shoulder_3d_mm: np.ndarray | None = None,
+        shoulder_px: tuple[int, int] | None = None,
+        shoulder_dist_px: float | None = None,
+        head_yaw_deg: float | None = None,
+        shoulder_yaw_deg: float | None = None,
     ) -> bool:
         """샘플링 중이면 수집. 기간 종료되면 baseline 계산. 완료 순간에 True."""
         if not self._collecting:
@@ -143,6 +201,16 @@ class BaselineCalibrator:
             self._samples_pitch.append(pitch)
         if cva_mp is not None:
             self._samples_cva.append(cva_mp)
+        if shoulder_3d_mm is not None:
+            self._samples_shoulder_3d_mm.append(shoulder_3d_mm)
+        if shoulder_px is not None:
+            self._samples_shoulder_px.append(shoulder_px)
+        if shoulder_dist_px is not None:
+            self._samples_shoulder_dist_px.append(shoulder_dist_px)
+        if head_yaw_deg is not None:
+            self._samples_head_yaw.append(head_yaw_deg)
+        if shoulder_yaw_deg is not None:
+            self._samples_shoulder_yaw.append(shoulder_yaw_deg)
         if now - self._start_time >= self.duration:
             self._collecting = False
             if self._samples_pitch:
@@ -151,6 +219,33 @@ class BaselineCalibrator:
                 )
             if self._samples_cva:
                 self.baseline_cva_mp = float(np.median(self._samples_cva))
+            # 어깨 3D anchor + 가상 hip (어깨 바로 아래 OFFSET 만큼)
+            if self._samples_shoulder_3d_mm:
+                self.baseline_shoulder_3d_mm = np.median(
+                    np.stack(self._samples_shoulder_3d_mm), axis=0
+                )
+                offset = np.array(
+                    [0.0, VIRTUAL_HIP_OFFSET_M * 1000.0, 0.0], dtype=float
+                )
+                self.virtual_hip_3d_mm = self.baseline_shoulder_3d_mm + offset
+            if self._samples_shoulder_px:
+                xs = [p[0] for p in self._samples_shoulder_px]
+                ys = [p[1] for p in self._samples_shoulder_px]
+                self.baseline_shoulder_px = (
+                    int(np.median(xs)), int(np.median(ys))
+                )
+            if self._samples_shoulder_dist_px:
+                self.baseline_shoulder_dist_px = float(
+                    np.median(self._samples_shoulder_dist_px)
+                )
+            if self._samples_head_yaw:
+                self.baseline_head_yaw_deg = float(
+                    np.median(self._samples_head_yaw)
+                )
+            if self._samples_shoulder_yaw:
+                self.baseline_shoulder_yaw_deg = float(
+                    np.median(self._samples_shoulder_yaw)
+                )
             return True
         return False
 
@@ -179,6 +274,140 @@ class BaselineCalibrator:
         if current_cva is None or self.baseline_cva_mp is None:
             return None
         return self.baseline_cva_mp - current_cva
+
+    def lean_angle_deg(
+        self,
+        shoulder_3d_mm_now: np.ndarray | None = None,
+        shoulder_px_now: tuple[int, int] | None = None,
+    ) -> float | None:
+        """현재 척추 벡터(가상 hip → 어깨)와 baseline 척추 벡터의 각도(°).
+
+        3D(D456 depth) 우선. 어깨 depth hole이면 픽셀 기반으로 폴백 추정.
+        baseline 미설정·측정 실패 시 None.
+        """
+        # ── 3D 경로 (가장 정확) ──
+        if (
+            shoulder_3d_mm_now is not None
+            and self.baseline_shoulder_3d_mm is not None
+            and self.virtual_hip_3d_mm is not None
+        ):
+            spine0 = self.virtual_hip_3d_mm - self.baseline_shoulder_3d_mm
+            spine_t = self.virtual_hip_3d_mm - shoulder_3d_mm_now
+            n0 = float(np.linalg.norm(spine0))
+            nt = float(np.linalg.norm(spine_t))
+            if n0 < 1e-6 or nt < 1e-6:
+                return None
+            cos_theta = float(np.dot(spine0, spine_t) / (n0 * nt))
+            cos_theta = max(-1.0, min(1.0, cos_theta))
+            return float(np.degrees(np.arccos(cos_theta)))
+
+        # ── 픽셀 폴백 (depth hole or 웹캠) ──
+        # 척추 길이는 baseline 어깨 사이 거리의 ~2배로 가정. baseline 어깨 px
+        # 아래로 spine_len_px 만큼 가상 hip 배치 → 현재 어깨가 baseline 대비
+        # 위로 이동한 비율로 lean 각도 근사. (y-변위만 사용, 좌우 시프트는
+        # yaw에 흡수되므로 무시.)
+        # 안전장치: baseline 어깨 px 거리가 너무 작으면(=사용자가 멀리 앉음)
+        # 폴백 신뢰도 낮으므로 비활성.
+        if (
+            shoulder_px_now is not None
+            and self.baseline_shoulder_px is not None
+            and self.baseline_shoulder_dist_px is not None
+            and self.baseline_shoulder_dist_px >= MIN_BASELINE_SHOULDER_DIST_PX
+        ):
+            spine_len_px = 2.0 * self.baseline_shoulder_dist_px
+            delta_y = float(self.baseline_shoulder_px[1] - shoulder_px_now[1])
+            ratio = abs(delta_y) / spine_len_px
+            return float(np.degrees(np.arctan(ratio)))
+
+        return None
+
+    def delta_head_yaw(self, yaw_now: float | None) -> float | None:
+        """현재 head yaw − baseline. None이면 측정/캘리 불가."""
+        if yaw_now is None or self.baseline_head_yaw_deg is None:
+            return None
+        return yaw_now - self.baseline_head_yaw_deg
+
+    def delta_shoulder_yaw(self, yaw_now: float | None) -> float | None:
+        """현재 어깨 yaw − baseline. None이면 측정/캘리 불가."""
+        if yaw_now is None or self.baseline_shoulder_yaw_deg is None:
+            return None
+        return yaw_now - self.baseline_shoulder_yaw_deg
+
+    def is_distance_invalid(
+        self, shoulder_3d_mm_now: np.ndarray | None
+    ) -> bool:
+        """어깨 3D z가 baseline 대비 너무 멀어졌거나 절대 한계 초과면 True.
+
+        depth 정보 없으면 False (판정 보류 안 함 — 픽셀 폴백 안전장치가
+        대신 lean 폴백을 막아준다).
+        """
+        if shoulder_3d_mm_now is None:
+            return False
+        z_m = float(shoulder_3d_mm_now[2]) / 1000.0
+        if z_m > DISTANCE_INVALID_MAX_Z_M:
+            return True
+        if self.baseline_shoulder_3d_mm is not None:
+            base_z_m = float(self.baseline_shoulder_3d_mm[2]) / 1000.0
+            if z_m - base_z_m > DISTANCE_INVALID_DELTA_Z_M:
+                return True
+        return False
+
+
+def compute_shoulder_geometry(
+    cam: D405Camera,
+    frame,
+    pose: PoseLandmarks,
+) -> tuple[np.ndarray | None, tuple[int, int] | None, float | None]:
+    """어깨 mid의 (3D mm, 픽셀, 어깨 사이 px 거리) 추출.
+
+    - 3D는 D456 depth 유효할 때만 반환, hole이면 None.
+    - 픽셀 / 어깨 거리는 좌·우 어깨 keypoint만 보이면 항상 산출.
+    - 어깨 keypoint 미검출 시 (None, None, None).
+    """
+    ls, rs = pose.left_shoulder, pose.right_shoulder
+    if not (ls and rs):
+        return None, None, None
+
+    mid_u = int((ls.x + rs.x) / 2)
+    mid_v = int((ls.y + rs.y) / 2)
+    dist_px = float(np.hypot(ls.x - rs.x, ls.y - rs.y))
+
+    shoulder_3d_mm: np.ndarray | None = None
+    depth_m = cam.sample_depth(frame, mid_u, mid_v, window=7)
+    if _depth_in_range(depth_m):
+        shoulder_3d_mm = np.asarray(
+            cam.deproject(mid_u, mid_v, depth_m), dtype=float
+        )
+
+    return shoulder_3d_mm, (mid_u, mid_v), dist_px
+
+
+def compute_shoulder_yaw_deg(
+    cam: D405Camera,
+    frame,
+    pose: PoseLandmarks,
+) -> float | None:
+    """좌·우 어깨 3D z 차이로 어깨 라인의 yaw(회전) 각도(°) 추정.
+
+    카메라 frame 기준: 정면(yaw=0)이면 좌·우 어깨 z가 같음. 사용자가
+    오른쪽으로 회전하면 왼 어깨 z↓·우 어깨 z↑ → atan2(dz, dx)로 산출.
+    좌·우 어깨 둘 다 depth 유효해야 함, 아니면 None.
+    """
+    ls, rs = pose.left_shoulder, pose.right_shoulder
+    if not (ls and rs):
+        return None
+    ls_depth = cam.sample_depth(frame, int(ls.x), int(ls.y), window=5)
+    rs_depth = cam.sample_depth(frame, int(rs.x), int(rs.y), window=5)
+    if not (_depth_in_range(ls_depth) and _depth_in_range(rs_depth)):
+        return None
+    ls_3d = np.asarray(cam.deproject(int(ls.x), int(ls.y), ls_depth), dtype=float)
+    rs_3d = np.asarray(cam.deproject(int(rs.x), int(rs.y), rs_depth), dtype=float)
+    vec = rs_3d - ls_3d  # 좌→우 어깨 벡터
+    dx = float(vec[0])
+    dz = float(vec[2])
+    if abs(dx) + abs(dz) < 1.0:  # mm 단위, 거의 0이면 의미 없음
+        return None
+    return float(np.degrees(np.arctan2(dz, dx)))
 
 
 def status_from_delta(
@@ -406,6 +635,9 @@ def draw_overlay(
     calibrator: BaselineCalibrator,
     ground_truth: bool | None,
     fps: float,
+    lean_deg: float | None = None,
+    shoulder_3d_mm: np.ndarray | None = None,
+    shoulder_yaw_deg: float | None = None,
 ) -> np.ndarray:
     """화면에 keypoint, 수치, 상태 오버레이."""
     vis = image.copy()
@@ -440,10 +672,38 @@ def draw_overlay(
         main_status = pitch_status if p_prio >= cmp_prio else cva_mp_metrics["status"]
         main_mode = "abs"
 
+    # ── Yaw 게이팅 (soft) ──
+    # 머리 또는 어깨가 baseline 대비 크게 회전 중이면 어깨 mid 위치 변화에
+    # yaw 기여가 섞여 lean이 잘못 발화. lean override만 보류, CVA/pitch
+    # 거북목 판단은 계속.
+    head_yaw_now = face_metrics.head_yaw_deg if face_metrics else None
+    d_head_yaw = calibrator.delta_head_yaw(head_yaw_now)
+    d_shoulder_yaw = calibrator.delta_shoulder_yaw(shoulder_yaw_deg)
+    yaw_gated = (
+        (d_head_yaw is not None and abs(d_head_yaw) >= YAW_GATE_DEG)
+        or (d_shoulder_yaw is not None and abs(d_shoulder_yaw) >= YAW_GATE_DEG)
+    )
+
+    # ── Trunk lean override (yaw 게이팅 안 됐을 때만) ──
+    # 척추 자체가 기울었으면 거북목 판정 보류 (정자세-상체숙임 vs 거북목 분리 목적).
+    # 캘리 + lean 측정 가능할 때만 동작. lean이 임계 미만이면 기존 판정 유지.
+    if not yaw_gated and lean_deg is not None and lean_deg >= LEAN_THRESHOLD_DEG:
+        main_status = "posture_lean"
+        main_mode = "lean"
+
+    # ── 거리 한계 invalid (최우선 override) ──
+    # 어깨가 baseline 대비 너무 멀어졌거나 카메라 인지 한계 초과 → 모든
+    # 거북목/lean 판정 보류. 의자 뒤로 기댄 케이스 등.
+    if calibrator.is_distance_invalid(shoulder_3d_mm):
+        main_status = "distance_invalid"
+        main_mode = "dist"
+
     main_color = {
-        "normal":      COLOR_OK,
-        "warning":     COLOR_WARN,
-        "turtle_neck": COLOR_ALERT,
+        "normal":           COLOR_OK,
+        "warning":          COLOR_WARN,
+        "turtle_neck":      COLOR_ALERT,
+        "posture_lean":     COLOR_LEAN,
+        "distance_invalid": COLOR_INVALID,
     }.get(main_status, COLOR_HOLE)
 
     # ── FaceMesh 468 landmark 점으로 그리기 (옵션 B 시각화) ──
@@ -520,6 +780,15 @@ def draw_overlay(
     pitch_text = (
         f"pitch={pitch:+.1f}° [{pitch_status}]" if pitch is not None else "pitch=---"
     )
+    if lean_deg is None:
+        lean_text = "lean=---"
+    else:
+        lean_tag = "LEAN" if lean_deg >= LEAN_THRESHOLD_DEG else (
+            "warn" if lean_deg >= LEAN_WARN_DEG else "ok"
+        )
+        if yaw_gated:
+            lean_tag += "/YAW-GATED"
+        lean_text = f"lean={lean_deg:.1f}° [{lean_tag}]"
 
     # ── baseline / delta 텍스트 ──
     if calibrator.calibrated:
@@ -546,14 +815,13 @@ def draw_overlay(
     # MAIN (+ 판정 모드)
     cv2.putText(vis, f"MAIN: {main_status.upper()}  [{main_mode}]", (10, 38),
                 cv2.FONT_HERSHEY_SIMPLEX, 1.0, main_color, 2)
-    # baseline / delta
-    cv2.putText(vis, base_text, (10, 64),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 220, 220), 1)
+    # baseline / delta — base_text는 미캘리 시 한글 포함
+    vis = put_korean(vis, base_text, (10, 50), color=(0, 220, 220), size=14)
     if delta_text:
         cv2.putText(vis, delta_text, (10, 84),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 220, 220), 1)
-    # 개별 지표 — pitch, CVA(MP), CVA(depth), offset
-    cv2.putText(vis, pitch_text, (10, 108),
+    # 개별 지표 — pitch + lean, CVA(MP), CVA(depth), offset
+    cv2.putText(vis, f"{pitch_text}  {lean_text}", (10, 108),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, COLOR_TEXT, 1)
     cv2.putText(vis, cva_mp_text, (10, 128),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, COLOR_TEXT, 1)
@@ -588,13 +856,14 @@ def draw_overlay(
     # ground truth 라벨
     if ground_truth is not None:
         gt_text = "LABEL: 거북목" if ground_truth else "LABEL: 정상"
-        cv2.putText(vis, gt_text, (10, h - 28),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, COLOR_LABEL, 2)
+        vis = put_korean(vis, gt_text, (10, h - 48), color=COLOR_LABEL, size=20)
 
     # FPS + 조작 안내
-    cv2.putText(vis, f"FPS:{fps:.1f}  n=정상누르는동안  t=거북목누르는동안  r=리셋  s=스냅샷  q=종료",
-                (10, h - 8),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (150, 150, 150), 1)
+    vis = put_korean(
+        vis,
+        f"FPS:{fps:.1f}  b=캘리브레이션  1~5=normal  6~9,0=turtle  r=리셋  s=스냅샷  q=종료",
+        (10, h - 21), color=(180, 180, 180), size=13,
+    )
 
     # 임계값 기준선 표시 (수직 게이지)
     if offset is not None and metrics["depth_valid"]:
@@ -614,12 +883,10 @@ def draw_overlay(
         vis = cv2.addWeighted(overlay, 0.75, vis, 0.25, 0)
 
         # 문구
-        cv2.putText(vis, "CALIBRATING — 바른 자세 유지",
-                    (cx - 260, cy - 30),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
-        cv2.putText(vis, f"{remaining:.1f}s 남음",
-                    (cx - 60, cy + 10),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2)
+        vis = put_korean(vis, "CALIBRATING — 바른 자세 유지",
+                         (cx - 260, cy - 54), color=(0, 255, 255), size=24)
+        vis = put_korean(vis, f"{remaining:.1f}s 남음",
+                         (cx - 60, cy - 18), color=(255, 255, 255), size=26)
         # 진행 바
         bar_w = 500
         filled = int(bar_w * ratio)
@@ -700,6 +967,8 @@ def main() -> None:
             "pitch_deg", "yaw_deg", "roll_deg",
             "baseline_pitch_deg", "baseline_cva_mp_deg",
             "delta_pitch_deg", "delta_cva_mp_deg",
+            "shoulder_3d_x_mm", "shoulder_3d_y_mm", "shoulder_3d_z_mm",
+            "lean_deg",
             "main_status",
             "ground_truth",
         ])
@@ -713,6 +982,11 @@ def main() -> None:
           f"cva_mp +{CVA_MP_DELTA_WARN:.0f}/{CVA_MP_DELTA_TURTLE:.0f}°")
     print(f"  [fallback] 절대 임계값: pitch {PITCH_WARN_DEG:.0f}/{PITCH_THRESHOLD_DEG:.0f}°, "
           f"cva_mp {CVA_WARN_DEG:.0f}/{CVA_THRESHOLD_DEG:.0f}°")
+    print(f"  [LEAN]   lean ≥ {LEAN_THRESHOLD_DEG:.0f}° 면 거북목 판정 보류 (POSTURE_LEAN). "
+          f"가상 hip 어깨 −{VIRTUAL_HIP_OFFSET_M*100:.0f}cm")
+    print(f"  [YAW]    head/shoulder yaw delta ≥ {YAW_GATE_DEG:.0f}° 면 lean override 보류 (회전 노이즈)")
+    print(f"  [DIST]   어깨 z > {DISTANCE_INVALID_MAX_Z_M:.2f}m 또는 baseline +{DISTANCE_INVALID_DELTA_Z_M*100:.0f}cm 멀어지면 "
+          f"전체 invalid (DISTANCE_INVALID)")
     print("-" * 60)
     print("  [캘리브레이션]")
     print(f"    b : {BASELINE_DURATION_SEC:.0f}초간 바른 자세 샘플링 → 개인 baseline 설정")
@@ -756,16 +1030,37 @@ def main() -> None:
                 mp_pose = mp_pose_detector.detect(frame.color)
                 cva_mp_metrics = compute_cva_mp(mp_pose)
                 face_metrics = face_analyzer.analyze(frame.color)
+                # 어깨 mid 기하 (lean 판정용) — 3D 우선, 픽셀 폴백
+                shoulder_3d_mm, shoulder_px, shoulder_dist_px = (
+                    compute_shoulder_geometry(cam, frame, pose)
+                )
+                shoulder_yaw = compute_shoulder_yaw_deg(cam, frame, pose)
+                head_yaw = face_metrics.head_yaw_deg if face_metrics else None
 
                 # baseline 캘리브레이션 샘플링 업데이트
                 pitch_cur  = face_metrics.head_pitch_deg if face_metrics else None
                 cva_mp_cur = cva_mp_metrics["cva_mean_deg"]
-                if calibrator.update(t_now, pitch_cur, cva_mp_cur):
+                if calibrator.update(
+                    t_now, pitch_cur, cva_mp_cur,
+                    shoulder_3d_mm, shoulder_px, shoulder_dist_px,
+                    head_yaw, shoulder_yaw,
+                ):
+                    anchor_str = (
+                        f"shoulder=({calibrator.baseline_shoulder_3d_mm[0]/1000:+.2f},"
+                        f"{calibrator.baseline_shoulder_3d_mm[1]/1000:+.2f},"
+                        f"{calibrator.baseline_shoulder_3d_mm[2]/1000:+.2f})m"
+                        if calibrator.baseline_shoulder_3d_mm is not None
+                        else f"shoulder_px={calibrator.baseline_shoulder_px}"
+                    )
                     print(
                         f"[CALIBRATION] baseline 설정 완료 — "
                         f"pitch={calibrator.baseline_pitch:.1f}°  "
-                        f"cva_mp={calibrator.baseline_cva_mp:.1f}°"
+                        f"cva_mp={calibrator.baseline_cva_mp:.1f}°  "
+                        f"{anchor_str}"
                     )
+                # 현재 lean 각도 (캘리 안 됐으면 None)
+                lean_deg = calibrator.lean_angle_deg(shoulder_3d_mm, shoulder_px)
+
                 # bool ground_truth (draw_overlay 기존 시그니처 호환): "normal_*"면 False, "turtle_*"면 True
                 gt_bool: bool | None = None
                 if pose_label:
@@ -773,7 +1068,10 @@ def main() -> None:
 
                 vis = draw_overlay(
                     frame.color, pose, metrics, cva_metrics, cva_mp_metrics,
-                    face_metrics, calibrator, gt_bool, fps
+                    face_metrics, calibrator, gt_bool, fps,
+                    lean_deg=lean_deg,
+                    shoulder_3d_mm=shoulder_3d_mm,
+                    shoulder_yaw_deg=shoulder_yaw,
                 )
 
                 # ── 현재 라벨 / user / 샘플 수 표시 ──
@@ -815,6 +1113,27 @@ def main() -> None:
                         cs = cva_mp_metrics["status"]
                         main_v = ps if prio[ps] >= prio[cs] else cs
 
+                    # yaw 게이팅 (soft) + lean override + 거리 한계 (draw_overlay와 동일)
+                    d_head_yaw_v = calibrator.delta_head_yaw(head_yaw)
+                    d_shoulder_yaw_v = calibrator.delta_shoulder_yaw(shoulder_yaw)
+                    yaw_gated_v = (
+                        (d_head_yaw_v is not None and abs(d_head_yaw_v) >= YAW_GATE_DEG)
+                        or (d_shoulder_yaw_v is not None and abs(d_shoulder_yaw_v) >= YAW_GATE_DEG)
+                    )
+                    if (
+                        not yaw_gated_v
+                        and lean_deg is not None
+                        and lean_deg >= LEAN_THRESHOLD_DEG
+                    ):
+                        main_v = "posture_lean"
+                    if calibrator.is_distance_invalid(shoulder_3d_mm):
+                        main_v = "distance_invalid"
+
+                    sx, sy, sz = (
+                        (shoulder_3d_mm[0], shoulder_3d_mm[1], shoulder_3d_mm[2])
+                        if shoulder_3d_mm is not None else (None, None, None)
+                    )
+
                     csv_writer.writerow([
                         f"{t_now:.3f}",
                         args.user,
@@ -840,6 +1159,10 @@ def main() -> None:
                         f"{b_cva_v:.2f}"   if b_cva_v   is not None else "",
                         f"{d_pitch_v:.2f}" if d_pitch_v is not None else "",
                         f"{d_cva_v:.2f}"   if d_cva_v   is not None else "",
+                        f"{sx:.1f}" if sx is not None else "",
+                        f"{sy:.1f}" if sy is not None else "",
+                        f"{sz:.1f}" if sz is not None else "",
+                        f"{lean_deg:.2f}" if lean_deg is not None else "",
                         main_v,
                         "turtle" if gt_bool else "normal",
                     ])
@@ -920,6 +1243,29 @@ def main() -> None:
                     main = p_status if priority[p_status] >= priority[cmp_status] else cmp_status
                     mode_part = "abs"
 
+                # yaw 게이팅 + lean override + 거리 한계 (draw_overlay/CSV와 동일)
+                d_head_yaw_s = calibrator.delta_head_yaw(head_yaw)
+                d_shoulder_yaw_s = calibrator.delta_shoulder_yaw(shoulder_yaw)
+                yaw_gated_s = (
+                    (d_head_yaw_s is not None and abs(d_head_yaw_s) >= YAW_GATE_DEG)
+                    or (d_shoulder_yaw_s is not None and abs(d_shoulder_yaw_s) >= YAW_GATE_DEG)
+                )
+                if (
+                    not yaw_gated_s
+                    and lean_deg is not None
+                    and lean_deg >= LEAN_THRESHOLD_DEG
+                ):
+                    main = "posture_lean"
+                    mode_part = "lean"
+                if calibrator.is_distance_invalid(shoulder_3d_mm):
+                    main = "distance_invalid"
+                    mode_part = "dist"
+                lean_part = (
+                    f"lean={lean_deg:.1f}°" if lean_deg is not None else "lean=---"
+                )
+                if yaw_gated_s:
+                    lean_part += " [YAW-GATED]"
+
                 # baseline/delta 출력 파트
                 if calibrator.calibrated:
                     base_part = (
@@ -945,7 +1291,7 @@ def main() -> None:
                 print(
                     f"[SNAP] user={args.user}  MAIN={main.upper()} [{mode_part}]  "
                     f"{base_part}  {delta_part}  | "
-                    f"{pitch_part}  {cva_mp_part}  "
+                    f"{pitch_part}  {lean_part}  {cva_mp_part}  "
                     f"[ref] {cva_depth_part}  {offset_part}  label={label_part}"
                 )
 
