@@ -3,6 +3,9 @@
 이 문서는 단일 암 SO-101 기준으로 `pick_and_place_pen` 데이터를 수집하고,
 기록된 episode를 재생 확인하는 최소 절차를 정리합니다.
 
+현재 운영 naming은 `left/right` 기준입니다. 단일 암만 쓸 때도 `teleop.env` 에서
+한쪽 side만 활성화해서 사용합니다.
+
 이번 단계 목표는 학습 전체가 아니라 아래 두 가지입니다.
 
 1. `lerobot-record` 로 1개 이상 episode 기록
@@ -99,11 +102,24 @@ cp config/lerobot/record.env.example config/lerobot/record.env
 
 ### 4-1. `teleop.env` 에서 확인할 값
 
-- `ROBOT_PORT`
-- `TELEOP_PORT`
-- `ROBOT_ID=my_follower`
-- `TELEOP_ID=my_leader`
+- `ARM_SIDES`
+- 활성 side의 `ARM_<SIDE>_ROBOT_PORT`
+- 활성 side의 `ARM_<SIDE>_TELEOP_PORT`
+- 활성 side의 `ARM_<SIDE>_ROBOT_ID`
+- 활성 side의 `ARM_<SIDE>_TELEOP_ID`
 - `ROBOT_CAMERAS`
+
+예를 들어 왼팔 한 세트만 쓸 때는 아래처럼 둡니다.
+
+```dotenv
+ARM_SIDES="left"
+ARM_LEFT_ROBOT_PORT=/dev/ttyACM2
+ARM_LEFT_TELEOP_PORT=/dev/ttyACM1
+ARM_LEFT_ROBOT_ID=follower_left
+ARM_LEFT_TELEOP_ID=leader_left
+```
+
+오른팔만 쓸 때는 `ARM_SIDES="right"` 로 바꾸고 `ARM_RIGHT_*` 값만 채우면 됩니다.
 
 ### 4-2. `record.env` 기본값
 

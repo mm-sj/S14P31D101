@@ -6,6 +6,9 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="$ROOT_DIR/config/lerobot/teleop.env"
 cd "$ROOT_DIR"
 
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/common_env.sh"
+
 echo "[4/5] 모터 응답 확인"
 echo
 
@@ -26,13 +29,11 @@ register_label() {
   CONFIGURED_LABELS["$port"]="$label"
 }
 
-if [[ -n "${ARM_COUNT:-}" ]]; then
-  for ((i=1; i<=ARM_COUNT; i++)); do
-    robot_var="ARM_${i}_ROBOT_PORT"
-    teleop_var="ARM_${i}_TELEOP_PORT"
-    register_label "${!robot_var:-}" "configured robot pair ${i}"
-    register_label "${!teleop_var:-}" "configured teleop pair ${i}"
-  done
+if declare -F arm_sides >/dev/null 2>&1; then
+  while IFS= read -r side; do
+    register_label "$(side_var "$side" "ROBOT_PORT" || true)" "configured robot ${side}"
+    register_label "$(side_var "$side" "TELEOP_PORT" || true)" "configured teleop ${side}"
+  done < <(arm_sides || true)
 else
   register_label "${ROBOT_PORT:-}" "configured robot"
   register_label "${TELEOP_PORT:-}" "configured teleop"
@@ -69,7 +70,7 @@ for port in "${SUCCESS_PORTS[@]}"; do
 done
 
 echo
-read -r -p "응답이 확인된 arm 들을 포트별로 아주 작게 움직여 보고, 역할/짝 번호를 기록하겠습니다. 계속하려면 ENTER, 건너뛰려면 s 입력: " continue_or_skip
+read -r -p "응답이 확인된 arm 들을 포트별로 아주 작게 움직여 보고, 역할/side를 기록하겠습니다. 계속하려면 ENTER, 건너뛰려면 s 입력: " continue_or_skip
 if [[ "$continue_or_skip" == "s" || "$continue_or_skip" == "S" ]]; then
   echo
   echo "[판정]"
@@ -96,41 +97,41 @@ for port in "${SUCCESS_PORTS[@]}"; do
   fi
 
   while true; do
-    read -r -p "몇 번 pair 입니까? (1 이상의 정수): " pair_num
-    if [[ "$pair_num" =~ ^[1-9][0-9]*$ ]]; then
+    read -r -p "이 arm 은 어느 쪽입니까? [l=left, r=right, s=skip]: " side_input
+    if [[ "$side_input" == "s" || "$side_input" == "S" ]]; then
+      side=""
       break
     fi
-    echo "1 이상의 정수를 입력하세요."
+    if side="$(normalize_side_input "$side_input" 2>/dev/null)"; then
+      break
+    fi
+    echo "l, r, left, right, s 중 하나를 입력하세요."
   done
 
+  [[ -z "${side:-}" ]] && continue
+
   if [[ "$role" == "f" ]]; then
-    ASSIGNED_ROBOT_PORTS["$pair_num"]="$port"
+    ASSIGNED_ROBOT_PORTS["$side"]="$port"
   else
-    ASSIGNED_TELEOP_PORTS["$pair_num"]="$port"
+    ASSIGNED_TELEOP_PORTS["$side"]="$port"
   fi
 done
 
 echo
-echo "[pair summary]"
-PAIR_NUMS=()
-for key in "${!ASSIGNED_ROBOT_PORTS[@]}"; do PAIR_NUMS+=("$key"); done
-for key in "${!ASSIGNED_TELEOP_PORTS[@]}"; do PAIR_NUMS+=("$key"); done
-
-if [[ "${#PAIR_NUMS[@]}" -eq 0 ]]; then
-  echo "- 저장할 pair 정보가 없습니다."
-  COMPLETE_PAIR_COUNT=0
-else
-  mapfile -t UNIQUE_PAIR_NUMS < <(printf '%s\n' "${PAIR_NUMS[@]}" | sort -n -u)
-  COMPLETE_PAIR_COUNT=0
-  for pair_num in "${UNIQUE_PAIR_NUMS[@]}"; do
-    robot_port="${ASSIGNED_ROBOT_PORTS[$pair_num]:-<unset>}"
-    teleop_port="${ASSIGNED_TELEOP_PORTS[$pair_num]:-<unset>}"
-    echo "- pair ${pair_num}: robot=${robot_port}, teleop=${teleop_port}"
-    if [[ "$robot_port" != "<unset>" && "$teleop_port" != "<unset>" ]]; then
-      COMPLETE_PAIR_COUNT=$((COMPLETE_PAIR_COUNT + 1))
-    fi
-  done
-fi
+echo "[side summary]"
+SIDES=(left right)
+COMPLETE_SIDES=()
+for side in "${SIDES[@]}"; do
+  robot_port="${ASSIGNED_ROBOT_PORTS[$side]:-<unset>}"
+  teleop_port="${ASSIGNED_TELEOP_PORTS[$side]:-<unset>}"
+  if [[ "$robot_port" == "<unset>" && "$teleop_port" == "<unset>" ]]; then
+    continue
+  fi
+  echo "- ${side}: robot=${robot_port}, teleop=${teleop_port}"
+  if [[ "$robot_port" != "<unset>" && "$teleop_port" != "<unset>" ]]; then
+    COMPLETE_SIDES+=("$side")
+  fi
+done
 
 write_env_block() {
   local tmp_fpath
@@ -148,14 +149,21 @@ write_env_block() {
     echo
     echo "# >>> AUTO ARM MAP >>>"
     echo "# 이 블록은 ./scripts/lerobot/04_check_motors.sh 가 생성/갱신합니다."
-    echo "# 포트만 자동 갱신합니다. ARM_N_*_ID 는 위쪽 수동 설정 값을 유지하세요."
-    echo "ARM_COUNT=${COMPLETE_PAIR_COUNT}"
-    for pair_num in "${UNIQUE_PAIR_NUMS[@]}"; do
-      robot_port="${ASSIGNED_ROBOT_PORTS[$pair_num]:-}"
-      teleop_port="${ASSIGNED_TELEOP_PORTS[$pair_num]:-}"
+    echo "# 포트만 자동 갱신합니다. ARM_LEFT/RIGHT_*_ID 는 위쪽 수동 설정 값을 유지하세요."
+    if [[ "${#COMPLETE_SIDES[@]}" -gt 0 ]]; then
+      printf 'ARM_SIDES="'
+      printf '%s' "${COMPLETE_SIDES[0]}"
+      for side in "${COMPLETE_SIDES[@]:1}"; do
+        printf ' %s' "$side"
+      done
+      printf '"\n'
+    fi
+    for side in left right; do
+      robot_port="${ASSIGNED_ROBOT_PORTS[$side]:-}"
+      teleop_port="${ASSIGNED_TELEOP_PORTS[$side]:-}"
       [[ -z "$robot_port" || -z "$teleop_port" ]] && continue
-      echo "ARM_${pair_num}_ROBOT_PORT=${robot_port}"
-      echo "ARM_${pair_num}_TELEOP_PORT=${teleop_port}"
+      echo "ARM_${side^^}_ROBOT_PORT=${robot_port}"
+      echo "ARM_${side^^}_TELEOP_PORT=${teleop_port}"
     done
     echo "# <<< AUTO ARM MAP <<<"
   } >> "$tmp_fpath"
@@ -163,9 +171,9 @@ write_env_block() {
   mv "$tmp_fpath" "$ENV_FILE"
 }
 
-if [[ "${COMPLETE_PAIR_COUNT:-0}" -gt 0 ]]; then
+if [[ "${#COMPLETE_SIDES[@]}" -gt 0 ]]; then
   echo
-  read -r -p "완성된 pair 정보를 teleop.env 에 반영할까요? [y/N]: " write_env
+  read -r -p "완성된 side 정보를 teleop.env 에 반영할까요? [y/N]: " write_env
   if [[ "$write_env" == "y" || "$write_env" == "Y" ]]; then
     write_env_block
     echo "[done] teleop.env 에 AUTO ARM MAP 블록을 갱신했습니다."

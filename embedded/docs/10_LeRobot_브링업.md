@@ -35,10 +35,10 @@ cd "$(git rev-parse --show-toplevel)/embedded"
   2. 리더암 USB만 잠깐 분리한 뒤 다시 `./scripts/lerobot/check_hw.sh` 를 실행합니다.
   3. 사라진 포트가 리더암 포트입니다.
   4. 다시 리더암을 연결하고, 같은 방식으로 필요하면 팔로워암도 확인합니다.
-  5. 확인한 값을 `config/lerobot/teleop.env` 의 `TELEOP_PORT`, `ROBOT_PORT` 에 적습니다.
+  5. 확인한 값을 `config/lerobot/teleop.env` 의 `ARM_LEFT_*`, `ARM_RIGHT_*` 포트 항목에 적습니다.
 - `ttyACM0`, `ttyACM1` 번호는 연결 순서에 따라 바뀔 수 있으니, 장비를 다시 꽂았으면 한 번 더 확인하는 것이 안전합니다.
 - 필요하면 아래 보조 명령으로 한 번 더 확인할 수 있습니다.
-- 포트가 자주 바뀌면 `/dev/serial/by-id/` 아래 경로를 `ROBOT_PORT`, `TELEOP_PORT`에 직접 넣어도 됩니다.
+- 포트가 자주 바뀌면 `/dev/serial/by-id/` 아래 경로를 `ARM_LEFT_ROBOT_PORT`, `ARM_LEFT_TELEOP_PORT`, `ARM_RIGHT_ROBOT_PORT`, `ARM_RIGHT_TELEOP_PORT`에 직접 넣어도 됩니다.
 
 ```bash
 ls -l /dev/ttyACM*
@@ -54,22 +54,22 @@ cp config/lerobot/teleop.env.example config/lerobot/teleop.env
 
 `config/lerobot/teleop.env` 에서 아래 항목을 실제 장비에 맞게 수정합니다.
 
-- `ROBOT_PORT`
-- `TELEOP_PORT`
-- `ROBOT_ID`
-- `TELEOP_ID`
+- `ARM_SIDES`
+- `ARM_LEFT_ROBOT_PORT`
+- `ARM_LEFT_TELEOP_PORT`
+- `ARM_LEFT_ROBOT_ID=follower_left`
+- `ARM_LEFT_TELEOP_ID=leader_left`
+- `ARM_RIGHT_ROBOT_PORT`
+- `ARM_RIGHT_TELEOP_PORT`
+- `ARM_RIGHT_ROBOT_ID=follower_right`
+- `ARM_RIGHT_TELEOP_ID=leader_right`
 
-기본 공용 calibration 파일은 아래 두 개를 기준으로 둡니다.
+공용 calibration 파일은 아래 네 개를 canonical로 사용합니다.
 
-- `calibration/lerobot/shared/robots/so_follower/my_follower.json`
-- `calibration/lerobot/shared/teleoperators/so_leader/my_leader.json`
-
-따라서 기본 ID도 아래처럼 맞추는 것이 안전합니다.
-
-```bash
-ROBOT_ID=my_follower
-TELEOP_ID=my_leader
-```
+- `calibration/lerobot/shared/robots/so_follower/follower_left.json`
+- `calibration/lerobot/shared/robots/so_follower/follower_right.json`
+- `calibration/lerobot/shared/teleoperators/so_leader/leader_left.json`
+- `calibration/lerobot/shared/teleoperators/so_leader/leader_right.json`
 
 `teleop.env.example` 에 적힌 포트 값은 예시일 뿐입니다.
 반드시 `check_hw.sh` 로 실제 포트를 확인한 뒤 수정하세요.
@@ -82,10 +82,10 @@ TELEOP_ID=my_leader
 
 - 같은 리더/팔로워 장비를 사용
 - 모터 ID 등록이 이미 끝나 있음
-- `ROBOT_ID`, `TELEOP_ID` 가 calibration 파일명과 일치
+- `ARM_LEFT/RIGHT_*_ID` 값이 calibration 파일명과 일치
 
-현재 shared calibration(`my_follower.json`, `my_leader.json`)은 팀 공용으로 맞춰 둔 특정 리더/팔로워 팔 기준입니다.
-즉 같은 공용 팔을 다시 연결하는 경우에는 재사용해도 되지만, 다른 물리 장비를 쓰는 팀원이라면 본인 장비 기준으로
+현재 shared calibration(`follower_left/right.json`, `leader_left/right.json`)은 팀 공용으로 맞춰 둔 left/right 팔 기준입니다.
+즉 같은 공용 팔을 다시 연결하는 경우에는 재사용해도 되지만, 다른 물리 장비를 쓰는 경우에는 본인 장비 기준으로
 ID를 다시 잡고 재캘리브레이션하는 것이 안전합니다.
 
 다른 calibration 세트를 쓰고 싶으면 `config/lerobot/teleop.env` 에서 `HF_LEROBOT_CALIBRATION` 을 직접 지정하면 됩니다.
@@ -111,8 +111,8 @@ ID를 다시 잡고 재캘리브레이션하는 것이 안전합니다.
 ## 6. 재캘리브레이션이 필요한 경우만
 
 ```bash
-uv run lerobot-calibrate --robot.type=so101_follower --robot.port=/dev/ttyACM0 --robot.id=my_follower
-uv run lerobot-calibrate --teleop.type=so101_leader --teleop.port=/dev/ttyACM1 --teleop.id=my_leader
+./scripts/lerobot/calibrate_side.sh --side left --both
+./scripts/lerobot/calibrate_side.sh --side right --both
 ```
 
 이건 아래 상황에서만 다시 합니다.

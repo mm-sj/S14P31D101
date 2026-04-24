@@ -125,7 +125,7 @@ def main() -> None:
     camera.start()
 
     try:
-        cv2.namedWindow("DeskMate Vision")
+        cv2.namedWindow("Jabis Vision")
 
         while True:
             frame_data = camera.read()
@@ -154,7 +154,7 @@ def main() -> None:
             cv2.putText(color_image, "v: JARVIS | n: NORMAL | q: QUIT", (10, 465), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
 
             images = np.hstack((color_image, depth_colormap))
-            cv2.imshow("DeskMate Vision", images)
+            cv2.imshow("Jabis Vision", images)
 
             key = cv2.waitKey(1) & 0xFF
             if key == ord("q"):

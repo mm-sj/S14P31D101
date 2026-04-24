@@ -325,8 +325,12 @@ def _debug_main() -> None:
     click_state = {"uv": None}
 
     def on_mouse(event, x, y, flags, param):
+        # 표시 화면은 원본의 1/2 스케일이고 좌측이 RGB, 우측이 depth colormap.
+        # 클릭은 좌측(RGB) 영역만 받아 원본 해상도 좌표로 환산한다.
         if event == cv2.EVENT_LBUTTONDOWN:
-            click_state["uv"] = (x, y)
+            half_w = cam.width // 2
+            if x < half_w:
+                click_state["uv"] = (x * 2, y * 2)
 
     cv2.namedWindow("D405 Debug")
     cv2.setMouseCallback("D405 Debug", on_mouse)
@@ -376,8 +380,11 @@ def _debug_main() -> None:
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5,
                         (255, 255, 255), 1)
 
-            # RGB | depth colormap 나란히
-            combined = np.hstack((vis, frame.depth_colormap))
+            # RGB | depth colormap 나란히 (노트북 화면에 맞게 절반 축소)
+            h, w = vis.shape[:2]
+            vis_small = cv2.resize(vis, (w // 2, h // 2))
+            depth_small = cv2.resize(frame.depth_colormap, (w // 2, h // 2))
+            combined = np.hstack((vis_small, depth_small))
             cv2.imshow("D405 Debug", combined)
 
             if cv2.waitKey(1) & 0xFF == ord("q"):

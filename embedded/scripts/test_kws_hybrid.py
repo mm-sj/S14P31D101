@@ -11,6 +11,10 @@ import time
 import threading
 import difflib
 from collections import deque
+import sys
+import os
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from network.client import JabisClient
 
 MODEL_DIR = "models/sherpa-onnx-streaming-zipformer-korean-2024-06-16"
 KWS_KEYWORDS_FILE = "config/kws/keywords.txt"
@@ -213,6 +217,9 @@ last_level_time = 0
 current_gain = AGC_INIT_GAIN
 last_asr_partial = ""
 
+ws_client = JabisClient()
+ws_client.start()
+
 try:
     with sd.InputStream(
         device=MIC_DEVICE,
@@ -263,6 +270,8 @@ try:
                     ts = time.strftime("%H:%M:%S")
                     print(f"[{ts}] [KWS] 감지: {result}  (gain={current_gain:.1f}x)", flush=True)
                     detections.append((ts, "KWS", result, 1.0))
+                    if result == "멈춰":
+                        ws_client.send_estop(reason="[KWS Direct] 멈춰 키워드 감지됨")
                     kws.reset_stream(kws_stream)
 
             # ASR 처리 (퍼지 매칭용)
@@ -280,6 +289,8 @@ try:
                         kw, ratio, variant = match
                         print(f"[{ts}] [FUZZY] 감지: {kw} (텍스트='{final}', 매칭='{variant}', ratio={ratio:.2f})", flush=True)
                         detections.append((ts, "FUZZY", kw, ratio))
+                        if kw == "멈춰":
+                            ws_client.send_estop(reason=f"[FUZZY ASR] 멈춰 감지 (원문: '{final}')")
                     else:
                         print(f"[{ts}] [ASR] 최종: '{final}' (매칭 없음)", flush=True)
                 recognizer.reset(asr_stream)
