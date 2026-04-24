@@ -50,16 +50,18 @@ export interface TaskQueueItem {
 
 // ─── 비전 / 인식 ─────────────────────────────
 
-/** YOLO 인식 물체 (detections 배열 요소) */
+/** YOLO 인식 물체 — perception.objects 배열 요소 (명세서 v7) */
 export interface Detection {
-  /** 인식 클래스 ID */
-  classId: number;
-  /** 클래스 라벨 */
-  label: string;
+  /** 등록된 물체 ID (예: "obj_001") */
+  objectId: string;
+  /** 물체 이름 */
+  name: string;
   /** 인식 신뢰도 (0–1) */
   confidence: number;
-  /** 바운딩 박스 [x, y, w, h] (단위: px — 원본 이미지 기준) */
-  bbox: [number, number, number, number];
+  /** 3D 위치 (단위: m). depth 미연결 시 null */
+  position3d: { x: number; y: number; z: number } | null;
+  /** 홈 위치에서 벗어났는지 여부 */
+  isDisplaced: boolean;
 }
 
 /** 자세 분석 결과 (posture) */

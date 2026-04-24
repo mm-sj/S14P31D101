@@ -15,7 +15,7 @@ export default function DashboardPage() {
           {/* 우측 상단 안내 배너 */}
           <div className="absolute top-4 left-4 z-10 pointer-events-none">
             <span className="bg-zinc-800/80 text-zinc-300 text-xs px-3 py-1.5 rounded-full border border-zinc-700/50 backdrop-blur-sm">
-              쌍팔 로봇 시뮬레이
+              쌍팔 로봇 시뮬레이터
             </span>
           </div>
 

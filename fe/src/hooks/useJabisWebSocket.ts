@@ -52,9 +52,10 @@ interface EStopData {
   eStopped: boolean;
 }
 
-/** 물체 인식 메시지 데이터 */
-interface DetectionsData {
-  detections: Detection[];
+/** perception 메시지 (objects가 data 아닌 최상위에 위치) */
+interface PerceptionMessage {
+  type: 'perception';
+  objects: Detection[];
 }
 
 /** 자세 분석 메시지 데이터 */
@@ -150,10 +151,10 @@ export function useJabisWebSocket() {
             break;
           }
 
-          // YOLO 물체 인식 결과
-          case 'detections': {
-            const d = msg.data as DetectionsData;
-            setDetections(d.detections);
+          // YOLO 물체 인식 결과 (objects가 최상위에 있음)
+          case 'perception': {
+            const d = msg as unknown as PerceptionMessage;
+            setDetections(d.objects ?? []);
             break;
           }
 
