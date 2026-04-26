@@ -165,3 +165,32 @@ def validate_response(
     """검증·정규화 dict만 반환하는 얇은 호환 wrapper. 실패 시 FALLBACK."""
     obj, _ = validate_response_with_status(raw, known_objects)
     return obj
+
+
+def validate_response_with_leak_check(
+    raw: str,
+    known_objects: Optional[Iterable[str]] = None,
+    check_language_leak: bool = True,
+) -> tuple[dict[str, Any], bool, Optional[list[str]]]:
+    """validate_response_with_status 의 확장. tts_text 다국어 누설까지 검사.
+    
+    기존 호출자는 그대로 validate_response_with_status 사용 가능 (완전 호환).
+    누설 검사가 필요한 경우만 이 함수 호출.
+    
+    Returns:
+        (정규화 dict, is_valid, leaked_tokens)
+        - leaked_tokens: 누설 발견 시 토큰 리스트, 없으면 None
+        - is_valid는 스키마 검증 결과 (누설 발견해도 스키마 OK면 True)
+        - 호출자가 leaked_tokens 보고 재요청 여부 결정
+    """
+    obj, is_valid = validate_response_with_status(raw, known_objects)
+    
+    if not is_valid or not check_language_leak:
+        return obj, is_valid, None
+    
+    # 스키마 통과 시에만 누설 검사 (lazy import)
+    from llm.language_filter import detect_language_leak
+    tts = obj.get("tts_text", "")
+    leaks = detect_language_leak(tts)
+    
+    return obj, is_valid, (leaks if leaks else None)
