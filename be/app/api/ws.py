@@ -20,6 +20,7 @@ FE(웹 대시보드)에 WebSocket 엔드포인트를 제공하는 라우터.
 import asyncio
 import json
 import logging
+import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -49,11 +50,16 @@ async def broadcast(message: str):
 
 async def _heartbeat_loop():
     """30초마다 heartbeat 전송 (FE 연결 상태 확인용)"""
+    start_time = time.time()
     while True:
         await asyncio.sleep(30)
+        uptime_sec = int(time.time() - start_time)
         msg = json.dumps({
             "type": "heartbeat",
-            "timestamp": datetime.now(timezone.utc).isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "data": {
+                "uptime_sec": uptime_sec
+            }
         })
         await broadcast(msg)
 

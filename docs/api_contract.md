@@ -62,7 +62,7 @@
 
 | 필드 | 타입 | 설명 |
 |------|------|------|
-| `type` | `string` | 메시지 종류 식별자 |
+| `type` | `string` | 메시지 종류 식별자<br>(**BE→FE**: `"joint_state"`, `"task_status"`, `"task_queue_update"`, `"perception"`, `"e_stop"`, `"heartbeat"`<br>**1호기→2호기**: `"stt_command"`, `"perception"`, `"proximity_alert"`, `"trigger"`, `"e_stop"`, `"scan_result"`) |
 | `timestamp` | `string` | ISO 8601 (ms 포함) |
 | `data` | `object` | 메시지 본문 |
 
@@ -93,12 +93,21 @@
 }
 ```
 
-| 필드 | 타입 | 단위 | 설명 |
-|------|------|------|------|
-| `left.angles` | `float[6]` | degree | 왼팔 관절 각도 (base → wrist) |
-| `left.gripper` | `float` | 0.0~1.0 | 0=완전 닫힘, 1=완전 열림 |
-| `right.angles` | `float[6]` | degree | 오른팔 관절 각도 |
-| `right.gripper` | `float` | 0.0~1.0 | 그리퍼 개폐 |
+| 필드 | 타입 | 단위/값 | 설명 |
+|:---|:---:|:---:|---|
+| `type` | `string` | `"joint_state"` | 메시지 종류 식별자 |
+| `timestamp` | `string` | ISO 8601 | 데이터 생성 시점 |
+| `data.left/right` | `object` | - | 왼팔/오른팔 관절 데이터 |
+| `angles` | `float[6]` | degree | **6관절 각도** (아래 순서 참조) |
+| `gripper` | `float` | 0.0 ~ 1.0 | 집게 상태 (`0.0`: 닫힘, `1.0`: 최대 열림) |
+
+> **angles 리스트 순서 (6-DOF):**
+> 1. 어깨 회전 (Shoulder Pan)
+> 2. 어깨 들기 (Shoulder Lift)
+> 3. 팔꿈치 (Elbow)
+> 4. 손목 회전 (Wrist 1)
+> 5. 손목 꺾기 (Wrist 2)
+> 6. 손목 비틀기 (Wrist 3)
 
 ### 3.2 태스크 상태 (task_status)
 
@@ -111,10 +120,11 @@
   "data": {
     "task_id": "task_20260414_001",
     "action": "pick_and_place",
-    "target": "컵",
+    "target_object": "컵",
     "arm": "left",
-    "status": "executing",
-    "progress": 0.6
+    "status": "complete",
+    "result": "success",
+    "progress": 1.0
   }
 }
 ```
@@ -123,9 +133,10 @@
 |------|------|------|
 | `task_id` | `string` | 태스크 고유 ID |
 | `action` | `string` | 동작 종류 (아래 액션 목록 참조) |
-| `target` | `string` | 대상 물체 이름 |
+| `target_object` | `string` | 대상 물체 이름 (기존 `target`) |
 | `arm` | `string` | `"left"` \| `"right"` \| `"both"` |
 | `status` | `string` | `"pending"` \| `"executing"` \| `"complete"` \| `"failed"` \| `"cancelled"` |
+| `result` | `string` | 작업 완료 시점의 최종 결과 (`"success"` \| `"failed"`). **단, `executing` 중일 때는 `null` 또는 필드 생략** |
 | `progress` | `float` | 0.0~1.0 진행률 |
 
 ### 3.3 태스크 큐 업데이트 (task_queue_update)
@@ -148,6 +159,16 @@
 }
 ```
 
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| `mode` | `string` | 현재 로봇 모드 (`"idle"`, `"focus"`, `"movie"`, `"game"`, `"outing"`) |
+| `tasks` | `array` | 대기/실행/완료된 태스크 전체 목록 |
+| `tasks[].index` | `int` | 큐 내의 순서/인덱스 번호 |
+| `tasks[].action` | `string` | 실행될 동작 종류 |
+| `tasks[].target` | `string` | 대상 물체 |
+| `tasks[].status` | `string` | 개별 태스크 상태 (`"pending"`, `"executing"`, `"complete"`, `"failed"`) |
+| `overall_progress` | `float` | 전체 큐의 진행률 종합 (0.0 ~ 1.0) |
+
 ### 3.4 액션 대기 알림 (action_pending)
 
 자율 트리거 판단 후 실행 전 3초 유예 알림. 웹에서 토스트 + 취소 버튼 표시용.
@@ -159,12 +180,26 @@
   "data": {
     "task_id": "task_20260414_002",
     "action": "push",
-    "target": "물병",
+    "target_object": "물병",
     "reason": "거북목 30° 30분 지속 감지",
+    "arm": "right",
+    "tts_text": "물병을 밀겠습니다",
+    "priority": 1,
     "countdown_sec": 3
   }
 }
 ```
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| `task_id` | `string` | 생성된 태스크 고유 ID |
+| `action` | `string` | 수행할 동작 종류 |
+| `target_object` | `string` | 대상 물체 이름 |
+| **`reason`** | `string` | **로봇이 자율 판단을 내린 원인/이유 (웹 대시보드 팝업 설명용)** |
+| `arm` | `string` | `"left"` \| `"right"` \| `"both"` |
+| **`tts_text`** | `string` | **동작 시작 전 로봇 스피커로 출력할 실제 음성 대사** |
+| `priority` | `int` | 겹치는 태스크 처리용 우선순위 |
+| `countdown_sec` | `int` | 자동 실행까지 대기하는 시간(초) |
 
 ---
 
@@ -348,6 +383,11 @@ BE에서 2호기로 REST API 호출로 전달한다.
 }
 ```
 
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| `connected` | `bool` | BE와 2호기간의 웹소켓 연결 상태 |
+| `uptime_sec` | `int` | 2호기 연결 후 유지된 시간(초) |
+
 `/api/robot/state` 응답:
 
 ```json
@@ -356,15 +396,27 @@ BE에서 2호기로 REST API 호출로 전달한다.
   "message": "ok",
   "data": {
     "mode": "focus",
+    "brain": "local",
+    "connection": "connected",
+    "current_task": "pick_and_place_laptop",
     "joint_state": { "left": { ... }, "right": { ... } },
     "task_queue": [ ... ],
     "e_stopped": false,
-    "brain": "local"
+    "timestamp": "2026-04-27T10:00:00.000Z"
   }
 }
 ```
 
-> `brain` 값: `"local"` (Jetson Ollama) | `"cloud"` (Claude API, 현재 미지원 — stub 유지)
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| `mode` | `string` | 현재 활성화된 모드 (`"idle"`, `"focus"`, `"movie"`, `"game"`, `"outing"`) |
+| `brain` | `string` | 의사결정 주체 (`"local"`: Jetson 탑재 LLM, `"cloud"`: 외부 LLM API) |
+| `connection` | `string` | 로봇 연결 상태 (`"connected"`, `"disconnected"`) |
+| `current_task` | `string` | 현재 수행 중인 태스크의 `action` (대기 중이면 `null`) |
+| `joint_state` | `object` | 관절 상태 (웹소켓의 joint_state 데이터 구조와 동일) |
+| `task_queue` | `array` | 대기 중인 태스크 목록 (웹소켓의 task_queue 데이터 구조와 동일) |
+| `e_stopped` | `bool` | 긴급 정지 발동 여부 |
+| `timestamp` | `string` | 상태 조회 시점 (ISO 8601) |
 
 #### 로봇 제어
 
@@ -596,3 +648,35 @@ BE에서 2호기로 REST API 호출로 전달한다.
 | 2026.04.14 | robot_mode 제거 (task_status로 통합), 액션 카테고리 + custom 확장 구조 도입 |
 | 2026.04.14 | pre_action → action_pending/action-confirm 네이밍 변경, e-stop/resume 엔드포인트 분리 |
 | 2026.04.14 | 시나리오 리뷰 반영 — health/state, 물체 등록/감지, 동시 명령 정책 추가 |
+| 2026.04.27 | 물체 등록 세션, 모드별 원위치, 상세 WS 타입 가이드 추가 |
+
+---
+
+## 7. 부록: WebSocket 메시지 타입 통합 가이드
+
+### 7.1 BE → FE (브라우저/대시보드 수신용)
+FE는 `ws://BE_HOST:8000/ws` 하나에 연결 후, `type` 필드로 메시지를 구분하여 처리합니다.
+
+| `type` | 데이터 출처 | 용도 | FE 처리 예시 |
+|:---:|---|---|---|
+| `joint_state` | 2호기 | 관절 각도 실시간 수신 | 3D 디지털 트윈 모델 업데이트 |
+| `task_status` | 2호기 | 개별 태스크 진행률 | 프로그레스 바 갱신 |
+| `task_queue_update` | 2호기 | 전체 태스크 큐 상태 | 대기 목록 리스트 갱신 |
+| `perception` | 1호기 | YOLO 인식 결과 | 3D 뷰 위에 물체 아이콘/박스 표시 |
+| `e_stop` | 1/2호기 | 긴급 정지 이벤트 발생 | 화면 상단 빨간 경고창 표시 |
+| `heartbeat` | BE | 연결 생존 확인 | `{"data": {"uptime_sec": 120}}` 형식 유지 |
+
+---
+
+### 7.2 1호기 → 2호기 (인식/트리거 전송용)
+1호기(센서부)가 로컬 LAN 내 2호기(로봇부)에게 직접 전송하는 데이터입니다.
+
+| `type` | 용도 | 설명 |
+|:---:|---|---|
+| `stt_command` | 음성 명령 전달 | 변환된 텍스트 원문 전송 |
+| `perception` | 시각 인식 데이터 | YOLO 감지 물체 및 3D 좌표 스냅샷 |
+| `proximity_alert` | 사람 접근 경고 | 거리(Near/Far) 기반 접근 알림 |
+| `trigger` | 자세/졸음 트리거 | 거북목, 졸음, 자리비움 감지 신호 |
+| `e_stop` | 음성 긴급정지 | "멈춰" 키워드 감지 시 전송 |
+| `scan_result` | 탐색 응답 | 2호기의 물체 탐색 요청에 대한 응답 |
+

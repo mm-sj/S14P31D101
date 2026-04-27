@@ -26,12 +26,16 @@ def get_state():
         "message": "ok",
         "data": {
             "mode": "idle",
+            "brain": "local",
+            "connection": "connected",
+            "current_task": None,
             "joint_state": {
                 "left": {"angles": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "gripper": 0.0},
                 "right": {"angles": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "gripper": 0.0}
             },
             "task_queue": [],
-            "e_stopped": False
+            "e_stopped": False,
+            "timestamp": "2026-04-27T10:00:00.000Z"
         }
     }
 
@@ -60,6 +64,28 @@ def post_command(cmd: RobotCommand):
         "data": {
             "task_id": "task_stub_001"
         }
+    }
+
+
+# ===== 긴급 정지 / 복귀 =====
+
+@router.post("/e-stop")
+def e_stop():
+    # TODO: 2호기 /robot/e-stop 호출 로직 추가
+    return {
+        "code": 0,
+        "message": "e_stop executed",
+        "data": None
+    }
+
+
+@router.post("/e-stop/resume")
+def e_stop_resume():
+    # TODO: 2호기 /robot/e-stop/resume 호출 로직 추가
+    return {
+        "code": 0,
+        "message": "e_stop resumed",
+        "data": None
     }
 
 
