@@ -33,6 +33,8 @@
 | `GET /api/brain/status` | FE → BE | ✅ 완료 | `brain.py` (신규) | 현재 활성화된 AI 두뇌 상태 (local/cloud) 조회 |
 | `POST /api/brain/switch` | FE → BE | ✅ 완료 | `brain.py` (신규) | 로컬 ↔ 클라우드 AI 엔진 전환 |
 | `GET /api/vision/grasp-hint/{id}` | 2호기 → BE | 🚧 미구현 | `vision.py` (신규) | 물체를 잡기 위한 로봇팔의 접근 방향 및 그리퍼 너비 제공 |
+| `GET/POST /api/objects/{id}/positions` | FE → BE | ✅ 완료 | `objects.py` | 물체별/모드별 목표 위치(Home) 수동 등록 및 조회 |
+| `POST /api/objects/capture/{mode}` | FE/음성 → BE | ✅ 완료 | `objects.py` (신규) | 비전 기반 교시: 현재 인식된 모든 물체의 위치를 해당 모드로 자동 저장 |
 | `GET /api/vision/stream/{id}` | 1호기/2호기 → BE → FE | ✅ 완료 | `vision.py` | MJPEG 4채널 실시간 스트리밍 (top/front/arm-left/arm-right) |
 | `WS /ws` | BE → FE | ✅ 완료 | `ws.py` | 실시간 인식 결과(비전, 관절 등)를 FE로 뿌려주는 파이프라인 |
 
