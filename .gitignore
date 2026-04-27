@@ -459,6 +459,7 @@ mlruns/
 
 .claude/
 **/CLAUDE.md
+**/AGENTS.md
 
 # Local caches and temp outputs
 .cache/
