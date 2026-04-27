@@ -8,7 +8,8 @@
 import { useEffect, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useRobotStore } from '@/stores/useRobotStore';
-import URDFLoader, { URDFRobot } from 'urdf-loader';
+import URDFLoader from 'urdf-loader';
+import type { URDFRobot } from 'urdf-loader';
 import { Mesh, Object3D } from 'three';
 
 interface LutJointAngles {
