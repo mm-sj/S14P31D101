@@ -20,12 +20,21 @@ if [[ ! -f "$RECORD_ENV" ]]; then
   exit 1
 fi
 
+DATASET_REPO_ID_OVERRIDE="${DATASET_REPO_ID:-}"
+DATASET_ROOT_OVERRIDE="${DATASET_ROOT:-}"
+
 if [[ -f "$TELEOP_ENV" ]]; then
   # shellcheck disable=SC1090
   source "$TELEOP_ENV"
 fi
 # shellcheck disable=SC1090
 source "$RECORD_ENV"
+[[ -n "$DATASET_REPO_ID_OVERRIDE" ]] && DATASET_REPO_ID="$DATASET_REPO_ID_OVERRIDE"
+[[ -n "$DATASET_ROOT_OVERRIDE" ]] && DATASET_ROOT="$DATASET_ROOT_OVERRIDE"
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/lib/dataset_env.sh"
+
+load_last_dataset_if_needed
 
 : "${DATASET_REPO_ID:?DATASET_REPO_ID is required}"
 
