@@ -1,0 +1,74 @@
+import cv2
+import requests
+import time
+import threading
+import argparse
+
+class VisionSender:
+    def __init__(self, backend_url: str, camera_id: str, camera_index: int = 0):
+        self.backend_url = f"{backend_url}/api/vision/upload/{camera_id}"
+        self.camera_id = camera_id
+        self.camera_index = camera_index
+        self.is_running = False
+
+    def start(self):
+        self.is_running = True
+        self.thread = threading.Thread(target=self._run)
+        self.thread.daemon = True
+        self.thread.start()
+        print(f"🚀 [Sender] {self.camera_id} 카메라 송신 시작 (Index: {self.camera_index})")
+
+    def _run(self):
+        # 카메라 연결 (일반 웹캠 기준)
+        cap = cv2.VideoCapture(self.camera_index)
+        
+        # 해상도 설정 (네트워크 부하를 줄이기 위해 640x480 권장)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+
+        while self.is_running:
+            ret, frame = cap.read()
+            if not ret:
+                print(f"⚠️ [Sender] {self.camera_id} 카메라 읽기 실패. 재시도 중...")
+                time.sleep(1)
+                cap.release()
+                cap = cv2.VideoCapture(self.camera_index)
+                continue
+
+            # 1. JPEG로 압축 (퀄리티 70 정도로 조절하여 속도 확보)
+            _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
+            
+            # 2. 백엔드로 POST 전송
+            try:
+                files = {'file': (f'{self.camera_id}.jpg', buffer.tobytes(), 'image/jpeg')}
+                response = requests.post(self.backend_url, files=files, timeout=0.1)
+                # 너무 빨리 보내면 백엔드가 힘들 수 있으니 약간의 대기 (약 15~20fps)
+                time.sleep(0.05)
+            except Exception as e:
+                print(f"❌ [Sender] 전송 에러: {e}")
+                time.sleep(1)
+
+        cap.release()
+
+    def stop(self):
+        self.is_running = False
+        if hasattr(self, 'thread'):
+            self.thread.join()
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Jabis Vision Sender")
+    parser.add_argument("--url", default="http://localhost:8000", help="Backend URL")
+    parser.add_argument("--id", required=True, choices=["top", "front", "arm-left", "arm-right"], help="Camera ID")
+    parser.add_argument("--idx", type=int, default=0, help="Camera Device Index")
+    
+    args = parser.parse_args()
+
+    sender = VisionSender(args.url, args.id, args.idx)
+    sender.start()
+
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("\n🛑 송신 중단")
+        sender.stop()

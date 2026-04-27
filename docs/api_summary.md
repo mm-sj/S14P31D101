@@ -32,9 +32,7 @@
 | `GET /api/history/export` | FE → BE | ✅ 완료 | `history.py` | 동작 이력을 CSV 파일로 내보내기 |
 | `POST /api/brain/switch` | FE → BE | 🚧 미구현 | `brain.py` (신규) | 로컬 ↔ 클라우드 엔진 전환 (현재는 로컬만 동작) |
 | `GET /api/vision/grasp-hint/{id}` | 2호기 → BE | 🚧 미구현 | `vision.py` (신규) | 물체를 잡기 위한 로봇팔의 접근 방향 및 그리퍼 너비 제공 |
-| `GET /api/camera/main` | 1호기 → BE → FE | 🚧 미구현 | `camera.py` (신규) | 메인 카메라 MJPEG 스트림 |
-| `GET /api/camera/wrist-left` | 1호기 → BE → FE | 🚧 미구현 | `camera.py` (신규) | 왼손목 카메라 MJPEG 스트림 |
-| `GET /api/camera/wrist-right` | 1호기 → BE → FE | 🚧 미구현 | `camera.py` (신규) | 오른손목 카메라 MJPEG 스트림 |
+| `GET /api/vision/stream/{id}` | 1호기/2호기 → BE → FE | ✅ 완료 | `vision.py` | MJPEG 4채널 실시간 스트리밍 (top/front/arm-left/arm-right) |
 | `WS /ws` | BE → FE | ✅ 완료 | `ws.py` | 실시간 인식 결과(비전, 관절 등)를 FE로 뿌려주는 파이프라인 |
 
 ---
