@@ -22,7 +22,7 @@ import logging
 
 import websockets
 from websockets.exceptions import ConnectionClosed
-
+from app.core.state_manager import state_manager
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -58,6 +58,7 @@ async def run_bridge():
             logger.info(f"[bridge] 2호기 연결 시도: {url}")
             async with websockets.connect(url) as ws:
                 logger.info("[bridge] 2호기 연결 성공 ✅")
+                state_manager.update_state({"connection": "connected", "real_connection": True})
                 async for raw in ws:
                     try:
                         msg = json.loads(raw)
@@ -69,7 +70,9 @@ async def run_bridge():
 
         except ConnectionClosed:
             logger.warning("[bridge] 2호기 연결 종료, 재접속 대기...")
+            state_manager.update_state({"connection": "disconnected", "real_connection": False})
         except Exception as e:
             logger.warning(f"[bridge] 연결 실패: {e}, 5초 후 재시도")
+            state_manager.update_state({"connection": "disconnected", "real_connection": False})
 
         await asyncio.sleep(5)  # 재접속 대기
