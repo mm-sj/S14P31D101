@@ -4,6 +4,7 @@ import { RobotTelemetry } from '@/components/dashboard/RobotTelemetry';
 import { SystemLog } from '@/components/dashboard/SystemLog';
 import { RobotTwin } from '@/components/dashboard/RobotTwin';
 import { DeskEnv } from '@/components/dashboard/DeskEnv';
+import { CameraStream } from '@/components/dashboard/CameraStream';
 
 export default function DashboardPage() {
   return (
@@ -47,19 +48,16 @@ export default function DashboardPage() {
 
       {/* ── Right: Cameras + Telemetry (전체 높이) ── */}
       <section className="w-[400px] shrink-0 flex flex-col gap-3 min-h-0 overflow-hidden">
-        {/* 메인 카메라 */}
-        <div className="flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 p-4 flex items-center justify-center overflow-hidden">
-          <span className="text-zinc-500">D456 메인 캠 / MJPEG Stream</span>
+        {/* 메인 카메라 (1호기 탑뷰 + 정면) */}
+        <div className="flex-[3] min-h-0 grid grid-cols-2 gap-3">
+          <CameraStream src="/api/vision/stream/top" label="Top View" />
+          <CameraStream src="/api/vision/stream/front" label="Front (D456)" />
         </div>
 
-        {/* 손목 카메라 */}
+        {/* 손목 카메라 (2호기 양팔) */}
         <div className="flex-[2] min-h-0 grid grid-cols-2 gap-3">
-          <div className="bg-zinc-900 rounded-xl border border-zinc-800 p-4 flex items-center justify-center overflow-hidden">
-            <span className="text-zinc-500 text-xs">Left Wrist Cam</span>
-          </div>
-          <div className="bg-zinc-900 rounded-xl border border-zinc-800 p-4 flex items-center justify-center overflow-hidden">
-            <span className="text-zinc-500 text-xs">Right Wrist Cam</span>
-          </div>
+          <CameraStream src="/api/vision/stream/arm-left" label="Left Wrist" />
+          <CameraStream src="/api/vision/stream/arm-right" label="Right Wrist" />
         </div>
 
         {/* 로봇 텔레메트리 (관절/모드/그립) */}

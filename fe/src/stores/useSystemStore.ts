@@ -14,12 +14,9 @@ const INITIAL_HEARTBEAT: HeartbeatInfo = {
 export const useSystemStore = create<SystemStoreState>()((set) => ({
   websocketConnected: false,
   heartbeat: INITIAL_HEARTBEAT,
-  eStopped: false,
 
   setWebsocketConnected: (connected: boolean) =>
     set({ websocketConnected: connected }),
 
   setHeartbeat: (heartbeat: HeartbeatInfo) => set({ heartbeat }),
-
-  setEStopped: (eStopped: boolean) => set({ eStopped }),
 }));

@@ -11,7 +11,6 @@
 import { useState, useCallback } from 'react';
 import { triggerEStop, resumeEStop } from '@/api/robot';
 import { useRobotStore } from '@/stores/useRobotStore';
-import { useSystemStore } from '@/stores/useSystemStore';
 
 /**
  * E-Stop 긴급 정지 버튼
@@ -29,8 +28,7 @@ import { useSystemStore } from '@/stores/useSystemStore';
 export function EStopButton() {
   // ── 정지 상태 구독 ──
   const eStopped = useRobotStore((s) => s.eStopped);
-  const setRobotEStopped = useRobotStore((s) => s.setEStopped);
-  const setSystemEStopped = useSystemStore((s) => s.setEStopped);
+  const setEStopped = useRobotStore((s) => s.setEStopped);
 
   // ── 로딩 상태 (버튼 연타 방지) ──
   const [isLoading, setIsLoading] = useState(false);
@@ -44,13 +42,11 @@ export function EStopButton() {
       if (eStopped) {
         // 현재 정지 상태 → 복귀 요청
         await resumeEStop();
-        setRobotEStopped(false);
-        setSystemEStopped(false);
+        setEStopped(false);
       } else {
         // 현재 작동 중 → 정지 요청
         await triggerEStop();
-        setRobotEStopped(true);
-        setSystemEStopped(true);
+        setEStopped(true);
       }
     } catch {
       // 에러는 apiClient 인터셉터가 토스트로 이미 처리함
@@ -58,7 +54,7 @@ export function EStopButton() {
     } finally {
       setIsLoading(false);
     }
-  }, [eStopped, isLoading, setRobotEStopped, setSystemEStopped]);
+  }, [eStopped, isLoading, setEStopped]);
 
   return (
     <button
