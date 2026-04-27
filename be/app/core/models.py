@@ -50,3 +50,14 @@ class History(SQLModel, table=True):
     error_code: Optional[int] = None
     error_message: Optional[str] = None
     task_id: Optional[str] = None
+
+class ObjectModePosition(SQLModel, table=True):
+    __tablename__ = "object_mode_positions"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    object_id: int = Field(foreign_key="objects.id")
+    mode: str  # e.g., "focus", "dinner", "movie", etc. (무한 확장 가능)
+    home_x: float
+    home_y: float
+    home_z: float
+    created_at: datetime = Field(default_factory=datetime.utcnow)

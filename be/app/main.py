@@ -4,6 +4,8 @@ from app.api.e_stop import router as e_stop_router
 from app.api.objects import router as objects_router
 from app.api.robot import router as robot_router
 from app.api.history import router as history_router
+from app.api.vision import router as vision_router
+from app.api.brain import router as brain_router
 from app.api import ws as ws_module
 from app.core.database import create_db
 
@@ -14,6 +16,8 @@ app.include_router(e_stop_router)
 app.include_router(objects_router)
 app.include_router(robot_router)
 app.include_router(history_router)
+app.include_router(vision_router)
+app.include_router(brain_router)
 app.include_router(ws_module.router)
 
 # 브릿지 + heartbeat 백그라운드 태스크 등록
