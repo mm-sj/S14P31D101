@@ -158,6 +158,13 @@ class VoicePipeline:
                 # STT 세션 active이면 오디오 공급.
                 # 단, 웨이크 감지된 청크는 "자비스" 꼬리가 섞이므로 건너뛴다.
                 if self._stt.is_active and not wake_this_chunk:
+                    # RESPONDING 상태(TTS 출력 중)면 echo 차단을 위해 STT feed 건너뜀
+                    if (
+                        self._state_machine is not None
+                        and self._state_machine.current == VoiceState.RESPONDING
+                    ):
+                        continue
+
                     if (
                         self._state_machine is not None
                         and self._state_machine.current == VoiceState.WAKE
