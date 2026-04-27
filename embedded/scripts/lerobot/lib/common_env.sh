@@ -94,7 +94,7 @@ zmq_var() {
     front:KIND) printf '%s' "realsense" ;;
     front:CAMERA_NAME) printf '%s' "${REALSENSE_ZMQ_CAMERA_NAME:-front}" ;;
     front:PORT) printf '%s' "${REALSENSE_ZMQ_PORT:-5555}" ;;
-    front:SERIAL) printf '%s' "${REALSENSE_SERIAL:-248622302354}" ;;
+    front:SERIAL) printf '%s' "${REALSENSE_SERIAL:-auto}" ;;
     front:WIDTH) printf '%s' "${REALSENSE_RELAY_WIDTH:-640}" ;;
     front:HEIGHT) printf '%s' "${REALSENSE_RELAY_HEIGHT:-480}" ;;
     front:FPS) printf '%s' "${REALSENSE_RELAY_FPS:-15}" ;;
@@ -111,6 +111,13 @@ zmq_var() {
     side:BACKEND) printf '%s' "${SIDE_RELAY_BACKEND:-200}" ;;
     side:FOURCC) printf '%s' "${SIDE_RELAY_FOURCC:-MJPG}" ;;
     side:PREVIEW) printf '%s' "true" ;;
+    *:WIDTH) printf '%s' "640" ;;
+    *:HEIGHT) printf '%s' "480" ;;
+    *:FPS) printf '%s' "30" ;;
+    *:JPEG_QUALITY) printf '%s' "80" ;;
+    *:BACKEND) printf '%s' "200" ;;
+    *:FOURCC) printf '%s' "MJPG" ;;
+    *:PREVIEW) printf '%s' "true" ;;
     *) return 1 ;;
   esac
 }
@@ -163,7 +170,7 @@ export_side_runtime_env() {
   value="$(side_var "$side" "ROBOT_CAMERAS" || true)"
   if [[ -n "$value" ]]; then
     export ROBOT_CAMERAS="$value"
-  elif [[ "$side" == "left" && -n "${ROBOT_CAMERAS:-}" ]]; then
+  elif [[ -n "${ROBOT_CAMERAS:-}" ]]; then
     export ROBOT_CAMERAS="${ROBOT_CAMERAS}"
   fi
 }

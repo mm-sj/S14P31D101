@@ -226,23 +226,23 @@ ARM_RIGHT_ROBOT_CAMERAS='...'
 
 ### teleop / 운영
 
-- `embedded/scripts/lerobot/run_teleop.sh`
-- `embedded/scripts/lerobot/run_teleop_left.sh`
-- `embedded/scripts/lerobot/run_teleop_right.sh`
-- `embedded/scripts/lerobot/release_all_torque.sh`
+- `embedded/scripts/lerobot/10_run_teleop.sh`
+- `embedded/scripts/lerobot/11_run_teleop_left.sh`
+- `embedded/scripts/lerobot/12_run_teleop_right.sh`
+- `embedded/scripts/lerobot/90_release_all_torque.sh`
 
 ### 점검
 
-- `embedded/scripts/lerobot/check_hw.sh`
+- `embedded/scripts/lerobot/00_check_hw.sh`
 - `embedded/scripts/lerobot/02_check_port_owner.sh`
 - `embedded/scripts/lerobot/04_check_motors.sh`
 - `embedded/scripts/lerobot/05_check_zmq_streams.sh`
 - `embedded/scripts/lerobot/06_check_teleop.sh`
-- `embedded/scripts/lerobot/check_gripper.sh`
+- `embedded/scripts/lerobot/01_check_gripper.sh`
 
 ### 캘리브레이션 / 그리퍼 설정
 
-- `embedded/scripts/lerobot/calibrate_pair.sh`
+- `embedded/scripts/lerobot/40_calibrate_side.sh`
 - `embedded/scripts/lerobot/calibration/internal/calibrate_arm.sh`
 - `embedded/scripts/lerobot/recovery/set_gripper_direction.sh`
 
@@ -295,7 +295,7 @@ ARM_RIGHT_ROBOT_CAMERAS='...'
 - side가 하나만 필요할 때도 `ARM_SIDES="left"`처럼 동작해야 함
 - `ARM_LEFT_ROBOT_CAMERAS`, `ARM_RIGHT_ROBOT_CAMERAS`로 카메라 설정도 같이 바꾸는 편이 좋음
 
-### 2. `run_teleop.sh`
+### 2. `10_run_teleop.sh`
 
 변경:
 
@@ -308,7 +308,7 @@ ARM_RIGHT_ROBOT_CAMERAS='...'
 
 - 다중 arm 동시 실행 구조는 유지 가능
 - 내부 루프만 숫자 기반에서 side 기반으로 바꾸면 됨
-- `run_teleop_left.sh`, `run_teleop_right.sh`는 side wrapper로 유지 가능
+- `11_run_teleop_left.sh`, `12_run_teleop_right.sh`는 side wrapper로 유지 가능
 
 ### 3. `04_check_motors.sh`
 
@@ -322,19 +322,19 @@ ARM_RIGHT_ROBOT_CAMERAS='...'
 - 인터랙티브 입력에 한해 `l/r/left/right` 모두 허용
 - side당 robot/follower가 모두 입력되었을 때만 완성으로 판정
 
-### 4. `calibrate_pair.sh`
+### 4. `40_calibrate_side.sh`
 
 변경:
 
-- 이름 자체를 `calibrate_side.sh`로 바꾸는 것이 더 적절
+- 이름 자체를 `40_calibrate_side.sh`로 바꾸는 것이 더 적절
 - 인자 `--pair` → `--side`
 - env 참조도 `ARM_LEFT_*`, `ARM_RIGHT_*`
 
 고려:
 
-- 초기에 호환성 유지가 필요하면 `calibrate_pair.sh`는 wrapper로 남기고 deprecated 메시지 출력
+- 번호 없는 `calibrate_pair.sh` 호환 wrapper는 남기지 않고 문서/호출부를 갱신
 
-### 5. `check_hw.sh`, `06_check_teleop.sh`, `check_gripper.sh`, `set_gripper_direction.sh`
+### 5. `00_check_hw.sh`, `checks/06_check_teleop.sh`, `01_check_gripper.sh`, `recovery/set_gripper_direction.sh`
 
 변경:
 
@@ -381,9 +381,9 @@ ARM_RIGHT_ROBOT_CAMERAS='...'
 - `prepare_bimanual_calibration_aliases.sh`, `prepare_side_named_calibrations.sh` 제거
 - `left_leader/right_leader`, `left_follower/right_follower` 제거
 - `teleop.env`, `teleop.env.example`를 `ARM_LEFT_*`, `ARM_RIGHT_*` 구조로 전환
-- `run_teleop.sh`, `check_hw.sh`, `04_check_motors.sh`, `05_check_zmq_streams.sh`, `06_check_teleop.sh`, `check_gripper.sh`, `set_gripper_direction.sh`, `release_all_torque.sh`를 side 기준으로 전환
-- `calibrate_pair.sh`를 `calibrate_side.sh`로 전환하고, 필요 시 구 wrapper를 deprecated로 유지
-- `run_teleop_left.sh`, `run_teleop_right.sh` 내부를 `ARM_SIDE` 기준으로 변경
+- `10_run_teleop.sh`, `00_check_hw.sh`, `checks/04_check_motors.sh`, `checks/05_check_zmq_streams.sh`, `checks/06_check_teleop.sh`, `01_check_gripper.sh`, `recovery/set_gripper_direction.sh`, `90_release_all_torque.sh`를 side 기준으로 전환
+- `calibrate_pair.sh`를 `40_calibrate_side.sh`로 전환하고, 번호 없는 wrapper는 제거
+- `11_run_teleop_left.sh`, `12_run_teleop_right.sh` 내부를 `ARM_SIDE` 기준으로 변경
 - 하드웨어 smoke test 수행
 
 비고:
@@ -411,7 +411,7 @@ ARM_RIGHT_ROBOT_CAMERAS='...'
 작업:
 
 - `scripts/lerobot` 하위 디렉터리 분리
-- top-level 사용자 진입점은 wrapper로 유지
+- top-level 사용자 진입점은 번호가 붙은 canonical entrypoint로 유지
 
 ---
 
@@ -436,8 +436,8 @@ embedded/scripts/lerobot/
     04_check_motors.sh
     05_check_zmq_streams.sh
     06_check_teleop.sh
-    check_hw.sh
-    check_gripper.sh
+    00_check_hw.sh
+    01_check_gripper.sh
     check_motor_error.sh
   calibrate/
     calibrate_arm.sh
@@ -456,14 +456,14 @@ embedded/scripts/lerobot/
     run_side_relay.sh
     wait_for_zmq_stream.py
   teleop/
-    run_teleop.sh
-    run_teleop_left.sh
-    run_teleop_right.sh
+    10_run_teleop.sh
+    11_run_teleop_left.sh
+    12_run_teleop_right.sh
     teleoperate_with_zmq.py
-    release_all_torque.sh
-    replay_pen.sh
-    record_pen.sh
-    record_with_preview.sh
+    90_release_all_torque.sh
+    31_replay_pen.sh
+    20_record_pen.sh
+    21_record_with_preview.sh
   recovery/
     check_gripper.py
     check_motor_error.py
@@ -477,23 +477,23 @@ embedded/scripts/lerobot/
     set_gripper_direction.sh
     set_gripper_drive_mode.py
   train/
-    train_pen.sh
+    30_train_pen.sh
 ```
 
 ### 실제 적용 원칙
 
-1차 정리에서는 완전 이동보다 아래 방식이 더 안전합니다.
+현재 정리 기준은 아래 방식입니다.
 
-- 사용자가 직접 치는 entrypoint shell은 top-level에 유지
+- 사용자가 직접 치는 entrypoint shell은 번호가 붙은 top-level 파일로 유지
 - 내부 helper `.py`와 덜 자주 쓰는 도구부터 하위 디렉터리로 이동
-- top-level shell은 새 경로를 호출하는 wrapper로 유지
+- 번호 없는 top-level 호환 wrapper는 남기지 않고 문서/호출부를 canonical entrypoint로 갱신
 
 예:
 
-- `scripts/lerobot/check_hw.sh`는 계속 유지
-- 실제 세부 체크 스크립트는 `scripts/lerobot/check/`로 이동 가능
+- `scripts/lerobot/00_check_hw.sh`는 top-level entrypoint로 유지
+- 실제 세부 체크 스크립트는 `scripts/lerobot/checks/`에 둠
 
-이렇게 하면 문서/팀 습관을 한 번에 깨지 않으면서 구조를 개선할 수 있습니다.
+이렇게 하면 사람이 실행하는 파일은 기억하기 쉽고, 내부 구현은 하위 디렉터리에서 관리할 수 있습니다.
 
 ---
 
@@ -503,20 +503,20 @@ embedded/scripts/lerobot/
 
 - canonical calibration 복사 생성
 - `teleop.env(.example)` naming
-- `run_teleop.sh`
+- `10_run_teleop.sh`
 - `04_check_motors.sh`
 - `06_check_teleop.sh`
-- `check_hw.sh`
-- `check_gripper.sh`
+- `00_check_hw.sh`
+- `01_check_gripper.sh`
 - `set_gripper_direction.sh`
 - canonical calibration naming
 
 ### 우선순위 B. 함께 바꾸면 좋은 것
 
-- `run_teleop_left.sh`, `run_teleop_right.sh`
-- `release_all_torque.sh`
-- `05_check_zmq_streams.sh`
-- `02_check_port_owner.sh`
+- `11_run_teleop_left.sh`, `12_run_teleop_right.sh`
+- `90_release_all_torque.sh`
+- `checks/05_check_zmq_streams.sh`
+- `checks/02_check_port_owner.sh`
 
 ### 우선순위 C. 후속 정리
 

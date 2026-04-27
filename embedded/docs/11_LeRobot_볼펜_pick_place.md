@@ -1,26 +1,24 @@
 # 11. LeRobot 볼펜 Pick-and-Place
 
-이 문서는 단일 암 SO-101 기준으로 `pick_and_place_pen` 데이터를 수집하고,
-기록된 episode를 재생 확인하는 최소 절차를 정리합니다.
+이 문서는 SO-101 기준으로 `pick_and_place_pen` 데이터를 수집하고,
+기록된 episode를 inspect/replay/train smoke 확인하는 최소 절차를 정리합니다.
 
 현재 운영 naming은 `left/right` 기준입니다. 단일 암만 쓸 때도 `teleop.env` 에서
 한쪽 side만 활성화해서 사용합니다.
 
-이번 단계 목표는 학습 전체가 아니라 아래 두 가지입니다.
+권장 순서는 아래입니다.
 
-1. `lerobot-record` 로 1개 이상 episode 기록
-2. `lerobot-replay` 로 방금 기록한 episode 재생 확인
-
-추가로 학습을 바로 이어서 하고 싶다면 아래 스크립트를 씁니다.
-
-```bash
-./scripts/lerobot/30_train_pen.sh
-```
+1. `10_run_teleop.sh` 로 record OFF 동선 연습
+2. `20_record_pen.sh` 로 짧은 1 episode record
+3. `22_inspect_dataset.sh` 로 feature key/shape 확인
+4. `31_replay_pen.sh` 로 방금 기록한 episode 재생 확인
+5. 본격 record
+6. `30_train_pen.sh` 로 smoke train 후 실제 train
 
 ## 1. 전제
 
-- 리더암 1대, 팔로워암 1대
-- USB 카메라 2대
+- 리더암/팔로워암 캘리브레이션 완료
+- `front`, `wrist_left`, `wrist_right` ZMQ 카메라 확인 완료
 - 기존 teleoperation 성공 상태
 - `./scripts/bootstrap.sh` 완료
 - `./scripts/install_ros2_humble.sh` 완료
@@ -49,36 +47,35 @@ teleop 자체가 아직 안 됐다면 먼저 [10_LeRobot_브링업.md](/home/gun
 
 ## 3. 카메라 구성
 
-이번 테스트 환경은 손목캠이 아니라 USB 카메라 2대를 씬 카메라처럼 씁니다.
+이번 테스트 환경은 ZMQ relay 뒤에 카메라 3대를 붙입니다.
 
 - `front`
-  - 책상 위 볼펜과 팔 전체가 보이는 각도
-- `side`
-  - 그리퍼 근처 접근이 보이는 측면 각도
+  - 책상 위 볼펜과 팔 전체가 보이는 RealSense 정면/탑뷰
+- `wrist_left`
+  - 왼쪽 그리퍼 시점
+- `wrist_right`
+  - 오른쪽 그리퍼 시점
 
-같은 카메라를 **record와 미리보기에서 동시에** 써야 하면, RealSense는 relay가 필요합니다. 기본 RealSense SDK 장치는 exclusive lock 이라 `lerobot-record` 와 별도 viewer 가 같은 장치를 동시에 직접 열 수 없습니다.
+같은 카메라를 **record와 미리보기에서 동시에** 써야 하므로 ZMQ relay를 사용합니다. `lerobot-record` 는 ZMQ consumer만 열고, 실제 카메라 장치는 relay 프로세스가 유일하게 엽니다.
 
 처음에는 아래 조건으로 고정합니다.
 
 - 해상도: `640x480`
-- FPS: `30`
-- 카메라 2대 모두 OpenCV 카메라
+- FPS: `front=15`, `wrist_left/right=30`
+- 손목 UVC 2대는 같은 serial 로 잡힐 수 있으므로 사람이 화면을 보고 좌우를 확인
 
-`teleop.env` 에는 예를 들어 이렇게 넣습니다.
+좌우 확인은 아래로 진행합니다.
 
-```dotenv
-ROBOT_CAMERAS='{ front: {type: opencv, index_or_path: 0, width: 640, height: 480, fps: 30}, side: {type: opencv, index_or_path: 2, width: 640, height: 480, fps: 30}}'
+```bash
+./scripts/lerobot/diagnostics/identify_wrist_cameras.sh --write-env
 ```
 
 주의:
 
-- `0`, `2`는 예시입니다.
-- 실제 카메라 번호는 장비마다 다를 수 있습니다.
+- `wrist_left/right`가 바뀐 채 record하면 해당 데이터는 폐기 대상입니다.
+- 카메라 USB 위치를 바꾸거나 재연결 순서가 바뀌면 record 전에 다시 확인하세요.
 - `teleop.env` 는 bash가 읽기 때문에 `ROBOT_CAMERAS` 값 전체를 작은따옴표로 감싸야 합니다.
-- 가장 쉬운 확인 방법은 카메라 2대를 모두 연결한 뒤 `./scripts/lerobot/00_check_hw.sh` 를 실행하고,
-  카메라 하나를 잠깐 분리한 뒤 다시 `./scripts/lerobot/00_check_hw.sh` 를 실행해서
-  사라진 `/dev/video*` 가 어떤 카메라인지 확인하는 것입니다.
-- 필요하면 `uv run lerobot-find-cameras opencv` 로 한 번 더 확인합니다.
+- 가장 쉬운 전체 확인 방법은 카메라를 모두 연결한 뒤 `./scripts/lerobot/00_check_hw.sh` 를 실행하는 것입니다.
 
 ## 4. 설정 파일 준비
 
@@ -132,7 +129,7 @@ EPISODE_TIME_S=30
 RESET_TIME_S=8
 DATASET_ROOT=
 PUSH_TO_HUB=false
-CAMERA_MODE=front_side
+CAMERA_MODE=front_wrist_left_wrist_right
 ```
 
 의미:
@@ -152,40 +149,40 @@ CAMERA_MODE=front_side
 
 ```bash
 ./scripts/lerobot/relay/run_zmq_relay.sh front
-./scripts/lerobot/relay/run_zmq_relay.sh side
-./scripts/lerobot/relay/run_zmq_relay.sh wrist
+./scripts/lerobot/relay/run_zmq_relay.sh wrist_left
+./scripts/lerobot/relay/run_zmq_relay.sh wrist_right
 ```
 
 2. 별도 미리보기 창 실행
 
 ```bash
 ./scripts/lerobot/diagnostics/preview_camera.sh front
-./scripts/lerobot/diagnostics/preview_camera.sh side
-./scripts/lerobot/diagnostics/preview_camera.sh wrist
+./scripts/lerobot/diagnostics/preview_camera.sh wrist_left
+./scripts/lerobot/diagnostics/preview_camera.sh wrist_right
 ```
 
 3. `teleop.env` 에 `ZMQ_CAMERA_KEYS` 와 카메라별 `ZMQ_<KEY>_*` 값을 설정하고,
    `ROBOT_CAMERAS` 또는 `ARM_<SIDE>_ROBOT_CAMERAS` 를 ZMQ consumer 기준으로 설정
 
 ```dotenv
-ZMQ_CAMERA_KEYS="front side wrist"
+ZMQ_CAMERA_KEYS="front wrist_left wrist_right"
 
 ZMQ_FRONT_KIND=realsense
 ZMQ_FRONT_CAMERA_NAME=front
 ZMQ_FRONT_PORT=5555
-ZMQ_FRONT_SERIAL=248622302354
+ZMQ_FRONT_SERIAL=auto
 
-ZMQ_SIDE_KIND=opencv
-ZMQ_SIDE_CAMERA_NAME=side
-ZMQ_SIDE_PORT=5556
-ZMQ_SIDE_DEVICE=/dev/video0
+ZMQ_WRIST_LEFT_KIND=opencv
+ZMQ_WRIST_LEFT_CAMERA_NAME=wrist_left
+ZMQ_WRIST_LEFT_PORT=5556
+ZMQ_WRIST_LEFT_DEVICE=/dev/v4l/by-path/...-video-index0
 
-ZMQ_WRIST_KIND=opencv
-ZMQ_WRIST_CAMERA_NAME=wrist
-ZMQ_WRIST_PORT=5557
-ZMQ_WRIST_DEVICE=/dev/video2
+ZMQ_WRIST_RIGHT_KIND=opencv
+ZMQ_WRIST_RIGHT_CAMERA_NAME=wrist_right
+ZMQ_WRIST_RIGHT_PORT=5557
+ZMQ_WRIST_RIGHT_DEVICE=/dev/v4l/by-path/...-video-index0
 
-ARM_LEFT_ROBOT_CAMERAS='{ front: {type: zmq, server_address: "127.0.0.1", port: 5555, camera_name: "front", width: 640, height: 480, fps: 15}, side: {type: zmq, server_address: "127.0.0.1", port: 5556, camera_name: "side", width: 640, height: 480, fps: 30}, wrist: {type: zmq, server_address: "127.0.0.1", port: 5557, camera_name: "wrist", width: 640, height: 480, fps: 30}}'
+ROBOT_CAMERAS='{ front: {type: zmq, server_address: "127.0.0.1", port: 5555, camera_name: "front", width: 640, height: 480, fps: 15}, wrist_left: {type: zmq, server_address: "127.0.0.1", port: 5556, camera_name: "wrist_left", width: 640, height: 480, fps: 30}, wrist_right: {type: zmq, server_address: "127.0.0.1", port: 5557, camera_name: "wrist_right", width: 640, height: 480, fps: 30}}'
 ```
 
 이 구조에서는:
@@ -194,7 +191,7 @@ ARM_LEFT_ROBOT_CAMERAS='{ front: {type: zmq, server_address: "127.0.0.1", port: 
 - `diagnostics/preview_camera.sh <camera_key>` 는 같은 ZMQ 스트림을 구독해서 보여줍니다.
 - `20_record_pen.sh` / `10_run_teleop.sh` / `checks/05_check_zmq_streams.sh` 도 같은 ZMQ 스트림을 camera input 으로 사용합니다.
 
-즉 사람과 LeRobot 이 같은 `front/side/wrist` 영상을 보게 됩니다.
+즉 사람과 LeRobot 이 같은 `front/wrist_left/wrist_right` 영상을 보게 됩니다.
 
 매번 relay 와 preview 를 따로 올리기 불편하면 아래 래퍼를 써도 됩니다.
 
@@ -202,13 +199,50 @@ ARM_LEFT_ROBOT_CAMERAS='{ front: {type: zmq, server_address: "127.0.0.1", port: 
 ./scripts/lerobot/21_record_with_preview.sh
 ```
 
-- 내부적으로 `relay/run_realsense_relay.sh` -> `diagnostics/preview_front.sh` -> `20_record_pen.sh` 순서로 자동 실행합니다.
+- 내부적으로 `relay/run_zmq_relay.sh <camera_key>` 와 `diagnostics/preview_camera.sh <camera_key>` 를 필요한 카메라 수만큼 실행한 뒤 `20_record_pen.sh` 를 실행합니다.
 - 종료하면 preview 와 relay 도 같이 정리합니다.
 - preview 없이 기록만 하고 싶으면:
 
 ```bash
 START_PREVIEW=false ./scripts/lerobot/21_record_with_preview.sh
 ```
+
+teleop 자체만 빠르게 확인할 때는 카메라를 붙이지 않습니다.
+
+```bash
+ARM_SIDE=right ./scripts/lerobot/10_run_teleop.sh
+```
+
+teleop 동작과 카메라 preview를 같이 확인할 때만 아래를 씁니다.
+
+```bash
+ARM_SIDE=right ./scripts/lerobot/15_run_teleop_with_cameras.sh
+```
+
+### 4-4. 그리퍼 보호 설정
+
+3D 프린팅 그리퍼는 너무 강하게 쥐면 부품이 깨질 수 있으므로, teleop/record 모두 공통으로 gripper torque limit을 적용합니다.
+
+```dotenv
+SO101_GRIPPER_GUARD_ENABLE=true
+SO101_GRIPPER_TORQUE_LIMIT_ENABLE=true
+SO101_GRIPPER_TORQUE_LIMIT=300
+SO101_GRIPPER_TORQUE_LIMIT_REQUIRED=true
+SO101_GRIPPER_CLOSE_DIRECTION=increase
+SO101_GRIPPER_LOAD_GUARD_ENABLE=false
+SO101_GRIPPER_GUARD_LOAD_PCT=30
+SO101_GRIPPER_GUARD_DEADBAND=0.5
+# SO101_GRIPPER_MAX_CLOSE_POSITION=70
+```
+
+- `SO101_GRIPPER_TORQUE_LIMIT`: gripper 모터의 SRAM `Torque_Limit` 값. `300`은 1000 기준 약 30% 상한입니다.
+- `SO101_GRIPPER_TORQUE_LIMIT_REQUIRED`: torque limit 적용/read-back 실패 시 실행을 중단합니다.
+- `SO101_GRIPPER_LOAD_GUARD_ENABLE`: true면 load가 임계값 이상일 때 더 닫는 방향 명령을 차단하는 보조 안전장치를 켭니다.
+- `SO101_GRIPPER_GUARD_LOAD_PCT`: load guard를 켰을 때 사용하는 임계값입니다.
+- `SO101_GRIPPER_CLOSE_DIRECTION`: gripper 값이 커질수록 닫히면 `increase`, 작아질수록 닫히면 `decrease`
+- `SO101_GRIPPER_MAX_CLOSE_POSITION`: 필요할 때만 쓰는 절대 닫힘 위치 제한
+
+기본 설정은 gripper 위치 명령을 막지 않고, 모터 출력 토크 상한만 낮춥니다. `SO101_GRIPPER_LOAD_GUARD_ENABLE=true`를 켠 경우에도 여는 방향 명령은 막지 않습니다.
 
 ## 5. 성공 기준
 
@@ -237,10 +271,16 @@ START_PREVIEW=false ./scripts/lerobot/21_record_with_preview.sh
 기록 중에는:
 
 - 리더암으로 팔로워암을 조작
-- `front`, `side` 카메라 영상이 observation으로 저장
+- `front`, `wrist_left`, `wrist_right` 카메라 영상이 observation으로 저장
 - timestep마다 state/action이 같이 저장
 
-처음에는 `NUM_EPISODES=1` 로 바꿔서 1개만 시험 기록하는 걸 권장합니다.
+처음에는 env 파일을 직접 고치지 말고 smoke 옵션으로 1개만 시험 기록하는 걸 권장합니다.
+
+```bash
+RECORD_SMOKE=true ARM_SIDE=right ./scripts/lerobot/20_record_pen.sh
+```
+
+기본 smoke 값은 `1 episode / 15s / reset 5s / push off` 입니다.
 
 ### 6-1. 기록 중 키보드 조작
 
@@ -383,7 +423,23 @@ RESUME=true ./scripts/lerobot/20_record_pen.sh
   - robot 구성
   - `fps`
 
-## 7. 재생 확인
+## 7. Dataset feature 확인
+
+짧은 record 1개가 끝나면 replay 전에 먼저 dataset feature를 확인합니다.
+
+```bash
+./scripts/lerobot/22_inspect_dataset.sh
+```
+
+확인할 것:
+
+- `camera features`에 `observation.images.front`, `observation.images.wrist_left`, `observation.images.wrist_right`가 있는지
+- `action`과 `observation.state` shape/names가 비어 있지 않은지
+- `total_episodes`가 1 이상인지
+
+여기서 camera key가 빠지면 record를 더 진행하지 말고 ZMQ/`teleop.env`부터 다시 확인합니다.
+
+## 8. 재생 확인
 
 episode 0 재생:
 
@@ -403,7 +459,18 @@ episode 0 재생:
 - 펜이 실제로 목표 위치로 갔는지
 - 실패 episode를 버릴지 판단 가능한지
 
-## 8. 이번 브랜치의 DoD
+## 9. Smoke train
+
+record/replay가 정상일 때만 학습 파이프라인을 짧게 확인합니다.
+
+```bash
+TRAIN_SMOKE=true ./scripts/lerobot/30_train_pen.sh
+```
+
+기본 smoke 값은 `100 steps / batch 1 / workers 0 / hub, wandb off` 입니다.
+여기서 dataset load, forward/backward, checkpoint 저장 흐름이 통과하면 실제 `TRAIN_STEPS`로 학습합니다.
+
+## 10. 이번 브랜치의 DoD
 
 이번 브랜치 완료 기준은 아래입니다.
 
@@ -412,7 +479,7 @@ episode 0 재생:
 3. `record.env.example` 추가
 4. `teleop.env.example` 카메라 예시 보강
 5. 문서 추가
-6. 가능한 경우 실제 1 episode 기록 및 재생 확인
+6. 가능한 경우 실제 1 episode 기록, dataset inspect, replay, smoke train 확인
 
 실제 하드웨어 사정 때문에 6번이 당장 어렵다면,
 이번 브랜치는 문서/스크립트/설정 확정까지로 두고

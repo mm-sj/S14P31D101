@@ -2,43 +2,43 @@
     "shoulder_pan": {
         "id": 1,
         "drive_mode": 0,
-        "homing_offset": -689,
-        "range_min": 804,
-        "range_max": 3459
+        "homing_offset": -617,
+        "range_min": 726,
+        "range_max": 3398
     },
     "shoulder_lift": {
         "id": 2,
         "drive_mode": 0,
-        "homing_offset": -1673,
-        "range_min": 909,
-        "range_max": 3282
+        "homing_offset": -1582,
+        "range_min": 824,
+        "range_max": 3190
     },
     "elbow_flex": {
         "id": 3,
         "drive_mode": 0,
-        "homing_offset": 1382,
-        "range_min": 1171,
-        "range_max": 3115
+        "homing_offset": 1373,
+        "range_min": 905,
+        "range_max": 3147
     },
     "wrist_flex": {
         "id": 4,
         "drive_mode": 0,
-        "homing_offset": 1747,
-        "range_min": 897,
-        "range_max": 3217
+        "homing_offset": 1801,
+        "range_min": 839,
+        "range_max": 3179
     },
     "wrist_roll": {
         "id": 5,
         "drive_mode": 0,
-        "homing_offset": -1996,
+        "homing_offset": 1926,
         "range_min": 0,
         "range_max": 4095
     },
     "gripper": {
         "id": 6,
         "drive_mode": 1,
-        "homing_offset": -1035,
-        "range_min": 2046,
-        "range_max": 3593
+        "homing_offset": -529,
+        "range_min": 1668,
+        "range_max": 3100
     }
 }

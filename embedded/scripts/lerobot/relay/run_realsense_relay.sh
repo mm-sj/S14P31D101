@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$ROOT_DIR"
 
-SERIAL="${1:-248622302354}"
+SERIAL="${1:-${REALSENSE_SERIAL:-auto}}"
 PORT="${2:-5555}"
 CAMERA_NAME="${3:-front}"
 WIDTH="${REALSENSE_RELAY_WIDTH:-640}"
