@@ -27,9 +27,22 @@ def encode_image(image: np.ndarray, quality: int = 80) -> str:
     return base64.b64encode(buffer).decode("utf-8")
 
 
+def connected_realsense_serials() -> list[str]:
+    context = rs.context()
+    serials: list[str] = []
+    for device in context.query_devices():
+        with contextlib.suppress(Exception):
+            serials.append(device.get_info(rs.camera_info.serial_number))
+    return serials
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--serial", required=True, help="RealSense serial number")
+    parser.add_argument(
+        "--serial",
+        default="auto",
+        help="RealSense serial number. 'auto'면 사용 가능한 장치를 SDK가 자동 선택합니다.",
+    )
     parser.add_argument("--camera-name", default="front", help="ZMQ camera name key")
     parser.add_argument("--port", type=int, default=5555, help="ZMQ PUB port")
     parser.add_argument("--width", type=int, default=640)
@@ -40,7 +53,17 @@ def main() -> int:
 
     pipeline = rs.pipeline()
     config = rs.config()
-    config.enable_device(args.serial)
+    serial = args.serial.strip()
+    serials = connected_realsense_serials()
+    if serial.lower() not in {"", "auto"}:
+        if serials and serial not in serials:
+            raise RuntimeError(f"RealSense serial {serial} not found. connected={serials}")
+        config.enable_device(serial)
+    else:
+        serial = "auto"
+        if not serials:
+            raise RuntimeError("No RealSense device connected")
+        logger.info("RealSense auto mode. connected serials=%s", serials)
     # bgr8 keeps OpenCV/JPEG handling simple and matches current ZMQ image_server behavior.
     config.enable_stream(rs.stream.color, args.width, args.height, rs.format.bgr8, args.fps)
 
@@ -54,7 +77,7 @@ def main() -> int:
 
     logger.info(
         "Starting RealSense relay serial=%s camera=%s port=%s %sx%s@%s",
-        args.serial,
+        serial,
         args.camera_name,
         args.port,
         args.width,
@@ -63,7 +86,10 @@ def main() -> int:
     )
 
     try:
-        pipeline.start(config)
+        profile = pipeline.start(config)
+        with contextlib.suppress(Exception):
+            selected_serial = profile.get_device().get_info(rs.camera_info.serial_number)
+            logger.info("RealSense relay selected serial=%s", selected_serial)
         while True:
             t0 = time.time()
             frames = pipeline.wait_for_frames()

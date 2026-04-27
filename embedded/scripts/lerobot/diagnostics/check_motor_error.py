@@ -73,6 +73,8 @@ def main() -> int:
             "Torque_Enable",
             "Operating_Mode",
             "Goal_Position",
+            "Torque_Limit",
+            "Max_Torque_Limit",
         ]
         values: dict[str, int | None] = {}
         for reg in regs:
@@ -121,9 +123,9 @@ def main() -> int:
 
         load = values.get("Present_Load")
         if load is not None:
-            sign = "(역방향)" if load & 0x400 else "(정방향)"
-            mag = load & 0x3FF
-            pct = mag / 1023 * 100
+            sign = "(역방향)" if load < 0 else "(정방향)"
+            mag = abs(load)
+            pct = mag / 10.0
             print(f"  [info]  Present_Load = {load}  → 약 {pct:.0f}% {sign}")
             if pct > 80:
                 print("          → 부하 매우 높음. 기구 jam 또는 dead-center 의심.")

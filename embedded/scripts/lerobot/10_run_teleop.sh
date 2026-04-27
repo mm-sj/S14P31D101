@@ -30,6 +30,7 @@ export HF_LEROBOT_CALIBRATION="${HF_LEROBOT_CALIBRATION:-$DEFAULT_CALIBRATION_DI
 ZMQ_WAIT_TIMEOUT_S="${ZMQ_WAIT_TIMEOUT_S:-8}"
 AUTO_START_ZMQ_RELAYS="${AUTO_START_ZMQ_RELAYS:-true}"
 START_PREVIEW="${START_PREVIEW:-true}"
+TELEOP_ENABLE_CAMERAS="${TELEOP_ENABLE_CAMERAS:-false}"
 ARM_SIDE="${ARM_SIDE:-}"
 TELEOP_AUTO_RELEASE_TORQUE_ON_EXIT="${TELEOP_AUTO_RELEASE_TORQUE_ON_EXIT:-true}"
 
@@ -167,23 +168,27 @@ else
 fi
 
 ALL_CAMERA_CONFIGS=""
-for side in "${SELECTED_SIDES[@]}"; do
-  side_cameras="$(side_var "$side" "ROBOT_CAMERAS" || true)"
-  if [[ -z "$side_cameras" && "$side" == "left" ]]; then
-    side_cameras="${ROBOT_CAMERAS:-}"
-  fi
-  [[ -n "$side_cameras" ]] && ALL_CAMERA_CONFIGS+="$side_cameras "
-done
-
-if [[ "$ALL_CAMERA_CONFIGS" == *"type: zmq"* ]]; then
-  echo "[info] ZMQ 카메라 스트림 준비 대기 중..."
-  while IFS= read -r camera_key; do
-    [[ -n "$camera_key" ]] || continue
-    if camera_enabled "$camera_key" "$ALL_CAMERA_CONFIGS"; then
-      ensure_relay_stream "$camera_key"
-      start_preview_if_needed "$camera_key"
+if [[ "$TELEOP_ENABLE_CAMERAS" == "true" ]]; then
+  for side in "${SELECTED_SIDES[@]}"; do
+    side_cameras="$(side_var "$side" "ROBOT_CAMERAS" || true)"
+    if [[ -z "$side_cameras" ]]; then
+      side_cameras="${ROBOT_CAMERAS:-}"
     fi
-  done < <(zmq_camera_keys)
+    [[ -n "$side_cameras" ]] && ALL_CAMERA_CONFIGS+="$side_cameras "
+  done
+
+  if [[ "$ALL_CAMERA_CONFIGS" == *"type: zmq"* ]]; then
+    echo "[info] ZMQ 카메라 스트림 준비 대기 중..."
+    while IFS= read -r camera_key; do
+      [[ -n "$camera_key" ]] || continue
+      if camera_enabled "$camera_key" "$ALL_CAMERA_CONFIGS"; then
+        ensure_relay_stream "$camera_key"
+        start_preview_if_needed "$camera_key"
+      fi
+    done < <(zmq_camera_keys)
+  fi
+else
+  echo "[info] 빠른 teleop 모드: 카메라를 연결하지 않습니다. 카메라 포함 확인은 15_run_teleop_with_cameras.sh 를 사용하세요."
 fi
 
 if [[ "${#SELECTED_SIDES[@]}" -gt 1 && "${DISPLAY_DATA:-false}" == "true" ]]; then
@@ -209,7 +214,12 @@ run_side() {
     teleop_type="${teleop_type:-so101_leader}"
     robot_id="${robot_id:-${side}}"
     teleop_id="${teleop_id:-leader_${side}}"
-    [[ -z "$robot_cameras" && "$side" == "left" ]] && robot_cameras="${ROBOT_CAMERAS:-}"
+    if [[ "$TELEOP_ENABLE_CAMERAS" == "true" && -z "$robot_cameras" ]]; then
+      robot_cameras="${ROBOT_CAMERAS:-}"
+    fi
+    if [[ "$TELEOP_ENABLE_CAMERAS" != "true" ]]; then
+      robot_cameras=""
+    fi
     [[ -z "$max_relative_target" ]] && max_relative_target="${MAX_RELATIVE_TARGET:-}"
   else
     robot_type="${ROBOT_TYPE}"
@@ -218,7 +228,11 @@ run_side() {
     teleop_port="${TELEOP_PORT}"
     robot_id="${ROBOT_ID}"
     teleop_id="${TELEOP_ID}"
-    robot_cameras="${ROBOT_CAMERAS:-}"
+    if [[ "$TELEOP_ENABLE_CAMERAS" == "true" ]]; then
+      robot_cameras="${ROBOT_CAMERAS:-}"
+    else
+      robot_cameras=""
+    fi
     max_relative_target="${MAX_RELATIVE_TARGET:-}"
   fi
 
