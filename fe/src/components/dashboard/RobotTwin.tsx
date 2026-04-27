@@ -8,7 +8,20 @@
 import { useEffect, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useRobotStore } from '@/stores/useRobotStore';
-import URDFLoader from 'urdf-loader';
+import URDFLoader, { URDFRobot } from 'urdf-loader';
+import { Mesh, Object3D } from 'three';
+
+interface LutJointAngles {
+  left_proximal: number;
+  left_distal: number;
+  right_proximal: number;
+  right_distal: number;
+}
+
+interface LutEntry {
+  motor_deg: number;
+  joint_angles: LutJointAngles;
+}
 
 interface RobotTwinProps {
   /** 어느 쪽 팔 상태를 연동할지 ('left' | 'right') */
@@ -19,11 +32,11 @@ interface RobotTwinProps {
   rotation?: [number, number, number];
 }
 
-let lutCache: any = null;
+let lutCache: LutEntry[] | null = null;
 let lutFetchPromise: Promise<void> | null = null;
 
 export function RobotTwin({ side, position, rotation }: RobotTwinProps) {
-  const [robot, setRobot] = useState<any>(null);
+  const [robot, setRobot] = useState<URDFRobot | null>(null);
 
   useEffect(() => {
     // 1. LUT(룩업 테이블) 최초 한 번 로드
@@ -36,9 +49,9 @@ export function RobotTwin({ side, position, rotation }: RobotTwinProps) {
 
     // 2. URDF 로드
     const loader = new URDFLoader();
-    loader.load('/models/robot/so101_pincopen_gripper.urdf', (r: any) => {
-      r.traverse((c: any) => {
-        if (c.isMesh) {
+    loader.load('/models/robot/so101_pincopen_gripper.urdf', (r: URDFRobot) => {
+      r.traverse((c: Object3D) => {
+        if (c instanceof Mesh) {
           c.castShadow = true;
           c.receiveShadow = true;
         }

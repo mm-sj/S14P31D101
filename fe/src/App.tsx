@@ -7,23 +7,20 @@ import { MockSimulator } from '@/components/common/MockSimulator';
 import { ActionApproval } from '@/components/dashboard/ActionApproval';
 import { getRobotState } from '@/api/robot';
 import { useRobotStore } from '@/stores/useRobotStore';
-import { useSystemStore } from '@/stores/useSystemStore';
 
 function App() {
   useJabisWebSocket();
 
   const setMode = useRobotStore((s) => s.setMode);
   const setJointState = useRobotStore((s) => s.setJointState);
-  const setRobotEStopped = useRobotStore((s) => s.setEStopped);
-  const setSystemEStopped = useSystemStore((s) => s.setEStopped);
+  const setEStopped = useRobotStore((s) => s.setEStopped);
 
   useEffect(() => {
     getRobotState()
       .then((state) => {
         setMode(state.mode);
         setJointState(state.jointState);
-        setRobotEStopped(state.eStopped);
-        setSystemEStopped(state.eStopped);
+        setEStopped(state.eStopped);
       })
       .catch(() => {});
   }, []);

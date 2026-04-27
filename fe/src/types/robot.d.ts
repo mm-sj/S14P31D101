@@ -167,9 +167,7 @@ export interface PerceptionStoreState {
 export interface SystemStoreState {
   websocketConnected: boolean;
   heartbeat: HeartbeatInfo;
-  eStopped: boolean;
 
   setWebsocketConnected: (connected: boolean) => void;
   setHeartbeat: (heartbeat: HeartbeatInfo) => void;
-  setEStopped: (eStopped: boolean) => void;
 }

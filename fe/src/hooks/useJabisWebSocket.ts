@@ -94,11 +94,10 @@ export function useJabisWebSocket() {
   // ── 스토어 액션 가져오기 ──
   const setWsConnected = useSystemStore((s) => s.setWebsocketConnected);
   const setHeartbeat = useSystemStore((s) => s.setHeartbeat);
-  const setSystemEStopped = useSystemStore((s) => s.setEStopped);
 
   const setJointState = useRobotStore((s) => s.setJointState);
   const setMode = useRobotStore((s) => s.setMode);
-  const setRobotEStopped = useRobotStore((s) => s.setEStopped);
+  const setEStopped = useRobotStore((s) => s.setEStopped);
 
   const setDetections = usePerceptionStore((s) => s.setDetections);
   const setPosture = usePerceptionStore((s) => s.setPosture);
@@ -141,15 +140,14 @@ export function useJabisWebSocket() {
           // E-Stop 상태 변경
           case 'e_stop': {
             const d = msg.data as EStopData;
-            setRobotEStopped(d.eStopped);
-            setSystemEStopped(d.eStopped);
+            setEStopped(d.eStopped);
             break;
           }
 
-          // YOLO 물체 인식 결과 (objects가 최상위에 있음)
+          // YOLO 물체 인식 결과 (objects가 최상위에 있음, msg는 이미 camelCase 변환됨)
           case 'perception': {
-            const objects = (raw as { objects?: unknown }).objects;
-            setDetections(Array.isArray(objects) ? snakeToCamel(objects) as Detection[] : []);
+            const objects = (msg as WsMessage & { objects?: unknown[] }).objects;
+            setDetections(Array.isArray(objects) ? objects as Detection[] : []);
             break;
           }
 
@@ -222,8 +220,7 @@ export function useJabisWebSocket() {
     [
       setJointState,
       setMode,
-      setRobotEStopped,
-      setSystemEStopped,
+      setEStopped,
       setDetections,
       setPosture,
       setDrowsiness,
