@@ -24,11 +24,19 @@ import websockets
 from websockets.exceptions import ConnectionClosed
 
 from app.core.config import settings
+from sqlmodel import Session
+from app.core.database import engine
+from app.core.brain import get_brain
+from app.core.schemas import ReasonRequest, Command
+from app.api.objects import execute_capture_logic
 
 logger = logging.getLogger(__name__)
 
 # FE에 브로드캐스트할 함수 — ws.py에서 주입
 _broadcast_fn = None
+
+# 최신 YOLO 인식 결과를 저장할 메모리 버퍼
+LATEST_PERCEPTION = {}
 
 
 def set_broadcast(fn):
@@ -63,7 +71,38 @@ async def run_bridge():
                         msg = json.loads(raw)
                         msg_type = msg.get("type", "unknown")
                         logger.debug(f"[bridge] 수신: {msg_type}")
-                        await _relay(raw)   # 원본 JSON 문자열 그대로 FE로 전달
+                        
+                        # perception 타입이면 최신 상태 메모리에 저장
+                        if msg_type == "perception":
+                            global LATEST_PERCEPTION
+                            LATEST_PERCEPTION = msg
+                            
+                        # stt_command 타입이면 자율 파이프라인 가동 (다이렉트 캡처)
+                        elif msg_type == "stt_command":
+                            # 1. 텍스트 추출 (형태는 {"type": "stt_command", "data": {"text": "..."}} 또는 msg["text"] 형태 가정)
+                            text = msg.get("data", {}).get("text") or msg.get("text", "")
+                            if text:
+                                logger.info(f"[bridge] 🎙️ 자율 STT 처리 시작: {text}")
+                                # 2. 자비스 두뇌 호출 (백그라운드 처리)
+                                brain = get_brain()
+                                req = ReasonRequest(context={}, command=Command(source="stt", text=text))
+                                res = await brain.reason(req)
+                                
+                                # 3. 판단 결과가 save_mode이면 다이렉트 캡처 실행
+                                if res.action == "save_mode" and res.destination:
+                                    try:
+                                        with Session(engine) as session:
+                                            result_msg = execute_capture_logic(res.destination, session)
+                                        # FE로 토스트 알림만 전송
+                                        noti = {"type": "notification", "message": result_msg}
+                                        await _relay(json.dumps(noti))
+                                        logger.info(f"[bridge] ✅ 자율 캡처 완료: {result_msg}")
+                                    except Exception as e:
+                                        err_noti = {"type": "notification", "message": f"캡처 실패: {str(e)}"}
+                                        await _relay(json.dumps(err_noti))
+                                        logger.error(f"[bridge] ❌ 캡처 에러: {e}")
+                                        
+                        await _relay(raw)   # 원본 JSON 문자열 그대로 FE로 전달 (FE에서 로그용으로 사용 가능)
                     except json.JSONDecodeError:
                         logger.warning(f"[bridge] JSON 파싱 실패: {raw[:80]}")
 
