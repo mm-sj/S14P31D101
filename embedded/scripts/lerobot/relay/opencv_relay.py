@@ -37,6 +37,12 @@ def main() -> int:
     parser.add_argument("--jpeg-quality", type=int, default=80)
     parser.add_argument("--backend", type=int, default=200, help="OpenCV backend enum, default V4L2")
     parser.add_argument("--fourcc", default="MJPG", help="Camera FOURCC")
+    parser.add_argument(
+        "--startup-timeout-s",
+        type=float,
+        default=5.0,
+        help="첫 프레임을 읽지 못하면 이 시간 뒤 실패로 종료",
+    )
     args = parser.parse_args()
 
     index_or_path: int | str
@@ -51,6 +57,14 @@ def main() -> int:
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
     cap.set(cv2.CAP_PROP_FPS, args.fps)
+
+    logger.info(
+        "OpenCV actual capture props: width=%s height=%s fps=%s fourcc=%s",
+        int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
+        int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+        cap.get(cv2.CAP_PROP_FPS),
+        int(cap.get(cv2.CAP_PROP_FOURCC)),
+    )
 
     context = zmq.Context()
     socket = context.socket(zmq.PUB)
@@ -70,12 +84,23 @@ def main() -> int:
         args.fps,
     )
 
+    first_frame_deadline = time.monotonic() + args.startup_timeout_s
+    read_failures = 0
+
     try:
         while True:
             t0 = time.time()
             ok, frame = cap.read()
             if not ok:
+                read_failures += 1
+                if time.monotonic() > first_frame_deadline:
+                    raise RuntimeError(
+                        f"OpenCV camera {args.device} opened but produced no frame "
+                        f"within {args.startup_timeout_s:.1f}s "
+                        f"(read_failures={read_failures})"
+                    )
                 continue
+            first_frame_deadline = float("inf")
 
             message = {
                 "timestamps": {args.camera_name: time.time()},

@@ -1,6 +1,11 @@
 from fastapi import APIRouter
 from pydantic import BaseModel
 from typing import Optional
+import json
+from datetime import datetime, timezone
+
+from app.core.state_manager import state_manager
+from app.api.ws import broadcast
 
 router = APIRouter(prefix="/api/robot", tags=["robot"])
 
@@ -21,19 +26,35 @@ def get_health():
 
 @router.get("/state")
 def get_state():
+    """현재 로봇의 실시간 상태 반환 (인메모리 캐시에서 읽음)"""
     return {
         "code": 0,
         "message": "ok",
+        "data": state_manager.get_state()
+    }
+
+
+# ===== 테스트용 API (FE 연동 확인용) =====
+
+@router.post("/test/trigger-pending")
+async def trigger_pending():
+    """웹소켓으로 가짜 action_pending 알림을 강제로 쏨 (FE 토스트 테스트용)"""
+    mock_alert = {
+        "type": "action_pending",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "data": {
-            "mode": "idle",
-            "joint_state": {
-                "left": {"angles": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "gripper": 0.0},
-                "right": {"angles": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "gripper": 0.0}
-            },
-            "task_queue": [],
-            "e_stopped": False
+            "task_id": "test_task_999",
+            "action": "push",
+            "target_object": "물병",
+            "reason": "테스트: 거북목 감지됨!",
+            "arm": "right",
+            "tts_text": "자세 교정을 위해 물병을 앞으로 밀겠습니다.",
+            "priority": 1,
+            "countdown_sec": 3
         }
     }
+    await broadcast(json.dumps(mock_alert))
+    return {"message": "Mock action_pending broadcasted"}
 
 
 # ===== 명령 =====
@@ -60,6 +81,30 @@ def post_command(cmd: RobotCommand):
         "data": {
             "task_id": "task_stub_001"
         }
+    }
+
+
+# ===== 긴급 정지 / 복귀 =====
+
+@router.post("/e-stop")
+def e_stop():
+    # 상태 매니저 업데이트 (자동 로깅 트리거)
+    state_manager.update_state({"e_stopped": True})
+    return {
+        "code": 0,
+        "message": "e_stop executed",
+        "data": None
+    }
+
+
+@router.post("/e-stop/resume")
+def e_stop_resume():
+    # 상태 매니저 업데이트
+    state_manager.update_state({"e_stopped": False})
+    return {
+        "code": 0,
+        "message": "e_stop resumed",
+        "data": None
     }
 
 

@@ -39,6 +39,14 @@ set +a
 # shellcheck disable=SC1091
 source "$ROOT_DIR/scripts/lerobot/lib/common_env.sh"
 
+if [[ "${RECORD_SMOKE:-false}" == "true" ]]; then
+  NUM_EPISODES="${SMOKE_NUM_EPISODES:-1}"
+  EPISODE_TIME_S="${SMOKE_EPISODE_TIME_S:-15}"
+  RESET_TIME_S="${SMOKE_RESET_TIME_S:-5}"
+  PUSH_TO_HUB=false
+  echo "[smoke] NUM_EPISODES=${NUM_EPISODES} EPISODE_TIME_S=${EPISODE_TIME_S} RESET_TIME_S=${RESET_TIME_S}"
+fi
+
 SELECTED_SIDE="$(resolve_selected_side "${ARM_SIDE:-}" || true)"
 if [[ -n "${ARM_SIDES:-}" && -z "$SELECTED_SIDE" ]]; then
   echo "record는 한 번에 한 side만 실행합니다. ARM_SIDE=left 또는 ARM_SIDE=right 로 지정하세요."
@@ -217,7 +225,8 @@ trap abort_now INT TERM
 BASE_CMD=(
   uv
   run
-  lerobot-record
+  python
+  scripts/lerobot/runtime/record_with_safety.py
   "--robot.type=${ROBOT_TYPE}"
   "--robot.port=${ROBOT_PORT}"
   "--robot.id=${ROBOT_ID}"

@@ -104,3 +104,76 @@ class OllamaReasoner:
 
         print(f"[llm.reason] 재요청 소진, FALLBACK 반환")
         return last_obj
+    def reason_with_hint(
+        self,
+        command_text: Optional[str],
+        context: dict[str, Any],
+        known_objects: Optional[Iterable[str]] = None,
+        max_retries: int = 1,
+        check_language_leak: bool = True,
+    ) -> dict[str, Any]:
+        """reason()의 확장. 누설 검출 + 재시도 시 동적 힌트 주입.
+
+        S14P31D101-134 후속. 기존 reason()은 그대로 유지.
+
+        - check_language_leak=True면 스키마 통과 후 tts_text 누설 검사
+          누설 발견 시 재시도 (스키마 실패와 동일하게 처리)
+        - 재시도 시 system_prompt 끝에 실패 사유 힌트 추가
+        """
+        from llm.validation import validate_response_with_leak_check
+
+        command = {"source": "stt", "text": command_text} if command_text else None
+        user_payload = json.dumps(
+            {"context": context, "command": command}, ensure_ascii=False
+        )
+
+        last_obj: dict[str, Any] = dict(FALLBACK_RESPONSE)
+        attempts = max_retries + 1
+        current_system = self._system_prompt
+
+        for attempt in range(1, attempts + 1):
+            payload = {
+                "model": self._model,
+                "messages": [
+                    {"role": "system", "content": current_system},
+                    {"role": "user", "content": user_payload},
+                ],
+                "stream": False,
+                "format": "json",
+                "options": {"temperature": 0.1, "num_predict": 100},
+            }
+
+            try:
+                with httpx.Client(timeout=self._timeout) as client:
+                    resp = client.post(self._url, json=payload)
+                    resp.raise_for_status()
+                    content = resp.json()["message"]["content"]
+            except Exception as e:
+                print(f"[llm.reason_with_hint] 호출 실패 (attempt {attempt}/{attempts}): {e}")
+                return dict(FALLBACK_RESPONSE)
+
+            obj, is_valid, leaks = validate_response_with_leak_check(
+                content, known_objects=known_objects,
+                check_language_leak=check_language_leak,
+            )
+
+            if is_valid and not leaks:
+                return obj
+
+            last_obj = obj
+
+            # 재시도 시 힌트 주입
+            if attempt < attempts:
+                if not is_valid:
+                    hint = "\n\n[재시도 안내] 이전 응답이 스키마 검증에 실패했습니다. 정확한 JSON 형식과 enum 값을 사용해주세요."
+                elif leaks:
+                    hint = f"\n\n[재시도 안내] 이전 응답의 tts_text에 한국어가 아닌 문자가 포함되었습니다 (예: {leaks[:3]}). 순한국어로 다시 답해주세요."
+                else:
+                    hint = ""
+                current_system = self._system_prompt + hint
+
+                reason_str = "스키마 실패" if not is_valid else f"누설({leaks[:3]})"
+                print(f"[llm.reason_with_hint] {reason_str}, 재요청 (attempt {attempt}/{attempts}) | raw={content!r}")
+
+        print(f"[llm.reason_with_hint] 재요청 소진, FALLBACK 반환")
+        return last_obj 

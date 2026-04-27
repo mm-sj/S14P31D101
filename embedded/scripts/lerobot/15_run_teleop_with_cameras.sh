@@ -5,4 +5,4 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-exec "$ROOT_DIR/scripts/lerobot/90_release_all_torque.sh" "$@"
+TELEOP_ENABLE_CAMERAS=true "$ROOT_DIR/scripts/lerobot/10_run_teleop.sh"

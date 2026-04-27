@@ -70,7 +70,8 @@ def try_direction(
             return last
 
         moved = cur - last
-        load_pct = (load & 0x3FF) / 1023 * 100
+        # LeRobot already decodes Present_Load as signed 0.1% units.
+        load_pct = abs(load) / 10.0
         print(f"  goal={target:>4}  present={cur:>4}  moved={moved:+d}  load={load_pct:.0f}%")
 
         if load_pct > load_limit:

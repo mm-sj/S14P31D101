@@ -20,11 +20,14 @@ FE(웹 대시보드)에 WebSocket 엔드포인트를 제공하는 라우터.
 import asyncio
 import json
 import logging
+import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.core import jetson_bridge
+from app.core.mock_generator import mock_gen
+from app.core.state_manager import state_manager
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -49,11 +52,16 @@ async def broadcast(message: str):
 
 async def _heartbeat_loop():
     """30초마다 heartbeat 전송 (FE 연결 상태 확인용)"""
+    start_time = time.time()
     while True:
         await asyncio.sleep(30)
+        uptime_sec = int(time.time() - start_time)
         msg = json.dumps({
             "type": "heartbeat",
-            "timestamp": datetime.now(timezone.utc).isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "data": {
+                "uptime_sec": uptime_sec
+            }
         })
         await broadcast(msg)
 
@@ -79,13 +87,21 @@ async def websocket_endpoint(websocket: WebSocket):
 def setup(app):
     """
     main.py의 startup 이벤트에서 호출.
-    - broadcast 함수를 jetson_bridge에 등록
-    - 브릿지 및 heartbeat 백그라운드 태스크 시작
+    - broadcast 함수를 jetson_bridge 및 mock_generator에 등록
+    - 브릿지 및 시뮬레이션 백그라운드 태스크 시작
     """
     jetson_bridge.set_broadcast(broadcast)
+    mock_gen.set_broadcast(broadcast)
 
     @app.on_event("startup")
     async def _start_background_tasks():
+        # 실제 로봇 연결 브릿지 시작
         asyncio.create_task(jetson_bridge.run_bridge())
+        
+        # FE 테스트를 위한 가짜 데이터 시뮬레이션 시작
+        asyncio.create_task(mock_gen.run_simulation())
+        
+        # 하트비트 시작
         asyncio.create_task(_heartbeat_loop())
-        logger.info("[ws] 브릿지 및 heartbeat 백그라운드 태스크 시작")
+        
+        logger.info("[ws] 브릿지, 시뮬레이터, heartbeat 백그라운드 태스크 시작")
