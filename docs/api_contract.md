@@ -10,6 +10,10 @@
 
 1. [통신 구조 개요](#1-통신-구조-개요)
 2. [공통 규격](#2-공통-규격)
+   - 2.1 [공통 응답 래퍼](#21-공통-응답-래퍼)
+   - 2.2 [WebSocket 메시지 래퍼](#22-websocket-메시지-래퍼)
+   - 2.3 [실시간 영상 스트리밍 (MJPEG)](#23-실시간-영상-스트리밍-mjpeg)
+   - 2.4 [영상 데이터 업로드 (Internal)](#24-영상-데이터-업로드-internal)
 3. [로봇 상태 메시지 (2호기 → BE)](#3-로봇-상태-메시지-2호기--be)
 4. [로봇 명령 메시지 (BE → 2호기)](#4-로봇-명령-메시지-be--2호기)
 5. [REST API ↔ 2호기 매핑 테이블](#5-rest-api--2호기-매핑-테이블)
@@ -65,6 +69,32 @@
 | `type` | `string` | 메시지 종류 식별자<br>(**BE→FE**: `"joint_state"`, `"task_status"`, `"task_queue_update"`, `"perception"`, `"e_stop"`, `"heartbeat"`<br>**1호기→2호기**: `"stt_command"`, `"perception"`, `"proximity_alert"`, `"trigger"`, `"e_stop"`, `"scan_result"`) |
 | `timestamp` | `string` | ISO 8601 (ms 포함) |
 | `data` | `object` | 메시지 본문 |
+
+### 2.3 실시간 영상 스트리밍 (MJPEG)
+
+FE에서 실시간 카메라 영상을 출력하기 위한 HTTP 스트리밍 엔드포인트입니다. 별도의 비디오 플레이어 없이 `<img>` 태그의 `src` 속성에 바로 연결하여 사용합니다.
+
+- **Endpoint**: `GET /api/vision/stream/{camera_id}`
+- **Camera IDs**:
+  - `top`: 1호기 탑뷰 (책상 전체)
+  - `front`: 1호기 정면 (사용자 자세 감지)
+  - `arm-left`: 2호기 왼쪽 팔 카메라
+  - `arm-right`: 2호기 오른쪽 팔 카메라
+- **Format**: `multipart/x-mixed-replace; boundary=frame` (MJPEG)
+- **사용 예시**:
+  ```html
+  <img src="http://localhost:8000/api/vision/stream/top" alt="Top View" />
+  ```
+- **참고**: 해당 채널에 영상 데이터가 업로드되지 않을 경우, 자동으로 "NO SIGNAL" 안내 화면이 송출됩니다.
+
+### 2.4 영상 데이터 업로드 (Internal)
+
+임베디드 기기(1호기/2호기)에서 백엔드로 실시간 영상을 전송할 때 사용하는 엔드포인트입니다.
+
+- **Endpoint**: `POST /api/vision/upload/{camera_id}`
+- **Method**: `POST`
+- **Content-Type**: `multipart/form-data`
+- **Body**: `file` (JPEG binary)
 
 ---
 
