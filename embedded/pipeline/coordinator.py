@@ -62,6 +62,9 @@ class Coordinator:
             return
         logger.info(f"STT → {text!r}")
 
+        if self._ws_publisher is not None:
+            self._ws_publisher.send_stt_command(text)
+
         try:
             result = self._router.route(text)
         except Exception as e:
