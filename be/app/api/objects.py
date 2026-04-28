@@ -2,7 +2,6 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session, select
 from app.core.database import get_session
 from app.core.models import Object, ObjectCreate, ObjectUpdate, ObjectModePosition
-from app.core.jetson_bridge import LATEST_PERCEPTION
 
 router = APIRouter(prefix="/api/objects", tags=["objects"])
 
@@ -47,12 +46,13 @@ def delete_object(object_id: int, session: Session = Depends(get_session)):
 
 def execute_capture_logic(mode: str, session: Session) -> str:
     """내부적으로 캡처 로직을 수행하고 성공 메시지를 반환합니다."""
-    if not LATEST_PERCEPTION or "objects" not in LATEST_PERCEPTION:
+    import app.core.jetson_bridge as jb
+    if not jb.LATEST_PERCEPTION or "objects" not in jb.LATEST_PERCEPTION:
         raise ValueError("No perception data available")
         
     captured_count = 0
     
-    for obj_data in LATEST_PERCEPTION["objects"]:
+    for obj_data in jb.LATEST_PERCEPTION["objects"]:
         name = obj_data.get("name")
         pos3d = obj_data.get("position_3d")
         if not name or not pos3d:

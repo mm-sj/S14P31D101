@@ -9,7 +9,7 @@ from websockets.exceptions import ConnectionClosed
 logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("Jabis1_Client")
 
-SERVER_URI = "ws://localhost:9000/ws"
+SERVER_URI = "ws://192.168.100.230:9000/ws"
 
 class JabisClient:
     """Jabis 1호기 통신 클라이언트 (백그라운드 실행 지원)
