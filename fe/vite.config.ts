@@ -18,17 +18,17 @@ export default defineConfig({
     proxy: {
       // REST API → 백엔드
       '/api': {
-        target: 'http://localhost:8000',
+        target: 'http://192.168.100.230:8000',
         changeOrigin: true,
       },
       // 헬스체크
       '/health': {
-        target: 'http://localhost:8000',
+        target: 'http://192.168.100.230:8000',
         changeOrigin: true,
       },
       // WebSocket
       '/ws': {
-        target: 'ws://localhost:8000',
+        target: 'ws://192.168.100.230:8000',
         ws: true,
       },
     },

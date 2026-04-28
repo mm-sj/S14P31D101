@@ -57,7 +57,7 @@ class VisionSender:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Jabis Vision Sender")
-    parser.add_argument("--url", default="http://localhost:8000", help="Backend URL")
+    parser.add_argument("--url", default="http://192.168.100.230:8000", help="Backend URL")
     parser.add_argument("--id", required=True, choices=["top", "front", "arm-left", "arm-right"], help="Camera ID")
     parser.add_argument("--idx", type=int, default=0, help="Camera Device Index")
     
