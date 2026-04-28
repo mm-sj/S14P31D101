@@ -26,12 +26,21 @@ if [[ ! -f "$TRAIN_ENV" ]]; then
   exit 1
 fi
 
+DATASET_REPO_ID_OVERRIDE="${DATASET_REPO_ID:-}"
+DATASET_ROOT_OVERRIDE="${DATASET_ROOT:-}"
+
 # shellcheck disable=SC1090
 set -a
 source "$RECORD_ENV"
 # shellcheck disable=SC1090
 source "$TRAIN_ENV"
 set +a
+[[ -n "$DATASET_REPO_ID_OVERRIDE" ]] && DATASET_REPO_ID="$DATASET_REPO_ID_OVERRIDE"
+[[ -n "$DATASET_ROOT_OVERRIDE" ]] && DATASET_ROOT="$DATASET_ROOT_OVERRIDE"
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/lib/dataset_env.sh"
+
+load_last_dataset_if_needed
 
 if [[ "${TRAIN_SMOKE:-false}" == "true" ]]; then
   TRAIN_STEPS="${SMOKE_TRAIN_STEPS:-100}"
@@ -131,7 +140,7 @@ if [[ -n "${ACT_N_OBS_STEPS:-}" ]]; then
 fi
 
 if [[ -n "${TRAIN_LR:-}" ]]; then
-  CMD+=("--optimizer.lr=${TRAIN_LR}")
+  CMD+=("--policy.optimizer_lr=${TRAIN_LR}")
 fi
 
 printf 'Running:'

@@ -121,12 +121,16 @@ ARM_LEFT_TELEOP_ID=leader_left
 ### 4-2. `record.env` 기본값
 
 ```dotenv
-DATASET_REPO_ID=team_em/pen_pick_place_v1
+DATASET_REPO_ID=
+DATASET_PREFIX=team_em/pen_pick_place_right_smoke
 SINGLE_TASK=pick_and_place_pen
 NUM_EPISODES=50
 FPS=30
 EPISODE_TIME_S=30
 RESET_TIME_S=8
+AUTO_REST_MOVES=true
+REST_MAX_START_DELTA_DEG=0
+REST_MAX_FOLLOWING_ERROR_DEG=20
 DATASET_ROOT=
 PUSH_TO_HUB=false
 CAMERA_MODE=front_wrist_left_wrist_right
@@ -135,11 +139,19 @@ CAMERA_MODE=front_wrist_left_wrist_right
 의미:
 
 - `DATASET_REPO_ID`
-  - 로컬 저장 경로와 데이터셋 식별자
+  - 특정 dataset 을 명시할 때만 사용. 비워두면 `DATASET_PREFIX` 로 자동 생성
+- `DATASET_PREFIX`
+  - 새 record 시 `${DATASET_PREFIX}_YYYYMMDD_HHMMSS` 이름을 자동 생성
 - `NUM_EPISODES`
   - 목표 episode 수
 - `PUSH_TO_HUB=false`
   - 이번 단계에서는 Hub 업로드 안 함
+- `AUTO_REST_MOVES=true`
+  - episode 시작/사이/종료 rest 이동을 자동화. 위험한 이동은 `goto_rest.py` 안전장치가 중단
+- `REST_MAX_START_DELTA_DEG`, `REST_MAX_FOLLOWING_ERROR_DEG`
+  - record 중 rest 이동 전/이동 중 안전 임계치. `REST_MAX_START_DELTA_DEG=0` 은 시작거리 제한 비활성화
+
+`20_record_pen.sh` 에서는 `record.env` 를 읽기 전에 명령줄로 준 주요 값이 우선합니다. 예를 들어 `DATASET_REPO_ID`, `DATASET_PREFIX`, `SINGLE_TASK`, `NUM_EPISODES`, `EPISODE_TIME_S`, `RESET_TIME_S`, `AUTO_REST_MOVES`, `REST_MAX_*` 는 명령 앞에 붙이면 `record.env` 값을 덮어씁니다.
 
 ### 4-3. 같은 PC에서 ZMQ 카메라를 보면서 수집하기
 
@@ -280,7 +292,7 @@ SO101_GRIPPER_GUARD_DEADBAND=0.5
 RECORD_SMOKE=true ARM_SIDE=right ./scripts/lerobot/20_record_pen.sh
 ```
 
-기본 smoke 값은 `1 episode / 15s / reset 5s / push off` 입니다.
+기본 smoke 값은 `1 episode / 30s / reset 5s / push off` 입니다.
 
 ### 6-1. 기록 중 키보드 조작
 
@@ -290,7 +302,7 @@ RECORD_SMOKE=true ARM_SIDE=right ./scripts/lerobot/20_record_pen.sh
 - **`←` 왼쪽 화살표**: 현재 episode 를 **버리고** 같은 episode 를 다시 녹화. 이 동작은 `lerobot-record` 내부 재시작이라, wrapper 레벨의 rest prep 은 다시 돌지 않습니다.
 - **`ESC`**: 전체 세션 중단. 이미 저장된 episode 는 보존됨.
 
-`→` 이후에는 현재 `lerobot-record` 호출이 끝난 뒤, `20_record_pen.sh` 가 **rest prep** 을 한 번 더 실행하고 다음 episode 로 넘어갑니다.
+`→` 이후에는 현재 `lerobot-record` 호출이 끝난 뒤, `AUTO_REST_MOVES=true` 일 때 `20_record_pen.sh` 가 **rest prep** 을 한 번 더 실행하고 다음 episode 로 넘어갑니다.
 
 ### 6-2. Ctrl+C 의 함정
 
@@ -299,7 +311,7 @@ Ctrl+C 는 **빠른 강제 종료**입니다.
 - **현재 녹화 중이던 episode 는 디스크에 안 쓰이고 날아갑니다.**
 - 이미 `→` 로 저장을 찍은 이전 episode 는 남습니다.
 - 한 번도 `→` 를 안 눌렀다면 `data/`, `videos/` 는 비어 있는 상태입니다.
-- 현재는 Ctrl+C 시 **즉시 중단**을 우선해서 `final park` 를 건너뜁니다.
+- Ctrl+C 시 **즉시 중단**을 우선해서 `final park` 를 건너뜁니다.
 
 종료는 가능하면 `→` (1개 저장) 또는 `ESC` (세션 종료) 로 하세요.
 
@@ -321,12 +333,37 @@ ls ~/.cache/huggingface/lerobot/${DATASET_REPO_ID}/videos/chunk-000/observation.
 
 비어 있으면 실제로 저장된 episode 가 없는 것.
 
-### 6-3. 같은 이름으로 다시 시작하고 싶을 때 (테스트용)
+### 6-3. Dataset 이름 충돌 방지
+
+`20_record_pen.sh` 는 `DATASET_REPO_ID` 경로가 이미 있는데 `RESUME=true` 또는
+`RECORD_CLEAN=true` 가 아니면 record 를 시작하지 않습니다. 예전 episode 를 새로
+기록한 데이터로 착각해서 replay 하는 사고를 막기 위한 preflight 입니다.
+
+새 smoke test 는 기본적으로 매번 새 이름으로 시작합니다. `DATASET_REPO_ID` 가 비어 있으면
+`20_record_pen.sh` 가 `${DATASET_PREFIX}_YYYYMMDD_HHMMSS` 를 자동 생성하고,
+성공한 dataset 이름을 `outputs/.last_dataset` 에 저장합니다.
+
+```bash
+RECORD_SMOKE=true ARM_SIDE=right ./scripts/lerobot/20_record_pen.sh
+```
+
+특정 dataset 을 명시해야 할 때는 `DATASET_REPO_ID` 를 명령 앞에 붙입니다. 이 값은
+`record.env` 의 기본값보다 우선합니다.
+
+task 자체가 바뀌면 dataset 이름과 `SINGLE_TASK` 를 함께 바꿉니다. 예:
+
+```bash
+DATASET_REPO_ID=team_em/cup_v1 SINGLE_TASK=move_cup ARM_SIDE=right ./scripts/lerobot/20_record_pen.sh
+```
+
+같은 task 를 더 모을 때는 같은 이름으로 `RESUME=true` 를 붙입니다.
+
+### 6-4. 같은 이름으로 다시 시작하고 싶을 때 (테스트용)
 
 LeRobot 은 같은 `DATASET_REPO_ID` 에 대해 폴더가 이미 있으면 `FileExistsError` 를 냅니다. 매번 이름을 바꾸지 않고 같은 이름을 재사용하려면:
 
 ```bash
-RECORD_CLEAN=true ./scripts/lerobot/20_record_pen.sh
+DATASET_REPO_ID=team_em/<dataset_name> RECORD_CLEAN=true ./scripts/lerobot/20_record_pen.sh
 ```
 
 `RECORD_CLEAN=true` 는 실행 전에 기존 데이터셋 경로를 **그대로 삭제**합니다.
@@ -336,9 +373,9 @@ RECORD_CLEAN=true ./scripts/lerobot/20_record_pen.sh
 
 **경고**: 실제 수집 중인 데이터셋에는 절대 쓰지 마세요. 누적된 episode 전부 날아갑니다. **테스트 전용** 옵션입니다.
 
-### 6-4. 에피소드별 rest 자세 자동 리셋
+### 6-5. 에피소드별 rest 자세 자동 리셋
 
-`20_record_pen.sh` 는 내부적으로 각 에피소드를 **별도 lerobot-record 호출** 로 돌리고, 호출 사이에 `calibration/internal/goto_rest.py` 를 실행해서 leader + follower 양쪽을 저장된 rest 자세로 복귀시킵니다.
+`20_record_pen.sh` 는 내부적으로 각 에피소드를 **별도 lerobot-record 호출** 로 돌립니다. 기본값 `AUTO_REST_MOVES=true` 에서는 호출 전/사이/종료 시 `calibration/internal/goto_rest.py` 를 실행해서 leader + follower 양쪽을 저장된 rest 자세로 복귀시킵니다.
 
 흐름:
 
@@ -348,7 +385,12 @@ RECORD_CLEAN=true ./scripts/lerobot/20_record_pen.sh
   2. settle 대기 (~1s)
   3. leader + follower 를 rest 자세로 선형 보간 이동 (~3s)
   4. lerobot-record --num_episodes=1 ... 실행 (30s 녹화)
+  5. 다음 episode 또는 종료 시 다시 안전 체크 후 rest 이동
 ```
+
+수동으로 rest 이동을 관리하고 싶으면 record 실행 앞에 `AUTO_REST_MOVES=false` 를 붙입니다. 이 경우 episode 사이/종료 시 자동 prep/park 는 실행되지 않습니다.
+
+`14_rest_test.sh` 를 단독으로 실행할 때도 같은 안전장치가 켜져 있습니다. `record.env` 를 거치지 않는 직접 테스트에서는 필요하면 명령 앞에 `REST_MAX_START_DELTA_DEG=0 REST_MAX_FOLLOWING_ERROR_DEG=20` 처럼 붙여 임계치를 명시하세요.
 
 #### 1회 세팅: leader / follower rest 자세 캡처
 
@@ -392,7 +434,9 @@ leader/follower calibration 이 다를 수 있으므로, 두 팔의 rest pose �
 
 - wiggle 이 시작되는 순간 leader torque 가 잠깐 켜집니다. 사람이 leader 를 꽉 쥐고 있으면 모터가 저항에 걸립니다. wiggle 감지 즉시 손을 떼고 한 발 물러나세요.
 - 보간 이동 3 초 동안 leader + follower 양쪽이 동시에 **각자의 rest 자세**로 움직입니다. workspace 에 장애물 (도구, 박스, 팔꿈치) 이 없는지 확인한 뒤 실행하세요.
-- 종료 직후 `goto_rest.py --mode=park` 가 자동 실행되므로, 세션 끝난 직후에도 팔은 rest 자세로 복귀합니다.
+- 이동 중 실제 joint 가 명령을 따라오지 못하면 `goto_rest.py` 가 중단하고 torque off 를 시도합니다. torque off 는 걸림/충돌로 계속 밀어붙이는 상황을 줄이지만, 자세에 따라 팔이 처질 수 있으므로 주변을 비우고 즉시 잡을 준비를 하세요.
+- `REST_MAX_START_DELTA_DEG` 를 0보다 크게 주면 시작 자세가 target rest 에서 너무 멀 때 이동 전에 중단합니다. 기본값 0은 이 시작거리 제한을 끄고, 이동 중 추종 오차만 감시합니다.
+- 종료 직후에는 `AUTO_REST_MOVES=true` 일 때만 `goto_rest.py --mode=park` 가 자동 실행됩니다. Ctrl+C 강제 중단은 final park 를 건너뜁니다.
 
 #### 튜닝
 
@@ -401,10 +445,12 @@ leader/follower calibration 이 다를 수 있으므로, 두 팔의 rest pose �
 | `wiggle_amplitude_deg` | 5 | 신호가 약하다 싶으면 8~10 |
 | `move_duration_s` | 3 | rest 와 현재 자세 거리가 멀어 빠르게 움직이면 ↑ |
 | `settle_wait_s` | 1 | 사람 반응 시간 더 필요하면 ↑ |
+| `REST_MAX_START_DELTA_DEG` | 0 | 시작거리 제한이 꼭 필요할 때만 45, 60 등으로 설정 |
+| `REST_MAX_FOLLOWING_ERROR_DEG` | 20 | 충돌이 아닌데 이동 중 자주 중단되면 30, 35 순서로 ↑ |
 
 현재 구현은 선형 보간 대신 **ease-in-out 보간**과 30Hz 업데이트를 사용해, 연결 직후 갑자기 "툭" 치듯 움직이는 느낌을 줄였습니다. 또한 torque ON 직후 현재 자세를 goal 로 한 번 더 써서 초기 스냅을 완화합니다.
 
-### 6-5. 이어붙이기 (누적 수집)
+### 6-6. 이어붙이기 (누적 수집)
 
 한 번에 50개 다 못 채우거나 날짜를 나눠서 수집하고 싶을 때는 `RESUME` 을 씁니다.
 
@@ -417,6 +463,7 @@ RESUME=true ./scripts/lerobot/20_record_pen.sh
 ```
 
 - 같은 `DATASET_REPO_ID` 에 episode 가 인덱스 이어서 쌓입니다 (`episode_000050.parquet`, ...).
+- `DATASET_REPO_ID` 를 따로 주지 않으면 `outputs/.last_dataset` 의 마지막 성공 record 에 이어붙입니다.
 - 이름을 바꾸면 별개 데이터셋이 되어 학습 시 둘 중 하나만 로드됩니다. 반드시 이름 유지.
 - 다음 조건 중 하나라도 바뀌면 `--resume` 이 거부됩니다. 이 경우 새 이름(`v2`)으로 시작:
   - 카메라 구성 (개수/이름/해상도/fps)
@@ -426,6 +473,7 @@ RESUME=true ./scripts/lerobot/20_record_pen.sh
 ## 7. Dataset feature 확인
 
 짧은 record 1개가 끝나면 replay 전에 먼저 dataset feature를 확인합니다.
+`DATASET_REPO_ID` 를 따로 주지 않으면 `outputs/.last_dataset` 의 마지막 성공 record 를 사용합니다.
 
 ```bash
 ./scripts/lerobot/22_inspect_dataset.sh
@@ -442,6 +490,7 @@ RESUME=true ./scripts/lerobot/20_record_pen.sh
 ## 8. 재생 확인
 
 episode 0 재생:
+`DATASET_REPO_ID` 를 따로 주지 않으면 `outputs/.last_dataset` 의 마지막 성공 record 를 사용합니다.
 
 ```bash
 ./scripts/lerobot/31_replay_pen.sh 0
@@ -462,6 +511,7 @@ episode 0 재생:
 ## 9. Smoke train
 
 record/replay가 정상일 때만 학습 파이프라인을 짧게 확인합니다.
+`DATASET_REPO_ID` 를 따로 주지 않으면 `outputs/.last_dataset` 의 마지막 성공 record 를 사용합니다.
 
 ```bash
 TRAIN_SMOKE=true ./scripts/lerobot/30_train_pen.sh
