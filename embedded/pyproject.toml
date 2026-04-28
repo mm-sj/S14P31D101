@@ -31,3 +31,7 @@ dependencies = [
 
 [tool.uv]
 exclude-dependencies = ["opencv-python-headless"]
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.backends.legacy:build"
