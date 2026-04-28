@@ -28,6 +28,7 @@ from typing import Optional
 import websockets
 
 from mode.state import MODE_STATE, ModeState
+from vision.perception_bus import PerceptionBus
 
 logger = logging.getLogger("ws_publisher")
 
@@ -45,6 +46,7 @@ class WSPublisher:
         uri: str = DEFAULT_URI,
         mode_state: ModeState = MODE_STATE,
         connect_timeout: float = CONNECT_TIMEOUT,
+        perception_bus: Optional[PerceptionBus] = None,
     ) -> None:
         self._uri = uri
         self._state = mode_state
@@ -53,6 +55,7 @@ class WSPublisher:
         self._thread: Optional[threading.Thread] = None
         self._running = False
         self._subscribed = False
+        self._perception_bus = perception_bus
 
     def start(self) -> None:
         if self._running:
@@ -87,6 +90,29 @@ class WSPublisher:
             self._queue.put_nowait(msg)
         except queue.Full:
             logger.warning("ws_publisher queue full, dropping message")
+
+    def send_stt_command(self, text: str) -> None:
+        """STT 결과 텍스트와 perception 스냅샷을 stt_command 메시지로 큐에 넣는다.
+
+        coordinator의 _on_text에서 호출. ws 워커가 큐에서 꺼내 2호기로 전송.
+        objects는 None이거나 빈 리스트일 수 있음(perception 미통합 또는 카메라 없음).
+        """
+        objects: list[dict] = []
+        if self._perception_bus is not None:
+            perception = self._perception_bus.latest(stale_after=2.0)
+            if perception is not None:
+                objects = perception.get("objects", [])
+
+        msg = {
+            "type": "stt_command",
+            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "text": text,
+            "objects": objects or [],
+        }
+        try:
+            self._queue.put_nowait(msg)
+        except queue.Full:
+            logger.warning("ws_publisher queue full, dropping stt_command")
 
     def _run_loop(self) -> None:
         loop = asyncio.new_event_loop()
