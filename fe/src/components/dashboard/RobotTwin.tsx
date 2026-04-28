@@ -5,12 +5,15 @@
 // 상태에 실시간으로 매핑해줍니다. 양팔을 원하면 두 개를 렌더링하면 됩니다.
 // ──────────────────────────────────────────────
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useRobotStore } from '@/stores/useRobotStore';
 import URDFLoader from 'urdf-loader';
 import type { URDFRobot } from 'urdf-loader';
-import { Mesh, Object3D } from 'three';
+import { Mesh, MathUtils, Object3D } from 'three';
+
+// 20Hz WS → 60fps 렌더 간격을 부드럽게 이어주는 보간 계수 (0~1, 클수록 빠름)
+const LERP = 0.2;
 
 interface LutJointAngles {
   left_proximal: number;
@@ -38,6 +41,8 @@ let lutFetchPromise: Promise<void> | null = null;
 
 export function RobotTwin({ side, position, rotation }: RobotTwinProps) {
   const [robot, setRobot] = useState<URDFRobot | null>(null);
+  const smoothAngles = useRef<number[]>([0, 0, 0, 0, 0]);
+  const smoothGripper = useRef<number>(0);
 
   useEffect(() => {
     // 1. LUT(룩업 테이블) 최초 한 번 로드
@@ -73,17 +78,19 @@ export function RobotTwin({ side, position, rotation }: RobotTwinProps) {
     const angles = state[side].angles;
     const gripperPct = state[side].gripper;
 
-    // 2. 1~5축 매핑
+    // 2. 1~5축 lerp 후 매핑 (20Hz WS → 60fps 렌더 스무딩)
     const jointNames = ['shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll'];
     jointNames.forEach((name, idx) => {
+      smoothAngles.current[idx] = MathUtils.lerp(smoothAngles.current[idx], angles[idx], LERP);
       if (robot.joints[name]) {
-        robot.joints[name].setJointValue(angles[idx]);
+        robot.joints[name].setJointValue(smoothAngles.current[idx]);
       }
     });
 
     // 3. PincOpen 6축 링키지 매핑 (LUT 사용)
     // 0~1 pct를 0~130도로 변환 (pincopen_digital_twin_guide.md 명세 참고)
-    const motorAngleDeg = gripperPct * 130;
+    smoothGripper.current = MathUtils.lerp(smoothGripper.current, gripperPct, LERP);
+    const motorAngleDeg = smoothGripper.current * 130;
     
     const clamped = Math.max(
       lutCache[0].motor_deg,
