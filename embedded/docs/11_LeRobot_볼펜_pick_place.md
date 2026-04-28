@@ -56,6 +56,8 @@ teleop 자체가 아직 안 됐다면 먼저 [10_LeRobot_브링업.md](/home/gun
 - `wrist_right`
   - 오른쪽 그리퍼 시점
 
+양팔 물리 배치와 손목 카메라 이름의 의미는 task 공통 전제입니다. 먼저 [13_LeRobot_양팔_카메라_학습_구조.md](/home/gunho/project/em/embedded/docs/13_LeRobot_양팔_카메라_학습_구조.md)를 확인하세요.
+
 같은 카메라를 **record와 미리보기에서 동시에** 써야 하므로 ZMQ relay를 사용합니다. `lerobot-record` 는 ZMQ consumer만 열고, 실제 카메라 장치는 relay 프로세스가 유일하게 엽니다.
 
 처음에는 아래 조건으로 고정합니다.
