@@ -23,6 +23,31 @@ ROOT_DIR = Path(__file__).resolve().parents[4]
 DEFAULT_CALIBRATION_DIR = ROOT_DIR / "calibration" / "lerobot" / "shared"
 
 
+class RestSafetyError(RuntimeError):
+    pass
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    return float(raw)
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    return int(raw)
+
+
 def _load_config(path: Path) -> dict:
     if not path.is_file():
         print(f"rest pose json 이 없습니다: {path}", file=sys.stderr)
@@ -63,6 +88,54 @@ def _apply_offsets(base: dict[str, float], offsets: dict[str, float]) -> dict[st
     return {k: base[k] + offsets.get(k, 0.0) for k in base}
 
 
+def _largest_delta(a: dict[str, float], b: dict[str, float]) -> tuple[str, float]:
+    common_keys = sorted(set(a) & set(b))
+    if not common_keys:
+        raise RestSafetyError("비교할 공통 joint key가 없습니다.")
+    key = max(common_keys, key=lambda k: abs(a[k] - b[k]))
+    return key, abs(a[key] - b[key])
+
+
+def _assert_max_delta(label: str, actual: dict[str, float], target: dict[str, float], limit_deg: float) -> None:
+    key, delta = _largest_delta(actual, target)
+    if delta > limit_deg:
+        raise RestSafetyError(
+            f"{label} 이동량이 너무 큽니다: {key} {delta:.1f}deg > limit {limit_deg:.1f}deg"
+        )
+
+
+def _emergency_stop(leader: SOLeader, follower: SOFollower, reason: str) -> None:
+    print(f"[goto_rest][safety] {reason}", file=sys.stderr)
+    for name, device in (("leader", leader), ("follower", follower)):
+        try:
+            device.bus.disable_torque()
+            print(f"[goto_rest][safety] {name} torque off", file=sys.stderr)
+        except Exception as e:
+            print(f"[goto_rest][safety] {name} torque off 실패: {e}", file=sys.stderr)
+
+
+def _check_following(
+    leader: SOLeader,
+    follower: SOFollower,
+    leader_goal: dict[str, float],
+    follower_goal: dict[str, float],
+    limit_deg: float,
+) -> None:
+    leader_now = _motor_only(leader.get_action())
+    follower_now = _motor_only(follower.get_observation())
+    leader_key, leader_delta = _largest_delta(leader_now, leader_goal)
+    follower_key, follower_delta = _largest_delta(follower_now, follower_goal)
+    if leader_delta > limit_deg or follower_delta > limit_deg:
+        details = (
+            f"명령 추종 오차 초과: "
+            f"leader {leader_key}={leader_delta:.1f}deg, "
+            f"follower {follower_key}={follower_delta:.1f}deg, "
+            f"limit={limit_deg:.1f}deg"
+        )
+        _emergency_stop(leader, follower, details)
+        raise RestSafetyError(details)
+
+
 def _wiggle(
     leader: SOLeader,
     follower: SOFollower,
@@ -71,6 +144,9 @@ def _wiggle(
     amplitude_deg: float,
     duration_s: float,
     cycles: int,
+    safety_enabled: bool,
+    max_following_error_deg: float,
+    check_every_steps: int,
 ) -> None:
     if amplitude_deg <= 0 or duration_s <= 0 or cycles <= 0:
         return
@@ -88,6 +164,8 @@ def _wiggle(
         leader.bus.sync_write("Goal_Position", _strip_suffix(leader_goal))
         follower.bus.sync_write("Goal_Position", _strip_suffix(follower_goal))
         time.sleep(duration_s / steps)
+        if safety_enabled and (i % check_every_steps == 0 or i == steps):
+            _check_following(leader, follower, leader_goal, follower_goal, max_following_error_deg)
 
 
 def _interp_move(
@@ -98,6 +176,9 @@ def _interp_move(
     leader_target: dict[str, float],
     follower_target: dict[str, float],
     duration_s: float,
+    safety_enabled: bool,
+    max_following_error_deg: float,
+    check_every_steps: int,
 ) -> None:
     steps = max(30, int(duration_s * 30))  # 30 Hz + ease-in-out
     for i in range(1, steps + 1):
@@ -107,6 +188,8 @@ def _interp_move(
         leader.bus.sync_write("Goal_Position", _strip_suffix(leader_goal))
         follower.bus.sync_write("Goal_Position", _strip_suffix(follower_goal))
         time.sleep(duration_s / steps)
+        if safety_enabled and (i % check_every_steps == 0 or i == steps):
+            _check_following(leader, follower, leader_goal, follower_goal, max_following_error_deg)
 
 
 def main() -> int:
@@ -138,6 +221,10 @@ def main() -> int:
     wiggle_cyc = int(leader_cfg.get("wiggle_cycles", 2))
     move_dur = float(leader_cfg.get("move_duration_s", 3.0))
     settle = float(leader_cfg.get("settle_wait_s", 1.0))
+    safety_enabled = _env_bool("REST_SAFETY_ENABLED", True)
+    max_start_delta_deg = _env_float("REST_MAX_START_DELTA_DEG", 0.0)
+    max_following_error_deg = _env_float("REST_MAX_FOLLOWING_ERROR_DEG", 35.0)
+    check_every_steps = max(1, _env_int("REST_CHECK_EVERY_STEPS", 5))
 
     rng = random.Random(args.seed)
     if jitter_deg > 0:
@@ -161,11 +248,24 @@ def main() -> int:
     follower.connect(calibrate=False)
 
     try:
-        # Leader torque 임시 ON (rest 로 능동 구동)
-        leader.bus.enable_torque()
-
         leader_start = _motor_only(leader.get_action())
         follower_start = _motor_only(follower.get_observation())
+
+        if safety_enabled:
+            if max_start_delta_deg > 0:
+                _assert_max_delta("leader rest", leader_start, leader_target, max_start_delta_deg)
+                _assert_max_delta("follower rest", follower_start, follower_target, max_start_delta_deg)
+                start_delta_msg = f"max_start_delta={max_start_delta_deg:.1f}deg "
+            else:
+                start_delta_msg = "max_start_delta=disabled "
+            print(
+                "[goto_rest][safety] enabled "
+                f"{start_delta_msg}"
+                f"max_following_error={max_following_error_deg:.1f}deg"
+            )
+
+        # Leader torque 임시 ON (rest 로 능동 구동)
+        leader.bus.enable_torque()
 
         # Torque 직후 현재 자세를 goal 로 한 번 써서 급격한 스냅을 줄임.
         leader.bus.sync_write("Goal_Position", _strip_suffix(leader_start))
@@ -173,7 +273,18 @@ def main() -> int:
         time.sleep(0.2)
 
         print("[goto_rest] ⚠ 손을 떼세요. 2초 뒤 이동을 시작합니다.")
-        _wiggle(leader, follower, leader_start, follower_start, wiggle_amp, wiggle_dur, wiggle_cyc)
+        _wiggle(
+            leader,
+            follower,
+            leader_start,
+            follower_start,
+            wiggle_amp,
+            wiggle_dur,
+            wiggle_cyc,
+            safety_enabled,
+            max_following_error_deg,
+            check_every_steps,
+        )
         time.sleep(settle)
 
         # Wiggle 로 약간 이동했을 수 있으니 현재 위치 다시 읽어 보간 시작점으로
@@ -181,8 +292,22 @@ def main() -> int:
         follower_now = _motor_only(follower.get_observation())
 
         print(f"[goto_rest] 이동 시작 ({move_dur}s)")
-        _interp_move(leader, follower, leader_now, follower_now, leader_target, follower_target, move_dur)
+        _interp_move(
+            leader,
+            follower,
+            leader_now,
+            follower_now,
+            leader_target,
+            follower_target,
+            move_dur,
+            safety_enabled,
+            max_following_error_deg,
+            check_every_steps,
+        )
         print("[goto_rest] 이동 완료")
+    except RestSafetyError as e:
+        print(f"[goto_rest][safety] 중단: {e}", file=sys.stderr)
+        return 3
     finally:
         try:
             leader.bus.disable_torque()

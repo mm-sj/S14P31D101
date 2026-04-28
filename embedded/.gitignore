@@ -1,1 +1,4 @@
 *.bak
+outputs/.last_dataset
+!scripts/lerobot/lib/
+!scripts/lerobot/lib/dataset_env.sh

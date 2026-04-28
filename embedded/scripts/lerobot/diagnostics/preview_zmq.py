@@ -23,6 +23,7 @@ def main() -> int:
     parser.add_argument("--width", type=int, default=640)
     parser.add_argument("--height", type=int, default=480)
     parser.add_argument("--warmup-s", type=int, default=1)
+    parser.add_argument("--timeout-ms", type=int, default=5000)
     parser.add_argument("--display-width", type=int, default=1280)
     parser.add_argument("--display-height", type=int, default=720)
     args = parser.parse_args()
@@ -35,10 +36,14 @@ def main() -> int:
             width=args.width,
             height=args.height,
             warmup_s=args.warmup_s,
+            timeout_ms=args.timeout_ms,
         )
     )
 
-    camera.connect()
+    # For preview, avoid failing during LeRobot's connect-time warmup. The
+    # read loop below already waits for frames and gives slower ZMQ streams
+    # more time to settle after PUB/SUB subscription startup.
+    camera.connect(warmup=False)
     logger.info("Connected preview to %s:%s (%s)", args.server_address, args.port, args.camera_name)
     cv2.namedWindow(args.window_name, cv2.WINDOW_NORMAL)
     cv2.resizeWindow(args.window_name, args.display_width, args.display_height)

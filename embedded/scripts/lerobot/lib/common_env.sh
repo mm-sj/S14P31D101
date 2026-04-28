@@ -99,6 +99,8 @@ zmq_var() {
     front:HEIGHT) printf '%s' "${REALSENSE_RELAY_HEIGHT:-480}" ;;
     front:FPS) printf '%s' "${REALSENSE_RELAY_FPS:-15}" ;;
     front:JPEG_QUALITY) printf '%s' "${REALSENSE_RELAY_JPEG_QUALITY:-80}" ;;
+    front:WARMUP_S) printf '%s' "${REALSENSE_ZMQ_WARMUP_S:-5}" ;;
+    front:TIMEOUT_MS) printf '%s' "${REALSENSE_ZMQ_TIMEOUT_MS:-5000}" ;;
     front:PREVIEW) printf '%s' "true" ;;
     side:KIND) printf '%s' "opencv" ;;
     side:CAMERA_NAME) printf '%s' "${SIDE_ZMQ_CAMERA_NAME:-side}" ;;
@@ -110,6 +112,8 @@ zmq_var() {
     side:JPEG_QUALITY) printf '%s' "${SIDE_RELAY_JPEG_QUALITY:-80}" ;;
     side:BACKEND) printf '%s' "${SIDE_RELAY_BACKEND:-200}" ;;
     side:FOURCC) printf '%s' "${SIDE_RELAY_FOURCC:-MJPG}" ;;
+    side:WARMUP_S) printf '%s' "${SIDE_ZMQ_WARMUP_S:-3}" ;;
+    side:TIMEOUT_MS) printf '%s' "${SIDE_ZMQ_TIMEOUT_MS:-5000}" ;;
     side:PREVIEW) printf '%s' "true" ;;
     *:WIDTH) printf '%s' "640" ;;
     *:HEIGHT) printf '%s' "480" ;;
@@ -117,6 +121,8 @@ zmq_var() {
     *:JPEG_QUALITY) printf '%s' "80" ;;
     *:BACKEND) printf '%s' "200" ;;
     *:FOURCC) printf '%s' "MJPG" ;;
+    *:WARMUP_S) printf '%s' "3" ;;
+    *:TIMEOUT_MS) printf '%s' "5000" ;;
     *:PREVIEW) printf '%s' "true" ;;
     *) return 1 ;;
   esac
@@ -150,10 +156,10 @@ export_side_runtime_env() {
   local value=""
 
   value="$(side_var "$side" "ROBOT_TYPE" || true)"
-  [[ -n "$value" ]] && export ROBOT_TYPE="$value"
+  export ROBOT_TYPE="${value:-so101_follower}"
 
   value="$(side_var "$side" "TELEOP_TYPE" || true)"
-  [[ -n "$value" ]] && export TELEOP_TYPE="$value"
+  export TELEOP_TYPE="${value:-so101_leader}"
 
   value="$(side_var "$side" "ROBOT_PORT" || true)"
   [[ -n "$value" ]] && export ROBOT_PORT="$value"
@@ -162,10 +168,10 @@ export_side_runtime_env() {
   [[ -n "$value" ]] && export TELEOP_PORT="$value"
 
   value="$(side_var "$side" "ROBOT_ID" || true)"
-  [[ -n "$value" ]] && export ROBOT_ID="$value"
+  export ROBOT_ID="${value:-$side}"
 
   value="$(side_var "$side" "TELEOP_ID" || true)"
-  [[ -n "$value" ]] && export TELEOP_ID="$value"
+  export TELEOP_ID="${value:-leader_${side}}"
 
   value="$(side_var "$side" "ROBOT_CAMERAS" || true)"
   if [[ -n "$value" ]]; then

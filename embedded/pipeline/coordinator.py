@@ -29,6 +29,7 @@ from tts.engine.player import play_file
 from voice.detector import MultiWakeWordDetector
 from voice.stt_whisper import WhisperSTT
 from voice.voice_pipeline import VoicePipeline
+from voice.state import VoiceState, VoiceStateMachine
 
 logger = logging.getLogger("coordinator")
 
@@ -52,6 +53,7 @@ class Coordinator:
         self._ws_publisher = ws_publisher
         self._state = mode_state
         self._pipeline: Optional[VoicePipeline] = None
+        self._voice_state = VoiceStateMachine()
 
     def _on_text(self, text: str) -> None:
         """STT 최종 텍스트 콜백. stt_whisper 워커 스레드에서 호출된다."""
@@ -59,6 +61,9 @@ class Coordinator:
         if not text:
             return
         logger.info(f"STT → {text!r}")
+
+        if self._ws_publisher is not None:
+            self._ws_publisher.send_stt_command(text)
 
         try:
             result = self._router.route(text)
@@ -80,6 +85,7 @@ class Coordinator:
         Whisper 전사 4~5s + LLM reason 수 초 + 이 TTS 4~5s가 직렬이다. 다음 발화는
         VoicePipeline이 on_text 반환 후 다시 wake 감지를 받아야 들어온다.
         """
+        self._voice_state.transition(VoiceState.RESPONDING)
         try:
             tmp = Path(tempfile.mktemp(suffix=".mp3"))
             asyncio.run(synthesize_to_file(text, tmp))
@@ -87,6 +93,8 @@ class Coordinator:
             tmp.unlink(missing_ok=True)
         except Exception as e:
             logger.error(f"TTS 실패: {e}")
+        finally:
+            self._voice_state.transition(VoiceState.IDLE)
 
     def run(self) -> None:
         """메인 루프 진입. 블로킹. Ctrl+C로 종료."""
@@ -97,6 +105,7 @@ class Coordinator:
             detector=self._detector,
             stt=self._stt,
             on_text=self._on_text,
+            state_machine=self._voice_state,
         )
         logger.info(f"coordinator ready. 현재 모드: {self._state.get()}")
         try:

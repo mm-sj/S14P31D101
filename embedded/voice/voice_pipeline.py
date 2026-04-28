@@ -35,6 +35,7 @@ import numpy as np
 import sounddevice as sd
 
 from voice.detector import MultiWakeWordDetector, _find_jabra_device
+from voice.state import VoiceState, VoiceStateMachine
 
 SAMPLE_RATE = 16000
 CHUNK_SAMPLES = 1280  # 80ms @ 16kHz (openWakeWord 요구 청크 크기)
@@ -71,6 +72,7 @@ class VoicePipeline:
         wake_keyword: str = WAKE_KEYWORD,
         warmup_sec: float = 1.5,
         device: Optional[int] = None,
+        state_machine: Optional[VoiceStateMachine] = None,
     ):
         """
         Args:
@@ -96,6 +98,7 @@ class VoicePipeline:
         self._stop_event = threading.Event()
         self._audio_queue: deque = deque(maxlen=50)
         self._queue_lock = threading.Lock()
+        self._state_machine = state_machine
 
     def stop(self) -> None:
         """run() 루프를 종료시킨다. 진행 중인 STT 세션도 flush."""
@@ -155,18 +158,49 @@ class VoicePipeline:
                 # STT 세션 active이면 오디오 공급.
                 # 단, 웨이크 감지된 청크는 "자비스" 꼬리가 섞이므로 건너뛴다.
                 if self._stt.is_active and not wake_this_chunk:
+                    # RESPONDING 상태(TTS 출력 중)면 echo 차단을 위해 STT feed 건너뜀
+                    if (
+                        self._state_machine is not None
+                        and self._state_machine.current == VoiceState.RESPONDING
+                    ):
+                        continue
+
+                    if (
+                        self._state_machine is not None
+                        and self._state_machine.current == VoiceState.WAKE
+                    ):
+                        self._state_machine.transition(VoiceState.LISTENING)
                     self._stt.feed(chunk_f32)
 
             # stop 요청 수신 → 진행 중 세션 flush
             if self._stt.is_active:
                 self._stt.stop_session()
 
+            if (
+                self._state_machine is not None
+                and self._state_machine.current != VoiceState.IDLE
+            ):
+                self._state_machine.transition(VoiceState.IDLE)
+
     def _handle_wake(self, score: float) -> None:
         """웨이크워드 감지 시 STT 세션 오픈."""
+        if self._state_machine is not None:
+            self._state_machine.transition(VoiceState.WAKE)
+
         self._stt.start_session(
-            on_text=self._on_text,
+            on_text=self._wrap_on_text(),
             on_partial=self._on_partial,
         )
+
+    def _wrap_on_text(self) -> Callable[[str], None]:
+        """on_text 콜백을 감싸서 STT 종료 시 IDLE 전이를 자동 발행."""
+        def wrapped(text: str) -> None:
+            try:
+                self._on_text(text)
+            finally:
+                if self._state_machine is not None:
+                    self._state_machine.transition(VoiceState.IDLE)
+        return wrapped
 
     @staticmethod
     def _float32_to_int16(audio_f32: np.ndarray) -> np.ndarray:

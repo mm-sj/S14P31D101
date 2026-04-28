@@ -27,12 +27,21 @@ if [[ ! -f "$RECORD_ENV" ]]; then
   exit 1
 fi
 
+DATASET_REPO_ID_OVERRIDE="${DATASET_REPO_ID:-}"
+DATASET_ROOT_OVERRIDE="${DATASET_ROOT:-}"
+
 # shellcheck disable=SC1090
 source "$TELEOP_ENV"
 # shellcheck disable=SC1090
 source "$RECORD_ENV"
+[[ -n "$DATASET_REPO_ID_OVERRIDE" ]] && DATASET_REPO_ID="$DATASET_REPO_ID_OVERRIDE"
+[[ -n "$DATASET_ROOT_OVERRIDE" ]] && DATASET_ROOT="$DATASET_ROOT_OVERRIDE"
 # shellcheck disable=SC1091
 source "$ROOT_DIR/scripts/lerobot/lib/common_env.sh"
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/lib/dataset_env.sh"
+
+load_last_dataset_if_needed
 
 SELECTED_SIDE="$(resolve_selected_side "${ARM_SIDE:-}" || true)"
 if [[ -n "${ARM_SIDES:-}" && -z "$SELECTED_SIDE" ]]; then
@@ -51,6 +60,39 @@ export HF_LEROBOT_CALIBRATION="${HF_LEROBOT_CALIBRATION:-$DEFAULT_CALIBRATION_DI
 : "${DATASET_REPO_ID:?DATASET_REPO_ID is required}"
 
 EPISODE="${1:-0}"
+
+INSPECT_CMD=(
+  uv
+  run
+  python
+  scripts/lerobot/diagnostics/inspect_dataset.py
+  "--repo-id=${DATASET_REPO_ID}"
+)
+
+if [[ -n "${DATASET_ROOT:-}" ]]; then
+  INSPECT_CMD+=("--root=${DATASET_ROOT}")
+fi
+
+if [[ -n "${ZMQ_CAMERA_KEYS:-}" ]]; then
+  INSPECT_CMD+=("--expected-camera-keys=${ZMQ_CAMERA_KEYS}")
+fi
+
+echo "[preflight] replay 대상 dataset을 먼저 검사합니다."
+printf 'Running:'
+printf ' %q' "${INSPECT_CMD[@]}"
+printf '\n'
+"${INSPECT_CMD[@]}"
+echo
+
+if [[ "${REPLAY_ASSUME_YES:-false}" != "true" ]]; then
+  echo "[danger] replay는 실제 follower arm을 dataset action대로 움직입니다."
+  echo "[danger] record한 side/calibration/dataset이 맞는지 확인하세요."
+  read -r -p "계속하려면 REPLAY 를 입력하세요: " confirm
+  if [[ "$confirm" != "REPLAY" ]]; then
+    echo "[abort] replay를 취소했습니다."
+    exit 130
+  fi
+fi
 
 CMD=(
   uv
