@@ -90,6 +90,7 @@ class YoloDetector:
         self._models: dict[str, YOLO] = {}
         self._mode = self.NORMAL
         self._model: YOLO = self._load_model(self.NORMAL)
+        self._last_results = None
 
         # object_id → home_position 매핑 (등록된 물체)
         self._registry: dict[str, RegisteredObject] = {}
@@ -158,6 +159,7 @@ class YoloDetector:
             depth_intrinsics: rs2 intrinsics (depth_frame과 함께 사용)
         """
         results = self._model(color_image, conf=self._confidence, verbose=False)
+        self._last_results = results
         detections: list[DetectedObject] = []
         matched_ids: set[str] = set()
 
@@ -210,10 +212,12 @@ class YoloDetector:
         return detections
 
     def get_masks(self, color_image: np.ndarray) -> list[np.ndarray] | None:
-        """JARVIS 모드에서 세그멘테이션 마스크 반환."""
+        """JARVIS 모드에서 세그멘테이션 마스크 반환. detect() 결과를 재사용."""
         if self._mode != self.JARVIS:
             return None
-        results = self._model(color_image, conf=self._confidence, verbose=False)
+        results = self._last_results
+        if results is None:
+            results = self._model(color_image, conf=self._confidence, verbose=False)
         if results and results[0].masks is not None:
             return [mask.cpu().numpy() for mask in results[0].masks.data]
         return None

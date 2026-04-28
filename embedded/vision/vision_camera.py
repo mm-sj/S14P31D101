@@ -102,8 +102,8 @@ def draw_detections(
 def draw_masks(
     image: np.ndarray,
     masks: list[np.ndarray],
-    overlay_color: np.ndarray = np.array([0, 0, 128]),
-    alpha: float = 0.5,
+    overlay_color: np.ndarray = np.array([0, 255, 0]),
+    alpha: float = 0.4,
 ) -> np.ndarray:
     """세그멘테이션 마스크를 반투명 오버레이."""
     h, w = image.shape[:2]
@@ -120,7 +120,7 @@ def draw_masks(
 
 def main() -> None:
     camera = RealsenseCamera()
-    detector = YoloDetector()
+    detector = YoloDetector(det_model="vision/best_seg.pt", seg_model="vision/best_seg.pt")
 
     camera.start()
 
@@ -140,8 +140,14 @@ def main() -> None:
                 depth_intrinsics=camera.depth_intrinsics,
             )
 
-            box_color = (0, 0, 255) if detector.mode == YoloDetector.JARVIS else (0, 255, 0)
-            draw_detections(color_image, detections, color=box_color)
+            if detector.mode == YoloDetector.JARVIS:
+                for det in detections:
+                    x1, y1 = det.bbox[0], det.bbox[1]
+                    dist_text = f" {det.position_3d['z']*100:.1f}cm" if det.position_3d else ""
+                    text = f"{det.name} {det.confidence:.0%}{dist_text}"
+                    cv2.putText(color_image, text, (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+            else:
+                draw_detections(color_image, detections)
 
             if detector.mode == YoloDetector.JARVIS:
                 masks = detector.get_masks(color_image)
