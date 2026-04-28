@@ -242,9 +242,11 @@ def _parse_tegrastats(log_path: Path) -> list[dict]:
         if not m:
             continue
         try:
-            wall_ts = datetime.strptime(
-                m.group(1), "%m-%d-%Y %H:%M:%S"
-            ).replace(tzinfo=timezone.utc).timestamp()
+            # tegrastats는 시스템 LOCAL time으로 기록. mktime으로 epoch 변환해야
+            # time.time()(UTC epoch)과 동일 시간축에서 슬라이싱 가능.
+            # (이전 버그: tzinfo=timezone.utc로 강제하여 KST 9시간 오프셋)
+            naive = datetime.strptime(m.group(1), "%m-%d-%Y %H:%M:%S")
+            wall_ts = time.mktime(naive.timetuple())
         except ValueError:
             continue
         ram = _TS_RAM_RE.search(line)
