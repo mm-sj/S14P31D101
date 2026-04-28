@@ -1,4 +1,7 @@
 *.bak
+config/lerobot/*.env
+calibration/lerobot/backups/
+scripts/outputs/
 outputs/.last_dataset
 !scripts/lerobot/lib/
 !scripts/lerobot/lib/dataset_env.sh
