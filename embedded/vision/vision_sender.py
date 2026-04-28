@@ -41,12 +41,11 @@ class VisionSender:
             # 2. 백엔드로 POST 전송
             try:
                 files = {'file': (f'{self.camera_id}.jpg', buffer.tobytes(), 'image/jpeg')}
-                response = requests.post(self.backend_url, files=files, timeout=0.1)
+                response = requests.post(self.backend_url, files=files, timeout=0.5)
                 # 너무 빨리 보내면 백엔드가 힘들 수 있으니 약간의 대기 (약 15~20fps)
                 time.sleep(0.05)
             except Exception as e:
                 print(f"❌ [Sender] 전송 에러: {e}")
-                time.sleep(1)
 
         cap.release()
 
@@ -57,7 +56,7 @@ class VisionSender:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Jabis Vision Sender")
-    parser.add_argument("--url", default="http://localhost:8000", help="Backend URL")
+    parser.add_argument("--url", default="http://192.168.100.230:8000", help="Backend URL")
     parser.add_argument("--id", required=True, choices=["top", "front", "arm-left", "arm-right"], help="Camera ID")
     parser.add_argument("--idx", type=int, default=0, help="Camera Device Index")
     

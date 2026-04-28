@@ -31,3 +31,10 @@ dependencies = [
 
 [tool.uv]
 exclude-dependencies = ["opencv-python-headless"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+
+[build-system]
+requires = ["setuptools>=42"]
+build-backend = "setuptools.build_meta"
