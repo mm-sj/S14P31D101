@@ -144,6 +144,13 @@ export function useJabisWebSocket() {
             break;
           }
 
+          // 시스템 알림 (message가 최상위에 있음)
+          case 'notification': {
+            const message = (msg as WsMessage & { message?: string }).message;
+            addLog({ level: 'info', message: message ?? JSON.stringify(msg) });
+            break;
+          }
+
           // YOLO 물체 인식 결과 (objects가 최상위에 있음, msg는 이미 camelCase 변환됨)
           case 'perception': {
             const objects = (msg as WsMessage & { objects?: unknown[] }).objects;
