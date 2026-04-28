@@ -140,7 +140,7 @@ if [[ -n "${ACT_N_OBS_STEPS:-}" ]]; then
 fi
 
 if [[ -n "${TRAIN_LR:-}" ]]; then
-  CMD+=("--optimizer.lr=${TRAIN_LR}")
+  CMD+=("--policy.optimizer_lr=${TRAIN_LR}")
 fi
 
 printf 'Running:'
