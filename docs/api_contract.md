@@ -18,6 +18,8 @@
 4. [로봇 명령 메시지 (BE → 2호기)](#4-로봇-명령-메시지-be--2호기)
 5. [REST API ↔ 2호기 매핑 테이블](#5-rest-api--2호기-매핑-테이블)
 6. [에러 코드 및 응답 포맷](#6-에러-코드-및-응답-포맷)
+7. [부록: WebSocket 메시지 타입 통합 가이드](#7-부록-websocket-메시지-타입-통합-가이드)
+8. [자세 모니터링 API (1호기 → BE → FE)](#8-자세-모니터링-api-1호기--be--fe)
 
 ---
 
@@ -530,6 +532,15 @@ BE에서 2호기로 REST API 호출로 전달한다.
 | `/api/history` | GET | 동작 이력 조회 (날짜, type 등 선택 필터) |
 | `/api/history/summary` | GET | 요약 통계 |
 | `/api/history/export` | GET | CSV 다운로드 |
+| `/api/history/posture` | GET | 시간대별 자세 이력 조회 (N분 단위 집계) |
+| `/api/history/posture/summary` | GET | 일별 자세 요약 조회 (비율, 감지 횟수 등) |
+
+#### 자세 모니터링
+
+| BE 엔드포인트 | 메서드 | 전달 방향 | 설명 |
+|--------------|--------|----------|------|
+| `/api/posture/update` | POST | 1호기 → BE | 1호기가 프레임당 자세 데이터 push |
+| `/api/posture/current` | GET | BE → FE | 현재 자세 상태 스냅샷 조회 |
 
 #### 두뇌 전환
 
@@ -679,6 +690,7 @@ BE에서 2호기로 REST API 호출로 전달한다.
 | 2026.04.14 | pre_action → action_pending/action-confirm 네이밍 변경, e-stop/resume 엔드포인트 분리 |
 | 2026.04.14 | 시나리오 리뷰 반영 — health/state, 물체 등록/감지, 동시 명령 정책 추가 |
 | 2026.04.27 | 물체 등록 세션, 모드별 원위치, 상세 WS 타입 가이드 추가 |
+| 2026.04.29 | 자세 모니터링 API 추가 (섹션 8) — PostureEngine 기반 거북목/자세 데이터 push/조회 |
 
 ---
 
@@ -695,6 +707,7 @@ FE는 `ws://BE_HOST:8000/ws` 하나에 연결 후, `type` 필드로 메시지를
 | `perception` | 1호기 | YOLO 인식 결과 | 3D 뷰 위에 물체 아이콘/박스 표시 |
 | `e_stop` | 1/2호기 | 긴급 정지 이벤트 발생 | 화면 상단 빨간 경고창 표시 |
 | `heartbeat` | BE | 연결 생존 확인 | `{"data": {"uptime_sec": 120}}` 형식 유지 |
+| `posture` | 1호기 | 자세 판정 결과 실시간 수신 | 거북목 경고 배너 / 자세 점수 업데이트 |
 
 ---
 
@@ -709,4 +722,173 @@ FE는 `ws://BE_HOST:8000/ws` 하나에 연결 후, `type` 필드로 메시지를
 | `trigger` | 자세/졸음 트리거 | 거북목, 졸음, 자리비움 감지 신호 |
 | `e_stop` | 음성 긴급정지 | "멈춰" 키워드 감지 시 전송 |
 | `scan_result` | 탐색 응답 | 2호기의 물체 탐색 요청에 대한 응답 |
+
+---
+
+## 8. 자세 모니터링 API (1호기 → BE → FE)
+
+> 1호기의 `PostureEngine`(D405 + YOLOv8-pose + MediaPipe)이 프레임당 판정한 자세 결과를 BE에 push하고, FE가 REST로 조회하거나 WebSocket으로 실시간 수신하는 구조.
+
+### 8.1 자세 데이터 push (1호기 → BE)
+
+**`POST /api/posture/update`**
+
+1호기가 매 프레임(또는 상태 변화 시) 호출한다.
+
+**요청 본문:**
+
+```json
+{
+  "timestamp": "2026-04-29T09:00:00.000Z",
+  "main_status": "turtle_neck",
+  "main_mode": "delta",
+  "pitch_deg": 28.5,
+  "cva_mp_mean_deg": 52.3,
+  "lean_deg": 3.1,
+  "delta_pitch": 15.2,
+  "delta_cva": 8.7,
+  "calibrated": true
+}
+```
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| `timestamp` | `string` | ISO 8601, 프레임 캡처 시점 |
+| `main_status` | `string` | `normal` \| `warning` \| `turtle_neck` \| `posture_lean` \| `yaw_invalid` \| `distance_invalid` \| `invalid` |
+| `main_mode` | `string` | 판정 근거: `delta` (baseline 대비) \| `abs` (절대값) \| `lean` \| `yaw` \| `dist` |
+| `pitch_deg` | `float \| null` | 머리 숙임 각도 (°). 감지 실패 시 null |
+| `cva_mp_mean_deg` | `float \| null` | CVA 평균 각도 (°). 거북목 주 지표 |
+| `lean_deg` | `float \| null` | 몸통 기울기 각도 (°) |
+| `delta_pitch` | `float \| null` | baseline 대비 pitch 변화량 (°). 캘리브레이션 전 null |
+| `delta_cva` | `float \| null` | baseline 대비 CVA 변화량 (°). 캘리브레이션 전 null |
+| `calibrated` | `bool` | baseline 캘리브레이션 완료 여부 |
+
+**응답:**
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": null
+}
+```
+
+---
+
+### 8.2 현재 자세 상태 조회 (FE → BE)
+
+**`GET /api/posture/current`**
+
+FE 대시보드에서 최신 자세 스냅샷을 조회한다.
+
+**응답:**
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "timestamp": "2026-04-29T09:00:00.000Z",
+    "main_status": "turtle_neck",
+    "main_mode": "delta",
+    "pitch_deg": 28.5,
+    "cva_mp_mean_deg": 52.3,
+    "lean_deg": 3.1,
+    "delta_pitch": 15.2,
+    "delta_cva": 8.7,
+    "calibrated": true,
+    "stale": false
+  }
+}
+```
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| (위 push 필드 동일) | | |
+| `stale` | `bool` | 마지막 update 수신 후 3초 초과 시 `true` (1호기 연결 끊김 의심) |
+
+> 1호기에서 데이터를 아직 받지 못한 경우 `data: null` 반환.
+
+---
+
+### 8.3 WebSocket 실시간 자세 알림 (BE → FE)
+
+BE는 `main_status`가 변경될 때마다 WS로 FE에 브로드캐스트한다.
+
+```json
+{
+  "type": "posture",
+  "timestamp": "2026-04-29T09:00:00.000Z",
+  "data": {
+    "main_status": "turtle_neck",
+    "pitch_deg": 28.5,
+    "cva_mp_mean_deg": 52.3,
+    "delta_pitch": 15.2,
+    "delta_cva": 8.7
+  }
+}
+```
+
+> **FE 처리**: `main_status`가 `warning` 또는 `turtle_neck`일 때 상단 경고 배너 표시. `normal` 복귀 시 자동 해제.
+
+---
+
+### 8.4 자세 이력 조회 API
+
+**`GET /api/history/posture`**
+
+특정 날짜의 자세 상태를 N분 단위로 집계하여 반환한다.
+
+**Query Parameters:**
+- `date` (string, 필수): YYYY-MM-DD 형식 (예: "2026-04-29")
+- `interval_minutes` (int, 선택): 집계 단위 분 (기본값: 5)
+
+**응답:**
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": [
+    { "time": "09:00", "status": "good", "neckAngle": 12.5 },
+    { "time": "09:05", "status": "warning", "neckAngle": 25.1 },
+    { "time": "09:10", "status": "bad", "neckAngle": 33.2 }
+  ]
+}
+```
+
+---
+
+**`GET /api/history/posture/summary`**
+
+특정 날짜의 자세 통계 요약을 반환한다.
+
+**Query Parameters:**
+- `date` (string, 필수): YYYY-MM-DD 형식 (예: "2026-04-29")
+
+**응답:**
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "good_posture_ratio": 85.5,
+    "turtle_neck_count": 3,
+    "worst_time_range": "14:00~15:00"
+  }
+}
+```
+
+---
+
+### 8.5 `main_status` 값 정의
+
+| 값 | 의미 | FE 표시 |
+|----|------|--------|
+| `normal` | 정상 자세 | 초록 아이콘 |
+| `warning` | 경고 (임계값 근접) | 노란 아이콘 |
+| `turtle_neck` | 거북목 판정 | 빨간 배너 |
+| `posture_lean` | 몸통 기울기 과다 | 주황 아이콘 |
+| `yaw_invalid` | 고개 돌림 — 자세 판정 보류 | 회색 아이콘 |
+| `distance_invalid` | 카메라 거리 벗어남 | 회색 아이콘 |
+| `invalid` | pose 미검출 | 회색 아이콘 |
 
