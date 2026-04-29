@@ -79,6 +79,26 @@ class Coordinator:
         if result.tts_text:
             self._speak(result.tts_text)
 
+    def _on_estop(self, keyword: str, score: float) -> None:
+        """openWakeWord "멈춰" 감지 핸들러. detector 콜백 스레드에서 호출.
+
+        2호기로 e_stop 즉시 발행. 진행 중 STT 세션이 있으면 끊고 IDLE로 복귀시킨다.
+        TTS 재생 중이라도 RESPONDING 상태는 _speak finally에서 정리되므로 건드리지 않는다.
+        """
+        logger.warning(f"E-Stop 감지: keyword={keyword!r} score={score:.3f}")
+
+        if self._ws_publisher is not None:
+            self._ws_publisher.send_estop(reason=f"Voice E-Stop ({keyword}, score={score:.2f})")
+
+        if self._pipeline is not None and self._stt.is_active:
+            try:
+                self._stt.stop_session()
+            except Exception as e:
+                logger.error(f"E-Stop STT 종료 실패: {e}")
+
+        if self._voice_state.current != VoiceState.IDLE:
+            self._voice_state.transition(VoiceState.IDLE)
+
     def _speak(self, text: str) -> None:
         """동기 TTS: edge-tts로 합성 → Jabra로 재생. on_text 흐름 안에서 블로킹.
 
@@ -105,6 +125,7 @@ class Coordinator:
             detector=self._detector,
             stt=self._stt,
             on_text=self._on_text,
+            extra_handlers={"stop": self._on_estop},
             state_machine=self._voice_state,
         )
         logger.info(f"coordinator ready. 현재 모드: {self._state.get()}")
