@@ -1,4 +1,4 @@
-"""DeskMate 모드 전환 상태.
+"""Jabis 모드 전환 상태.
 
 4개 모드(focus/outing/movie/game)를 관리한다. 키워드 매칭(139 Tier1)과
 LLM reason 결과의 action=mode_switch 양쪽이 업데이트 주체가 될 수 있다.

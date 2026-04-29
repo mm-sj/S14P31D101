@@ -1,8 +1,8 @@
-"""DeskMate Function Calling Tools Schema (Phase 3-A).
+"""Jabis Function Calling Tools Schema (Phase 3-A).
 
 Ollama `/api/chat`의 `tools=[...]` 파라미터에 그대로 넣을 수 있는
 OpenAI 호환 function schema 리스트. Gemma 4 E4B가 prompt_v3 전체 프롬프트
-없이도 DeskMate 12 action의 스키마를 준수하도록 유도한다.
+없이도 Jabis 12 action의 스키마를 준수하도록 유도한다.
 
 설계 원칙 (docs/07_phase3_plan.md §A):
 - Single Source of Truth = validation.py. 모든 enum/제약은 여기서 import.
@@ -384,7 +384,7 @@ DESKMATE_TOOLS = [
         "function": {
             "name": "mode_switch",
             "description": (
-                "DeskMate의 4가지 모드를 전환한다. destination은 반드시 영문 enum "
+                "Jabis의 4가지 모드를 전환한다. destination은 반드시 영문 enum "
                 "하나: "
                 "focus=집중/공부/업무 시작 ('집중 모드', '공부할래', '일 해야지', "
                 "'작업 시작'). "
