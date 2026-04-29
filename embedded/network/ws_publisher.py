@@ -91,6 +91,18 @@ class WSPublisher:
         except queue.Full:
             logger.warning("ws_publisher queue full, dropping message")
 
+    def send_estop(self, reason: str = "Voice E-Stop") -> None:
+        """E-Stop 이벤트를 2호기로 즉시 발행. 음성 "멈춰" 키워드 핸들러에서 호출."""
+        msg = {
+            "type": "e_stop",
+            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "data": {"reason": reason},
+        }
+        try:
+            self._queue.put_nowait(msg)
+        except queue.Full:
+            logger.warning("ws_publisher queue full, dropping e_stop")
+
     def send_stt_command(self, text: str) -> None:
         """STT 결과 텍스트와 perception 스냅샷을 stt_command 메시지로 큐에 넣는다.
 
