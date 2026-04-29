@@ -34,7 +34,7 @@ from vision.perception_bus import PerceptionBus
 
 logger = logging.getLogger("ws_publisher")
 
-DEFAULT_URI = "ws://192.168.10.2:9000/ws"
+DEFAULT_URI = "ws://192.168.100.230:9000/ws"
 CONNECT_TIMEOUT = 3.0
 RETRY_DELAY = 2.0
 QUEUE_MAXSIZE = 100
