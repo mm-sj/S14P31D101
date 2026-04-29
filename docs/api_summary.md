@@ -1,6 +1,6 @@
 # Jabis API 구현 현황 요약
 
-> **최종 수정**: 2026.04.27  
+> **최종 수정**: 2026.04.29  
 > **작성자**: 박소연 (통신/통합 담당)  
 > **원본 계약 문서**: [api_contract.md](./api_contract.md)
 
@@ -36,6 +36,8 @@
 | `GET/POST /api/objects/{id}/positions` | FE → BE | ✅ 완료 | `objects.py` | 물체별/모드별 목표 위치(Home) 수동 등록 및 조회 |
 | `POST /api/objects/capture/{mode}` | FE/음성 → BE | ✅ 완료 | `objects.py` (신규) | 비전 기반 교시: 현재 인식된 모든 물체의 위치를 해당 모드로 자동 저장 |
 | `GET /api/vision/stream/{id}` | 1호기/2호기 → BE → FE | ✅ 완료 | `vision.py` | MJPEG 4채널 실시간 스트리밍 (top/front/arm-left/arm-right) |
+| `POST /api/posture/update` | 1호기 → BE | 🚧 미구현 | `posture.py` (신규) | 1호기가 매 프레임별 자세 판단 데이터 푸시 |
+| `GET /api/posture/current` | FE → BE | 🚧 미구현 | `posture.py` (신규) | 현재 사용자의 최신 자세 스냅샷 조회 |
 | `WS /ws` | BE → FE | ✅ 완료 | `ws.py` | 실시간 인식 결과(비전, 관절 등)를 FE로 뿌려주는 파이프라인 |
 
 ---
@@ -65,6 +67,7 @@
 | `perception` | 1호기 → 2호기 → BE | YOLO 감지 물체 목록 + 3D 좌표 (5fps) |
 | `e_stop` | 1호기 KWS → 2호기 → BE | 긴급 정지 이벤트 (FE 화면 빨간 알림용) |
 | `heartbeat` | BE | 연결 생존 확인 (FE 연결 상태 표시용) |
+| `posture` | 1호기 → BE | 자세 판정 결과 실시간 전송 (거북목 경고 표시용) |
 
 ---
 
