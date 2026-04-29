@@ -168,6 +168,10 @@ async def websocket_endpoint(websocket: WebSocket):
                     logger.critical("🚨 서보 모터 토크 강제 OFF 트리거 작동! (TODO: 여길 ROS2 발행부로 교체) 🚨")
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": "Successfully broadcasted E-STOP"}
+                elif msg_type == "e_stop_resume":
+                    logger.info("E-Stop 해제 수신 → 전체 broadcast")
+                    await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
+                    response = {"type": "ack", "message": "Successfully broadcasted e_stop_resume"}
                 elif msg_type == "perception":
                     # 통신망(BE 포함)에 있는 모든 인원에게 정보를 브로드캐스트 (릴레이 역할)
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))

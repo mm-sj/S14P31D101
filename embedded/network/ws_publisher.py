@@ -162,16 +162,31 @@ class WSPublisher:
         finally:
             loop.close()
 
+    async def _heartbeat_loop(self, ws) -> Optional[str]:
+        """5초마다 heartbeat를 2호기로 전송. 서버 10초 watchdog 유지용."""
+        try:
+            while self._running:
+                hb = {"type": "heartbeat", "timestamp": str(asyncio.get_event_loop().time())}
+                await ws.send(json.dumps(hb))
+                logger.debug("ws_publisher heartbeat sent")
+                await asyncio.sleep(5.0)
+        except websockets.ConnectionClosed:
+            logger.warning("ws_publisher heartbeat: connection closed")
+        except Exception as e:
+            logger.warning(f"ws_publisher heartbeat error: {e}")
+        return None
+
     async def _worker(self) -> None:
         while self._running:
             try:
                 async with websockets.connect(self._uri, open_timeout=self._connect_timeout) as ws:
                     logger.info(f"ws_publisher connected to {self._uri}")
-                    # 송신/수신을 병렬로 실행. 하나라도 끝나면 reconnect.
+                    # 송신/수신/heartbeat를 병렬로 실행. 하나라도 끝나면 reconnect.
                     done, pending = await asyncio.wait(
                         [
                             asyncio.ensure_future(self._send_loop(ws)),
                             asyncio.ensure_future(self._recv_loop(ws)),
+                            asyncio.ensure_future(self._heartbeat_loop(ws)),
                         ],
                         return_when=asyncio.FIRST_COMPLETED,
                     )
