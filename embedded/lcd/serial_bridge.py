@@ -107,6 +107,13 @@ class SerialBridge:
             "msg": msg,
         })
 
+    def _sync_time(self) -> None:
+        """연결 직후 Jetson 시스템 시각을 LCD에 전송."""
+        from datetime import datetime
+        now = datetime.now()
+        self._send({"type": "set_time", "h": now.hour, "m": now.minute, "s": now.second})
+        logger.info("time synced to LCD: %02d:%02d:%02d", now.hour, now.minute, now.second)
+
     def _send(self, data: dict) -> None:
         """JSON 직렬화 후 Serial로 전송. 연결 안 되어 있으면 무시."""
         with self._lock:
@@ -134,6 +141,7 @@ class SerialBridge:
                         self._port, self._baud, timeout=1.0
                     )
                     logger.info("serial connected: %s", self._port)
+                    self._sync_time()
                 except (serial.SerialException, OSError) as e:
                     logger.warning("serial connect failed: %s, retry in %.0fs", e, RECONNECT_DELAY)
                     time.sleep(RECONNECT_DELAY)
