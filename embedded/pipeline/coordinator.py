@@ -147,14 +147,39 @@ class Coordinator:
         if self._lcd is not None:
             self._lcd.send_display_update(mode=new, status="active", message="")
 
+    def _on_task_status_lcd(self, status: str, target_object: str) -> None:
+        """2호기 task_status 수신 → LCD display_update 전달.
+
+        LCD status 매핑 (펌웨어 v2.6 drawMainPage 기준):
+          executing → "Executing..."   (타일 하단 표시)
+          complete  → "active"         (표시 없음, 정상 화면)
+          failed    → "alert"          (헤더 빨간 + "! ALERT !")
+          그 외     → "active"
+        """
+        if self._lcd is None:
+            return
+        lcd_status_map = {
+            "executing": "Executing...",
+            "complete":  "active",
+            "failed":    "alert",
+        }
+        lcd_status = lcd_status_map.get(status, "active")
+        message = target_object if status == "executing" and target_object else ""
+        self._lcd.send_display_update(
+            mode=self._state.get(),
+            status=lcd_status,
+            message=message,
+        )
+
     def run(self) -> None:
         """메인 루프 진입. 블로킹. Ctrl+C로 종료."""
         if self._ws_publisher is not None:
-            # LCD bridge가 있으면 2호기 arm_state "moving" 감지 콜백 등록
+            # LCD bridge가 있으면 2호기 arm_state "moving" / task_status 콜백 등록
             if self._lcd is not None:
                 self._ws_publisher.set_on_robot_moving(
                     lambda: self._lcd.send_robot_signal("moving")
                 )
+                self._ws_publisher.set_on_task_status(self._on_task_status_lcd)
             self._ws_publisher.start()
 
         # LCD bridge 시작 + ModeState 구독
