@@ -5,7 +5,7 @@
     embedded/benchmarks/results/realtime_*_warm.jsonl
 
 워밍업(warmup=true) + 실패(error!=null) 자동 제외.
-통계 표 + ASCII 막대 + 자동 결론을 stdout + embedded/docs/bottleneck_analysis_realtime.md 둘 다 출력.
+통계 표 + ASCII 막대 + 자동 결론을 stdout + embedded/docs/301_e2e_병목분석.md 둘 다 출력.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_RESULTS_DIR = Path(__file__).parent / "results"
-DEFAULT_DOC_PATH = Path(__file__).parent.parent / "docs" / "bottleneck_analysis_realtime.md"
+DEFAULT_DOC_PATH = Path(__file__).parent.parent / "docs" / "301_e2e_병목분석.md"
 
 
 # ─────────────────────────────── 로딩 ───────────────────────────────
@@ -366,7 +366,7 @@ def main() -> int:
     p.add_argument("--cold", type=Path, default=None, help="cold jsonl 명시 (생략 시 최신 자동)")
     p.add_argument("--warm", type=Path, default=None, help="warm jsonl 명시 (생략 시 최신 자동)")
     p.add_argument("--doc-path", type=Path, default=DEFAULT_DOC_PATH,
-                   help="md 출력 경로 (기본: embedded/docs/bottleneck_analysis_realtime.md)")
+                   help="md 출력 경로 (기본: embedded/docs/301_e2e_병목분석.md)")
     args = p.parse_args()
 
     cold_path = args.cold
