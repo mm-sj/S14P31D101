@@ -172,6 +172,10 @@ async def websocket_endpoint(websocket: WebSocket):
                     # 통신망(BE 포함)에 있는 모든 인원에게 정보를 브로드캐스트 (릴레이 역할)
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": f"Successfully got {msg_type} and broadcasted!"}
+                elif msg_type == "task_status":
+                    # 로봇 태스크 상태(executing/complete/failed) → 모든 클라이언트에 broadcast
+                    await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
+                    response = {"type": "ack", "message": "Successfully broadcasted task_status"}
                 elif msg_type == "stt_command":
                     response = {"type": "ack", "message": "Successfully got stt_command data!"}
                 else:
