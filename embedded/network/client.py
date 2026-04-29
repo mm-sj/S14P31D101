@@ -3,6 +3,7 @@ import json
 import logging
 import time
 import threading
+from datetime import datetime, timezone
 import websockets
 from websockets.exceptions import ConnectionClosed
 
@@ -47,11 +48,26 @@ class JabisClient:
         """비전 담당자가 사용할 함수: 인식된 물체 리스트를 넘기면 2호기로 쏴줍니다."""
         msg = {
             "type": "perception",
-            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
-            "objects": objects
+            "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "objects": objects,
         }
         self._send_data_threadsafe(msg)
-        
+
+    def send_full_perception(self, objects: list, posture: dict | None = None):
+        """objects + posture(선택)를 포함한 전체 perception 메시지를 2호기로 전송.
+
+        posture 필드 예:
+          {"forward_offset_m": 0.031, "neck_duration_min": 0, "status": "warning", "cva_deg": 54.3}
+        """
+        msg = {
+            "type": "perception",
+            "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "objects": objects,
+        }
+        if posture is not None:
+            msg["posture"] = posture
+        self._send_data_threadsafe(msg)
+
     def send_estop(self, reason: str = "Voice Command E-Stop"):
         """음성 담당자가 사용할 함수: '멈춰' 키워드 인식 시 호출합니다."""
         msg = {
