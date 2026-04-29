@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-ENV_FILE="$ROOT_DIR/config/lerobot/teleop.env"
+ENV_FILE="${LEROBOT_CAMERA_ENV:-$ROOT_DIR/config/lerobot/teleop.env}"
 CAMERA_KEY="${1:-front}"
 
 cd "$ROOT_DIR"

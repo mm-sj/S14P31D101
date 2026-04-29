@@ -1,0 +1,17 @@
+{
+  "_comment": "Follower rest pose 템플릿. 13_capture_rest_pose.sh follower 로 덮어쓰세요.",
+  "pose": {
+    "shoulder_pan.pos": 88.264,
+    "shoulder_lift.pos": -103.473,
+    "elbow_flex.pos": 96.352,
+    "wrist_flex.pos": 58.462,
+    "wrist_roll.pos": 11.912,
+    "gripper.pos": 0.869
+  },
+  "jitter_deg": 2.0,
+  "wiggle_amplitude_deg": 5.0,
+  "wiggle_duration_s": 2.0,
+  "wiggle_cycles": 2,
+  "move_duration_s": 3.0,
+  "settle_wait_s": 1.0
+}
