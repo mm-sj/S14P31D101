@@ -1,6 +1,126 @@
-def main():
-    print("Hello from embedded!")
+"""1호기 음성 파이프라인 진입점.
+
+부품 조립:
+    MultiWakeWordDetector(jarvis + stop)
+        + WhisperSTT(faster-whisper small CPU int8)
+        + OllamaReasoner(prompt_v3 → 2호기 11434)
+        + ModeRouter(reasoner)
+        + WSPublisher(2호기 9000/ws)
+        ─→ Coordinator.run()  (블로킹, Ctrl+C 종료)
+
+외부 의존성:
+    - 2호기 Ollama 데몬 도달 가능 (OLLAMA_KEEP_ALIVE=0 권장)
+    - 2호기 WS 서버 도달 가능 (없으면 best-effort, 1호기는 안 죽음)
+    - Jabra 마이크/스피커 (sounddevice가 자동 탐색)
+    - GUI 정지 상태 (LLM 메모리 8GB 제약)
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import signal
+import sys
+
+from llm.prompt_v3 import SYSTEM_PROMPT_V3
+from llm.reason import DEFAULT_HOST, DEFAULT_MODEL, DEFAULT_PORT, OllamaReasoner
+from mode.router import ModeRouter
+from network.ws_publisher import DEFAULT_URI as DEFAULT_WS_URI
+from network.ws_publisher import WSPublisher
+from pipeline.coordinator import Coordinator
+from voice.detector import MultiWakeWordDetector
+from voice.stt_whisper import WhisperSTT
+
+# voice/test_wake_live.py 실측 기준 (145 Phase 2)
+KEYWORD_MODELS = {
+    "jarvis": "jarvis_ko.onnx",
+    "stop":   "stop_ko.onnx",
+}
+THRESHOLDS = {
+    "jarvis": 0.6,   # 무음 FP 0.578 차단
+    "stop":   0.3,   # E-Stop FN 금지 우선
+}
+COOLDOWNS = {
+    "jarvis": 1.5,
+    "stop":   0.0,   # E-Stop 스팸 허용 (handler idempotent)
+}
+
+
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="DeskMate 1호기 음성 파이프라인")
+    p.add_argument("--ollama-host", default=DEFAULT_HOST)
+    p.add_argument("--ollama-port", type=int, default=DEFAULT_PORT)
+    p.add_argument("--ollama-model", default=DEFAULT_MODEL,
+                   help="2호기 Ollama 등록명. 131에서 q4_0+FA+ctx4096 채택본을 가리키게 둘 것.")
+    p.add_argument("--ws-uri", default=DEFAULT_WS_URI,
+                   help="2호기 WebSocket. status/stt_command/e_stop 발행. 도달 불가 시 best-effort.")
+    p.add_argument("--whisper-size", default="small", choices=["tiny", "base", "small", "medium"])
+    p.add_argument("--mic", type=int, default=None,
+                   help="sounddevice 입력 인덱스. 생략 시 Jabra 자동 탐색.")
+    p.add_argument("--log-level", default="INFO",
+                   choices=["DEBUG", "INFO", "WARNING", "ERROR"])
+    return p.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+
+    logging.basicConfig(
+        level=getattr(logging, args.log_level),
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+    log = logging.getLogger("main")
+
+    log.info("detector 로딩 (openWakeWord)")
+    detector = MultiWakeWordDetector(
+        keyword_models=KEYWORD_MODELS,
+        thresholds=THRESHOLDS,
+        cooldowns=COOLDOWNS,
+    )
+
+    log.info(f"WhisperSTT 로딩 (size={args.whisper_size}, cpu+int8)")
+    stt = WhisperSTT(
+        model_size=args.whisper_size,
+        device="cpu",
+        compute_type="int8",
+        language="ko",
+    )
+
+    log.info(f"OllamaReasoner: {args.ollama_host}:{args.ollama_port} model={args.ollama_model}")
+    reasoner = OllamaReasoner(
+        host=args.ollama_host,
+        port=args.ollama_port,
+        model=args.ollama_model,
+        system_prompt=SYSTEM_PROMPT_V3,
+    )
+
+    router = ModeRouter(reasoner=reasoner)
+
+    log.info(f"WSPublisher → {args.ws_uri}")
+    ws_publisher = WSPublisher(uri=args.ws_uri)
+
+    coord = Coordinator(
+        detector=detector,
+        stt=stt,
+        reasoner=reasoner,
+        router=router,
+        ws_publisher=ws_publisher,
+    )
+
+    def _sigterm(signum, frame):
+        log.info(f"signal {signum} → coordinator stop")
+        coord.stop()
+
+    signal.signal(signal.SIGINT, _sigterm)
+    signal.signal(signal.SIGTERM, _sigterm)
+
+    log.info("coordinator.run() 진입 — Ctrl+C 로 종료")
+    try:
+        coord.run()
+    except KeyboardInterrupt:
+        log.info("KeyboardInterrupt")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
