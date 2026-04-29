@@ -59,6 +59,7 @@ class WSPublisher:
         self._subscribed = False
         self._perception_bus = perception_bus
         self._on_robot_moving: Optional[Callable[[], None]] = None
+        self._on_task_status: Optional[Callable[[str, str], None]] = None
 
     def start(self) -> None:
         if self._running:
@@ -97,6 +98,15 @@ class WSPublisher:
     def set_on_robot_moving(self, callback: Callable[[], None]) -> None:
         """2호기 arm_state "moving" 감지 시 호출될 콜백 등록. LCD bridge용."""
         self._on_robot_moving = callback
+
+    def set_on_task_status(self, callback: Callable[[str, str], None]) -> None:
+        """2호기 task_status 수신 시 호출될 콜백 등록. LCD bridge용.
+
+        callback(status: str, target_object: str)
+          status       — "executing" | "complete" | "failed" | "pending" | "cancelled"
+          target_object — 태스크 대상 물체 (e.g. "cup"), 없으면 빈 문자열
+        """
+        self._on_task_status = callback
 
     def send_estop(self, reason: str = "Voice E-Stop") -> None:
         """E-Stop 이벤트를 2호기로 즉시 발행. 음성 "멈춰" 키워드 핸들러에서 호출."""
@@ -212,6 +222,14 @@ class WSPublisher:
                                 self._on_robot_moving()
                             except Exception:
                                 logger.exception("on_robot_moving callback error")
+                elif msg_type == "task_status":
+                    if self._on_task_status is not None:
+                        status = data.get("status", "")
+                        target_object = data.get("target_object", "") or ""
+                        try:
+                            self._on_task_status(status, target_object)
+                        except Exception:
+                            logger.exception("on_task_status callback error")
         except websockets.ConnectionClosed:
             logger.warning("ws_publisher recv: connection closed")
         except Exception as e:
