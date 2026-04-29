@@ -9,9 +9,9 @@
     "gripper.pos": 2.156
   },
   "jitter_deg": 0.0,
-  "wiggle_amplitude_deg": 2.0,
-  "wiggle_duration_s": 1.2,
-  "wiggle_cycles": 2,
+  "wiggle_amplitude_deg": 0.0,
+  "wiggle_duration_s": 0.0,
+  "wiggle_cycles": 0,
   "move_duration_s": 1.5,
   "settle_wait_s": 0.2
 }

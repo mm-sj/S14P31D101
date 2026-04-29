@@ -1,0 +1,16 @@
+{
+  "jitter_deg": 0.0,
+  "wiggle_amplitude_deg": 0.0,
+  "wiggle_duration_s": 0.0,
+  "wiggle_cycles": 0,
+  "move_duration_s": 3.0,
+  "settle_wait_s": 1.0,
+  "pose": {
+    "shoulder_pan.pos": -9.495,
+    "shoulder_lift.pos": -103.56,
+    "elbow_flex.pos": 22.242,
+    "wrist_flex.pos": 87.912,
+    "wrist_roll.pos": 5.407,
+    "gripper.pos": 97.626
+  }
+}
