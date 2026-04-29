@@ -62,6 +62,10 @@ export interface Detection {
   position3d: { x: number; y: number; z: number } | null;
   /** 홈 위치에서 벗어났는지 여부 */
   isDisplaced: boolean;
+  /** Top View 2D 바운딩 박스 [x1, y1, x2, y2] — 카메라 원본 픽셀 좌표 */
+  bbox?: [number, number, number, number];
+  /** 물체 실제 높이 (단위: m) — cam_h - depth 로 임베디드에서 계산 */
+  size3d?: { h: number };
 }
 
 /** 자세 분석 결과 (posture) */
