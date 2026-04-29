@@ -36,7 +36,7 @@ class ConnectionManager:
             self.active_connections.remove(websocket)
             self.last_heartbeats.pop(websocket, None)
             logger.info(f"Client disconnected. Total active connections: {len(self.active_connections)}")
-            logger.critical("🚨 [E-STOP] 클라이언트 연결이 끊어졌습니다! 서보 모터 토크를 강제 OFF 합니다! 🚨")
+            logger.warning("⚠️ 클라이언트 연결 해제 감지. 실제 E-STOP은 watchdog 타임아웃 시 발동.")
 
     def update_heartbeat(self, websocket: WebSocket):
         # 하트비트가 수신될 때마다 생존 시간을 가장 최신 시간으로 갱신
@@ -168,10 +168,18 @@ async def websocket_endpoint(websocket: WebSocket):
                     logger.critical("🚨 서보 모터 토크 강제 OFF 트리거 작동! (TODO: 여길 ROS2 발행부로 교체) 🚨")
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": "Successfully broadcasted E-STOP"}
+                elif msg_type == "e_stop_resume":
+                    logger.info("E-Stop 해제 수신 → 전체 broadcast")
+                    await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
+                    response = {"type": "ack", "message": "Successfully broadcasted e_stop_resume"}
                 elif msg_type == "perception":
                     # 통신망(BE 포함)에 있는 모든 인원에게 정보를 브로드캐스트 (릴레이 역할)
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": f"Successfully got {msg_type} and broadcasted!"}
+                elif msg_type == "task_status":
+                    # 로봇 태스크 상태(executing/complete/failed) → 모든 클라이언트에 broadcast
+                    await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
+                    response = {"type": "ack", "message": "Successfully broadcasted task_status"}
                 elif msg_type == "stt_command":
                     response = {"type": "ack", "message": "Successfully got stt_command data!"}
                 else:
