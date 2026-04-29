@@ -58,7 +58,7 @@ assert _all_cat_actions == VALID_ACTIONS, (
 )
 
 FC_SYSTEM_PROMPT = (
-    "당신은 DeskMate 로봇의 판단 엔진입니다. 사용자 명령과 상황에 맞는 "
+    "당신은 Jabis 로봇의 판단 엔진입니다. 사용자 명령과 상황에 맞는 "
     "함수를 정확히 하나만 호출하세요. 함수 외 텍스트 응답은 금지합니다."
 )
 

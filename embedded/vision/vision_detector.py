@@ -40,6 +40,7 @@ class DetectedObject:
     confidence: float
     bbox: list[int]  # [x1, y1, x2, y2]
     position_3d: dict[str, float] | None = None  # {x, y, z} 미터
+    size_3d: dict[str, float] | None = None       # {h} 미터 (cam_h - z)
     home_position: dict[str, float] | None = None
     is_displaced: bool = False
 
@@ -50,6 +51,7 @@ class DetectedObject:
             "name": self.name,
             "confidence": self.confidence,
             "position_3d": self.position_3d,
+            "size_3d": self.size_3d,
             "is_displaced": self.is_displaced,
         }
 
@@ -58,7 +60,7 @@ def build_perception_json(detections: list[DetectedObject]) -> dict:
     """기획서 7절 perception JSON 통합 출력 포맷 생성."""
     return {
         "type": "perception",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
         "objects": [det.to_dict() for det in detections],
     }
 
@@ -80,12 +82,14 @@ class YoloDetector:
         confidence: float = 0.5,
         displacement_threshold: float = 0.10,
         deproject_fn: Callable | None = None,
+        cam_h: float = 0.55,
     ) -> None:
         self._det_model_path = det_model
         self._seg_model_path = seg_model
         self._confidence = confidence
         self._displacement_threshold = displacement_threshold
         self._deproject_fn = deproject_fn or _rs_deproject
+        self._cam_h = cam_h  # 카메라 마운트 높이 (m), size_3d.h = cam_h - z 계산에 사용
 
         self._models: dict[str, YOLO] = {}
         self._mode = self.NORMAL
@@ -174,6 +178,7 @@ class YoloDetector:
 
             # 3D 좌표 계산
             position_3d = None
+            size_3d = None
             if depth_frame is not None:
                 cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
                 distance = self._get_stable_distance(depth_frame, cx, cy)
@@ -188,6 +193,11 @@ class YoloDetector:
                     }
                 elif distance > 0:
                     position_3d = {"x": 0.0, "y": 0.0, "z": round(distance, 4)}
+
+                # 물체 높이: 카메라 마운트 높이 - depth(z)
+                if position_3d is not None:
+                    h = round(max(0.0, self._cam_h - position_3d["z"]), 4)
+                    size_3d = {"h": h}
 
             # 등록된 물체 매칭 + 변위 판정
             matched_id, home_pos, displaced = self._match_registered(
@@ -204,6 +214,7 @@ class YoloDetector:
                     confidence=round(conf, 4),
                     bbox=[x1, y1, x2, y2],
                     position_3d=position_3d,
+                    size_3d=size_3d,
                     home_position=home_pos,
                     is_displaced=displaced,
                 )

@@ -1,5 +1,6 @@
 *.bak
 scripts/outputs/
 outputs/.last_dataset
+benchmarks/results/*.jsonl
 !scripts/lerobot/lib/
 !scripts/lerobot/lib/dataset_env.sh

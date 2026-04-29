@@ -17,7 +17,7 @@ from lerobot.motors.feetech import FeetechMotorsBus
 from lerobot.robots.so_follower.config_so_follower import SOFollowerRobotConfig
 from lerobot.robots.so_follower.so_follower import SOFollower
 import lerobot.robots.so_follower.so_follower as so_follower_module
-from lerobot.scripts.lerobot_teleoperate import main
+import lerobot.scripts.lerobot_teleoperate as teleoperate_module
 from lerobot.teleoperators.so_leader.config_so_leader import SOLeaderTeleopConfig
 from lerobot.teleoperators.so_leader.so_leader import SOLeader
 from lerobot.utils.constants import HF_LEROBOT_CALIBRATION, ROBOTS, TELEOPERATORS
@@ -47,6 +47,14 @@ _LAST_PEAK_SAMPLE_TS_BY_FOLLOWER_ID: dict[int, float] = {}
 _LAST_PEAK_POSITION_BY_FOLLOWER_ID: dict[int, dict[str, tuple[float, int]]] = {}
 _LAST_CLAMP_WARNING_TS = 0.0
 _SUPPRESSED_CLAMP_WARNINGS = 0
+_POSE_CAPTURE_DEFAULTS = {
+    "jitter_deg": 0.0,
+    "wiggle_amplitude_deg": 0.0,
+    "wiggle_duration_s": 0.0,
+    "wiggle_cycles": 0,
+    "move_duration_s": 3.0,
+    "settle_wait_s": 1.0,
+}
 
 
 def _patch_feetech_sync_read_retry():
@@ -327,6 +335,7 @@ def _patch_follower_motor_diag():
 
     def patched_get_observation(self):  # noqa: ANN001
         observation = original_get_observation(self)
+        _capture_follower_pose_on_trigger(observation)
         _record_peak_load_sample(self)
         if _env_flag("SO101_TELEOP_DIAG_ENABLE", False):
             _print_follower_motor_diag(self)
@@ -336,6 +345,94 @@ def _patch_follower_motor_diag():
 
 
 _patch_follower_motor_diag()
+
+
+def _pose_from_observation(obs: dict) -> dict[str, float]:
+    return {k: round(float(v), 3) for k, v in obs.items() if k.endswith(".pos")}
+
+
+def _capture_pose_path() -> Path | None:
+    raw_path = os.environ.get("SO101_CAPTURE_FOLLOWER_POSE_ON_EXIT", "").strip()
+    if not raw_path:
+        return None
+
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    return path
+
+
+def _save_follower_pose(path: Path, obs: dict) -> None:
+    pose = _pose_from_observation(obs)
+    if not pose:
+        raise RuntimeError("follower observation에 .pos joint 값이 없습니다.")
+
+    if path.exists():
+        data = json.loads(path.read_text())
+    else:
+        data = dict(_POSE_CAPTURE_DEFAULTS)
+    data["pose"] = pose
+    for key, value in _POSE_CAPTURE_DEFAULTS.items():
+        data.setdefault(key, value)
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    print(f"\n[capture] follower pose saved: {path}", file=sys.stderr)
+    for key, value in pose.items():
+        print(f"  {key}: {value}", file=sys.stderr)
+
+
+def _capture_follower_pose_on_trigger(obs: dict) -> None:
+    path = _capture_pose_path()
+    if path is None:
+        return
+
+    raw_trigger = os.environ.get("SO101_CAPTURE_FOLLOWER_POSE_TRIGGER", "").strip()
+    if not raw_trigger:
+        return
+    trigger_path = Path(raw_trigger).expanduser()
+    if not trigger_path.exists():
+        return
+
+    try:
+        _save_follower_pose(path, obs)
+        trigger_path.unlink(missing_ok=True)
+        raw_done = os.environ.get("SO101_CAPTURE_FOLLOWER_POSE_DONE", "").strip()
+        if raw_done:
+            Path(raw_done).expanduser().write_text(str(path) + "\n")
+    except Exception as exc:  # noqa: BLE001
+        print(f"\n[capture] follower pose 저장 실패: {exc}", file=sys.stderr)
+
+
+def _capture_follower_pose_if_requested(robot: object) -> None:
+    path = _capture_pose_path()
+    if path is None:
+        return
+
+    try:
+        obs = robot.get_observation()  # type: ignore[attr-defined]
+        _save_follower_pose(path, obs)
+    except Exception as exc:  # noqa: BLE001
+        print(f"\n[capture] follower pose 저장 실패: {exc}", file=sys.stderr)
+
+
+def _patch_teleop_loop_pose_capture() -> None:
+    original_teleop_loop = teleoperate_module.teleop_loop
+
+    def patched_teleop_loop(*args, **kwargs):  # noqa: ANN002, ANN003
+        robot = kwargs.get("robot")
+        if robot is None and len(args) >= 2:
+            robot = args[1]
+        try:
+            return original_teleop_loop(*args, **kwargs)
+        finally:
+            if robot is not None:
+                _capture_follower_pose_if_requested(robot)
+
+    teleoperate_module.teleop_loop = patched_teleop_loop
+
+
+_patch_teleop_loop_pose_capture()
 
 
 def _env_flag(name: str, default: bool) -> bool:
@@ -535,4 +632,4 @@ def _run_preflight() -> None:
 if __name__ == "__main__":
     _run_preflight()
     _armed_prompt()
-    main()
+    teleoperate_module.main()

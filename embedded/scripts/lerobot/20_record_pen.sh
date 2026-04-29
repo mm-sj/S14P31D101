@@ -45,6 +45,11 @@ COMMAND_OVERRIDE_NAMES=(
   REST_MAX_FOLLOWING_ERROR_DEG
   MANAGE_ZMQ_RELAYS
   ZMQ_WAIT_TIMEOUT_S
+  RECORD_SESSION_MODE
+  AUX_CAMERA_ARM_ENABLE
+  AUX_CAMERA_ARM_SIDE
+  AUX_CAMERA_ARM_HOLD
+  AUX_CAMERA_SETUP_WAIT_S
 )
 declare -A COMMAND_OVERRIDES=()
 for name in "${COMMAND_OVERRIDE_NAMES[@]}"; do
@@ -116,6 +121,8 @@ MANAGE_ZMQ_RELAYS="${MANAGE_ZMQ_RELAYS:-true}"
 AUTO_REST_MOVES="${AUTO_REST_MOVES:-true}"
 RELAY_PIDS=()
 RELAY_LOG_DIR=""
+AUX_CAMERA_PID=""
+AUX_CAMERA_SIDE=""
 
 resolve_dataset_dir() {
   if [[ -n "${DATASET_ROOT:-}" ]]; then
@@ -124,6 +131,25 @@ resolve_dataset_dir() {
     local lerobot_home="${HF_LEROBOT_HOME:-${HOME}/.cache/huggingface/lerobot}"
     printf '%s\n' "${lerobot_home}/${DATASET_REPO_ID}"
   fi
+}
+
+dataset_total_episodes() {
+  local info_path
+  info_path="$(resolve_dataset_dir)/meta/info.json"
+  if [[ ! -f "$info_path" ]]; then
+    printf '%s\n' 0
+    return 0
+  fi
+  python3 - "$info_path" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        print(int(json.load(f).get("total_episodes", 0)))
+except Exception:
+    print(0)
+PY
 }
 
 # 테스트용: RECORD_CLEAN=true 로 실행하면 기존 데이터셋 폴더를 먼저 지움.
@@ -154,12 +180,6 @@ if [[ -d "$DATASET_DIR" && "${RESUME:-false}" != "true" && "${RECORD_CLEAN:-fals
   exit 3
 fi
 
-: "${ROBOT_TYPE:?ROBOT_TYPE is required}"
-: "${ROBOT_PORT:?ROBOT_PORT is required}"
-: "${ROBOT_ID:?ROBOT_ID is required}"
-: "${TELEOP_TYPE:?TELEOP_TYPE is required}"
-: "${TELEOP_PORT:?TELEOP_PORT is required}"
-: "${TELEOP_ID:?TELEOP_ID is required}"
 : "${DATASET_REPO_ID:?DATASET_REPO_ID is required}"
 : "${SINGLE_TASK:?SINGLE_TASK is required}"
 : "${NUM_EPISODES:?NUM_EPISODES is required}"
@@ -167,6 +187,20 @@ fi
 : "${EPISODE_TIME_S:?EPISODE_TIME_S is required}"
 : "${RESET_TIME_S:?RESET_TIME_S is required}"
 : "${PUSH_TO_HUB:?PUSH_TO_HUB is required}"
+: "${ROBOT_TYPE:?ROBOT_TYPE is required}"
+: "${ROBOT_PORT:?ROBOT_PORT is required}"
+: "${ROBOT_ID:?ROBOT_ID is required}"
+: "${TELEOP_TYPE:?TELEOP_TYPE is required}"
+: "${TELEOP_PORT:?TELEOP_PORT is required}"
+: "${TELEOP_ID:?TELEOP_ID is required}"
+
+RECORD_EPISODE_TIME_S="$EPISODE_TIME_S"
+case "${EPISODE_TIME_S,,}" in
+  manual|none|infinite|0)
+    RECORD_EPISODE_TIME_S="${MANUAL_EPISODE_TIME_S:-86400}"
+    echo "[manual] EPISODE_TIME_S=${EPISODE_TIME_S} -> arrow-key 종료 모드 (${RECORD_EPISODE_TIME_S}s guard)"
+    ;;
+esac
 
 goto_rest() {
   local mode="$1"
@@ -198,6 +232,118 @@ cleanup_zmq_relays() {
     rm -rf "$RELAY_LOG_DIR"
   fi
   RELAY_LOG_DIR=""
+}
+
+opposite_side() {
+  case "$1" in
+    left) printf '%s\n' "right" ;;
+    right) printf '%s\n' "left" ;;
+    *) return 1 ;;
+  esac
+}
+
+stop_aux_camera_hold() {
+  if [[ -n "$AUX_CAMERA_PID" ]] && kill -0 "$AUX_CAMERA_PID" 2>/dev/null; then
+    kill "$AUX_CAMERA_PID" 2>/dev/null || true
+    wait "$AUX_CAMERA_PID" 2>/dev/null || true
+  fi
+  AUX_CAMERA_PID=""
+}
+
+cleanup_aux_camera_arm() {
+  stop_aux_camera_hold
+  AUX_CAMERA_SIDE=""
+}
+
+setup_aux_camera_arm() {
+  if [[ -z "$SELECTED_SIDE" ]]; then
+    echo "[aux_camera] selected side가 없어 보조 카메라 팔 setup을 건너뜁니다."
+    return 0
+  fi
+
+  local enable="${AUX_CAMERA_ARM_ENABLE:-false}"
+  case "${enable,,}" in
+    true|1|yes|on)
+      ;;
+    auto)
+      if [[ "$SELECTED_SIDE" != "left" ]]; then
+        echo "[aux_camera] auto mode: selected side가 left가 아니어서 보조 카메라 팔 setup을 건너뜁니다: $SELECTED_SIDE"
+        return 0
+      fi
+      ;;
+    false|0|no|off|"")
+      return 0
+      ;;
+    *)
+      echo "[aux_camera] AUX_CAMERA_ARM_ENABLE 값은 true/false/auto 중 하나여야 합니다: $enable"
+      return 2
+      ;;
+  esac
+
+  local aux_side="${AUX_CAMERA_ARM_SIDE:-}"
+  if [[ -z "$aux_side" || "$aux_side" == "opposite" ]]; then
+    aux_side="$(opposite_side "$SELECTED_SIDE")"
+  else
+    aux_side="$(normalize_side_input "$aux_side")"
+  fi
+  if [[ "$aux_side" == "$SELECTED_SIDE" ]]; then
+    echo "[aux_camera] active side와 aux side가 같아 보조 카메라 팔 setup을 건너뜁니다: $aux_side"
+    return 0
+  fi
+
+  local pose_path="$ROOT_DIR/config/lerobot/follower_${aux_side}_camera_aux_pose.json"
+  if [[ ! -f "$pose_path" ]]; then
+    echo "[aux_camera] camera_aux pose json 이 없습니다: $pose_path"
+    echo "             먼저 ./scripts/lerobot/17_capture_camera_aux_pose.sh --side $aux_side 를 실행하세요."
+    return 1
+  fi
+
+  echo "[aux_camera] ${aux_side} follower를 camera_aux 자세로 이동합니다."
+  AUX_CAMERA_SIDE="$aux_side"
+  local -a aux_cmd=(
+    uv run python scripts/lerobot/calibration/internal/goto_follower_pose.py
+    --pose "$pose_path"
+  )
+  if [[ "${AUX_CAMERA_ARM_HOLD:-true}" == "true" ]]; then
+    aux_cmd+=(--hold)
+  fi
+
+  (
+    export_side_runtime_env "$aux_side"
+    "${aux_cmd[@]}"
+  ) &
+  AUX_CAMERA_PID=$!
+  sleep "${AUX_CAMERA_SETUP_WAIT_S:-4}"
+  if ! kill -0 "$AUX_CAMERA_PID" 2>/dev/null; then
+    echo "[aux_camera] camera_aux 이동 프로세스가 바로 종료되었습니다."
+    wait "$AUX_CAMERA_PID" 2>/dev/null || true
+    AUX_CAMERA_PID=""
+    AUX_CAMERA_SIDE=""
+    return 1
+  fi
+}
+
+park_aux_camera_arm() {
+  if [[ -z "$AUX_CAMERA_SIDE" ]]; then
+    return 0
+  fi
+
+  local aux_side="$AUX_CAMERA_SIDE"
+  local rest_pose="$ROOT_DIR/config/lerobot/follower_${aux_side}_rest_pose.json"
+  if [[ ! -f "$rest_pose" ]]; then
+    echo "[aux_camera] rest pose json 이 없어 aux camera arm park를 건너뜁니다: $rest_pose"
+    return 0
+  fi
+
+  stop_aux_camera_hold
+  echo "[aux_camera] ${aux_side} follower를 rest 자세로 복귀합니다."
+  (
+    export_side_runtime_env "$aux_side"
+    uv run python scripts/lerobot/calibration/internal/goto_follower_pose.py \
+      --pose "$rest_pose" \
+      --duration-s "${AUX_CAMERA_PARK_DURATION_S:-1.5}"
+  ) || echo "[warn] aux camera arm rest 복귀 실패 (수동 확인 필요)"
+  AUX_CAMERA_SIDE=""
 }
 
 ensure_zmq_stream() {
@@ -299,6 +445,33 @@ stop_timer() {
   TIMER_PID=""
 }
 
+print_record_key_guide() {
+  echo "[keys] → : 현재 episode 저장 요청"
+  echo "[keys] ← : 현재 episode 폐기 후 같은 episode 다시 녹화"
+  echo "[keys] ESC: 전체 record 종료"
+}
+
+print_key_event_banner() {
+  local event="$1"
+  echo
+  echo "==================================="
+  case "$event" in
+    save)
+      echo "=== → 입력 감지: 현재 episode 저장 처리 중 ==="
+      echo "=== 로봇/카메라 저장이 끝날 때까지 기다리세요 ==="
+      ;;
+    rerecord)
+      echo "=== ← 입력 감지: 현재 episode 폐기 / 재녹화 ==="
+      echo "=== 다음 '실제 기록 시작' 배너를 기다리세요 ==="
+      ;;
+    stop)
+      echo "=== ESC 입력 감지: 전체 record 종료 중 ==="
+      ;;
+  esac
+  echo "==================================="
+  echo
+}
+
 cleanup_logs() {
   if [[ -n "$LOG_DIR" ]] && [[ -d "$LOG_DIR" ]]; then
     rm -rf "$LOG_DIR"
@@ -337,6 +510,8 @@ final_park() {
 }
 on_exit() {
   final_park
+  park_aux_camera_arm
+  cleanup_aux_camera_arm
   cleanup_zmq_relays
 }
 trap on_exit EXIT
@@ -353,13 +528,15 @@ BASE_CMD=(
   "--teleop.type=${TELEOP_TYPE}"
   "--teleop.port=${TELEOP_PORT}"
   "--teleop.id=${TELEOP_ID}"
+)
+
+BASE_CMD+=(
   "--dataset.repo_id=${DATASET_REPO_ID}"
   "--dataset.single_task=${SINGLE_TASK}"
   "--dataset.fps=${FPS}"
-  "--dataset.episode_time_s=${EPISODE_TIME_S}"
+  "--dataset.episode_time_s=${RECORD_EPISODE_TIME_S}"
   "--dataset.reset_time_s=${RESET_TIME_S}"
   "--dataset.push_to_hub=${PUSH_TO_HUB}"
-  "--dataset.num_episodes=1"
   "--play_sounds=false"
 )
 
@@ -377,6 +554,7 @@ fi
 
 echo
 echo "=== Camera preflight ==="
+setup_aux_camera_arm
 wait_for_robot_cameras
 
 echo
@@ -394,6 +572,72 @@ else
   echo "       ./scripts/lerobot/14_rest_test.sh ${SELECTED_SIDE:+--side $SELECTED_SIDE }prep"
 fi
 
+RECORDED_EPISODES=0
+RECORD_LOOP_STATUS=0
+START_TOTAL_EPISODES="$(dataset_total_episodes)"
+RECORD_SESSION_MODE="${RECORD_SESSION_MODE:-loop}"
+case "$RECORD_SESSION_MODE" in
+  loop|batch) ;;
+  *)
+    echo "[error] RECORD_SESSION_MODE must be loop or batch: $RECORD_SESSION_MODE"
+    exit 2
+    ;;
+esac
+
+if [[ "$RECORD_SESSION_MODE" == "batch" ]]; then
+  echo
+  echo "==================================="
+  echo " Batch record mode"
+  echo "==================================="
+  echo "[info] 하나의 lerobot-record 프로세스로 ${NUM_EPISODES} episode를 이어서 기록합니다."
+  echo "[info] 카메라/ZMQ/로봇 연결을 episode마다 다시 만들지 않습니다."
+  echo "[info] episode 저장은 →, 폐기는 ←, 전체 종료는 ESC 입니다."
+  echo "[info] episode 사이 reset window는 RESET_TIME_S=${RESET_TIME_S}s 입니다."
+  CMD=("${BASE_CMD[@]}" "--dataset.num_episodes=${NUM_EPISODES}" "--resume=${RESUME:-false}")
+  printf 'Running:'
+  printf ' %q' "${CMD[@]}"
+  printf '\n'
+
+  set +e
+  LOG_DIR="$(mktemp -d)"
+  LOG_PIPE="$LOG_DIR/record.pipe"
+  mkfifo "$LOG_PIPE"
+  "${CMD[@]}" >"$LOG_PIPE" 2>&1 &
+  CMD_PID=$!
+  TIMER_PID=""
+  while IFS= read -r line; do
+    printf '%s\n' "$line"
+    if [[ "$line" == *"Recording episode "* ]]; then
+      stop_timer
+      echo
+      echo "==================================="
+      echo "=== 실제 기록 시작 ==="
+      echo "==================================="
+      print_record_key_guide
+      echo
+      episode_timer &
+      TIMER_PID=$!
+    elif [[ "$line" == *"Right arrow key pressed."* ]]; then
+      stop_timer
+      print_key_event_banner save
+    elif [[ "$line" == *"Left arrow key pressed."* ]]; then
+      stop_timer
+      print_key_event_banner rerecord
+    elif [[ "$line" == *"Escape key pressed."* ]]; then
+      stop_timer
+      print_key_event_banner stop
+    fi
+  done <"$LOG_PIPE"
+  wait "$CMD_PID"
+  RECORD_LOOP_STATUS=$?
+  CMD_PID=""
+  stop_timer
+  cleanup_logs
+  set -e
+
+  CURRENT_TOTAL_EPISODES="$(dataset_total_episodes)"
+  RECORDED_EPISODES=$((CURRENT_TOTAL_EPISODES - START_TOTAL_EPISODES))
+else
 for ((i=1; i<=NUM_EPISODES; i++)); do
   echo
   echo "==================================="
@@ -413,7 +657,8 @@ for ((i=1; i<=NUM_EPISODES; i++)); do
     echo "[info] 자동 prep 없이 카메라 warmup + lerobot-record 초기화가 진행됩니다."
   fi
   echo "[info] 실제 기록 시작 시점은 아래에 '=== 실제 기록 시작 ===' 배너가 뜨는 순간입니다."
-  CMD=("${BASE_CMD[@]}" "$RESUME_FLAG")
+  print_record_key_guide
+  CMD=("${BASE_CMD[@]}" "--dataset.num_episodes=1" "$RESUME_FLAG")
   printf 'Running:'
   printf ' %q' "${CMD[@]}"
   printf '\n'
@@ -427,15 +672,24 @@ for ((i=1; i<=NUM_EPISODES; i++)); do
   while IFS= read -r line; do
     printf '%s\n' "$line"
     if [[ "$line" == *"Recording episode "* ]]; then
+      stop_timer
       echo
       echo "==================================="
       echo "=== 실제 기록 시작 ==="
       echo "==================================="
+      print_record_key_guide
       echo
-      if [[ -z "$TIMER_PID" ]]; then
-        episode_timer &
-        TIMER_PID=$!
-      fi
+      episode_timer &
+      TIMER_PID=$!
+    elif [[ "$line" == *"Right arrow key pressed."* ]]; then
+      stop_timer
+      print_key_event_banner save
+    elif [[ "$line" == *"Left arrow key pressed."* ]]; then
+      stop_timer
+      print_key_event_banner rerecord
+    elif [[ "$line" == *"Escape key pressed."* ]]; then
+      stop_timer
+      print_key_event_banner stop
     fi
   done <"$LOG_PIPE"
   wait "$CMD_PID"
@@ -446,8 +700,17 @@ for ((i=1; i<=NUM_EPISODES; i++)); do
   set -e
   if [[ $cmd_status -ne 0 ]]; then
     echo "[warn] lerobot-record 종료 코드 != 0, 루프 중단"
+    RECORD_LOOP_STATUS="$cmd_status"
     break
   fi
+  CURRENT_TOTAL_EPISODES="$(dataset_total_episodes)"
+  RECORDED_EPISODES=$((CURRENT_TOTAL_EPISODES - START_TOTAL_EPISODES))
+  if (( RECORDED_EPISODES < i )); then
+    echo "[warn] episode 저장 수가 예상보다 적습니다: saved=${RECORDED_EPISODES} expected=${i}"
+    RECORD_LOOP_STATUS=5
+    break
+  fi
+  echo "[episode] Episode ${i} / ${NUM_EPISODES} 저장 완료 (dataset total=${CURRENT_TOTAL_EPISODES})"
 
   if [[ $i -lt $NUM_EPISODES && "$AUTO_REST_MOVES" == "true" ]]; then
     echo "--- prep (next episode) ---"
@@ -458,6 +721,7 @@ for ((i=1; i<=NUM_EPISODES; i++)); do
     echo "[safe] AUTO_REST_MOVES=false 이므로 다음 episode 전 자동 prep 이동을 건너뜁니다."
   fi
 done
+fi
 
 VERIFY_CMD=(
   uv
@@ -480,4 +744,13 @@ if [[ "$AUTO_REST_MOVES" == "true" ]]; then
   echo "[info] AUTO_REST_MOVES=true 이므로 종료 시 final park 가 실행됩니다."
 else
   echo "[safe] AUTO_REST_MOVES=false 이므로 종료 시 final park 를 실행하지 않습니다."
+fi
+
+if (( RECORDED_EPISODES < NUM_EPISODES )); then
+  echo "[error] 요청한 episode 수보다 적게 종료되었습니다: saved=${RECORDED_EPISODES} requested=${NUM_EPISODES}"
+  echo "[error] 다음 수집은 RESUME=true 로 이어붙이세요."
+  if (( RECORD_LOOP_STATUS != 0 )); then
+    exit "$RECORD_LOOP_STATUS"
+  fi
+  exit 4
 fi

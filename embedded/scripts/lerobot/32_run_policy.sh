@@ -72,6 +72,10 @@ COMMAND_OVERRIDE_NAMES=(
   ROBOT_CAMERAS_DIRECT
   ROBOT_CAMERAS_ZMQ
   EVAL_ASSUME_YES
+  AUX_CAMERA_ARM_ENABLE
+  AUX_CAMERA_ARM_SIDE
+  AUX_CAMERA_ARM_HOLD
+  AUX_CAMERA_SETUP_WAIT_S
 )
 declare -A COMMAND_OVERRIDES=()
 for name in "${COMMAND_OVERRIDE_NAMES[@]}"; do
@@ -241,6 +245,7 @@ MANAGE_ZMQ_RELAYS="${MANAGE_ZMQ_RELAYS:-true}"
 AUTO_REST_MOVES="${AUTO_REST_MOVES:-false}"
 RELAY_PIDS=()
 RELAY_LOG_DIR=""
+AUX_CAMERA_PID=""
 
 : "${ROBOT_TYPE:?ROBOT_TYPE is required}"
 : "${ROBOT_PORT:?ROBOT_PORT is required}"
@@ -304,6 +309,72 @@ cleanup_zmq_relays() {
     rm -rf "$RELAY_LOG_DIR"
   fi
   RELAY_LOG_DIR=""
+}
+
+opposite_side() {
+  case "$1" in
+    left) printf '%s\n' "right" ;;
+    right) printf '%s\n' "left" ;;
+    *) return 1 ;;
+  esac
+}
+
+cleanup_aux_camera_arm() {
+  if [[ -n "$AUX_CAMERA_PID" ]] && kill -0 "$AUX_CAMERA_PID" 2>/dev/null; then
+    kill "$AUX_CAMERA_PID" 2>/dev/null || true
+    wait "$AUX_CAMERA_PID" 2>/dev/null || true
+  fi
+  AUX_CAMERA_PID=""
+}
+
+setup_aux_camera_arm() {
+  if [[ "${AUX_CAMERA_ARM_ENABLE:-false}" != "true" ]]; then
+    return 0
+  fi
+  if [[ -z "$SELECTED_SIDE" ]]; then
+    echo "[aux_camera] selected side가 없어 보조 카메라 팔 setup을 건너뜁니다."
+    return 0
+  fi
+
+  local aux_side="${AUX_CAMERA_ARM_SIDE:-}"
+  if [[ -z "$aux_side" || "$aux_side" == "opposite" ]]; then
+    aux_side="$(opposite_side "$SELECTED_SIDE")"
+  else
+    aux_side="$(normalize_side_input "$aux_side")"
+  fi
+  if [[ "$aux_side" == "$SELECTED_SIDE" ]]; then
+    echo "[aux_camera] active side와 aux side가 같아 보조 카메라 팔 setup을 건너뜁니다: $aux_side"
+    return 0
+  fi
+
+  local pose_path="$ROOT_DIR/config/lerobot/follower_${aux_side}_camera_aux_pose.json"
+  if [[ ! -f "$pose_path" ]]; then
+    echo "[aux_camera] camera_aux pose json 이 없습니다: $pose_path"
+    echo "             먼저 ./scripts/lerobot/17_capture_camera_aux_pose.sh --side $aux_side 를 실행하세요."
+    return 1
+  fi
+
+  local -a aux_cmd=(
+    uv run python scripts/lerobot/calibration/internal/goto_follower_pose.py
+    --pose "$pose_path"
+  )
+  if [[ "${AUX_CAMERA_ARM_HOLD:-true}" == "true" ]]; then
+    aux_cmd+=(--hold)
+  fi
+
+  echo "[aux_camera] ${aux_side} follower를 camera_aux 자세로 이동합니다."
+  (
+    export_side_runtime_env "$aux_side"
+    "${aux_cmd[@]}"
+  ) &
+  AUX_CAMERA_PID=$!
+  sleep "${AUX_CAMERA_SETUP_WAIT_S:-4}"
+  if ! kill -0 "$AUX_CAMERA_PID" 2>/dev/null; then
+    echo "[aux_camera] camera_aux 이동 프로세스가 바로 종료되었습니다."
+    wait "$AUX_CAMERA_PID" 2>/dev/null || true
+    AUX_CAMERA_PID=""
+    return 1
+  fi
 }
 
 ensure_zmq_stream() {
@@ -443,6 +514,7 @@ final_park() {
 }
 on_exit() {
   final_park
+  cleanup_aux_camera_arm
   cleanup_zmq_relays
 }
 trap on_exit EXIT
@@ -489,6 +561,7 @@ fi
 
 echo
 echo "=== Camera preflight ==="
+setup_aux_camera_arm
 wait_for_robot_cameras
 
 echo

@@ -61,3 +61,17 @@ class ObjectModePosition(SQLModel, table=True):
     home_y: float
     home_z: float
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class PostureHistory(SQLModel, table=True):
+    __tablename__ = "posture_history"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    main_status: str
+    main_mode: str
+    pitch_deg: Optional[float] = None
+    cva_mp_mean_deg: Optional[float] = None
+    lean_deg: Optional[float] = None
+    delta_pitch: Optional[float] = None
+    delta_cva: Optional[float] = None
+    calibrated: bool = False

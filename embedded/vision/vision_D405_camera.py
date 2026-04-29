@@ -15,7 +15,7 @@
 - 3D 지표(① 3D 버전, ③ Z-offset) 계산에 필요한
   `deproject(u, v, depth_m)` — 픽셀 → 실제 3D 좌표(mm) 역투영 헬퍼 제공.
 
-- 기존 DeskMate(구명)의 RealsenseCamera와 인터페이스 일관성 유지:
+- 기존 Jabis(구명)의 RealsenseCamera와 인터페이스 일관성 유지:
   start() / read() / stop() 패턴.
 """
 

@@ -18,7 +18,7 @@ OLLAMA_HOST = "192.168.10.2"
 OLLAMA_PORT = 11434
 OLLAMA_MODEL = "qwen2.5:7b-instruct-q4_K_M"
 
-SYSTEM_PROMPT = """너는 DeskMate 로봇의 두뇌야, 한국형 아이언맨 자비스야.
+SYSTEM_PROMPT = """너는 Jabis 로봇의 두뇌야, 한국형 아이언맨 자비스야.
 출력형식 : JSON만, 액션목록 중 고르는 것만 한다면 설명금지, 간단한 대화면 설명을 충분하게
 사용자 명령을 받으면 아래 action 중 하나를 골라 JSON으로만 응답해.
 
