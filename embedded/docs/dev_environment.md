@@ -230,3 +230,94 @@ git checkout -b S14P31D101-XXX-기능명
 | Ollama OOM | ACT와 동시 실행 | `OLLAMA_KEEP_ALIVE=0` + 순차 실행 확인 |
 | D456 카메라 안 잡힘 | USB 재연결 or udev | `lsusb` 확인, USB 재연결 |
 | perception 로그 과다 | 5fps WS 로그 | 정상 동작 — INFO 필터됨 |
+
+---
+
+## 11. 환경 검증 체크리스트 (1호기 실기 확인 필요)
+
+새 프로젝트 세팅 전 아래 항목을 직접 젯슨에서 측정해두면 디버깅 시간을 줄일 수 있어요.
+
+### 11-1. JetPack / CUDA 버전
+
+```bash
+# JetPack 버전
+cat /etc/nv_tegra_release
+# 또는
+dpkg -l | grep -i jetpack
+
+# CUDA 버전
+nvcc --version
+```
+
+> faster-whisper int8는 ctranslate2 백엔드를 사용하므로 CUDA toolkit 버전과 ctranslate2 빌드가 맞아야 GPU 가속 가능.  
+> 현재 CPU int8 모드로 동작 중 — CUDA 확인 후 GPU 모드 전환 여부 결정.
+
+---
+
+### 11-2. Jabra SPEAK 410 device index
+
+```bash
+python3 -c "import sounddevice; print(sounddevice.query_devices())"
+```
+
+출력 결과에서 `Jabra` 이름 찾아 인덱스 기록. `main.py`의 `--mic` 인자로 고정 가능:
+
+```bash
+uv run python main.py --mic <index>
+```
+
+> index 고정 안 하면 USB 꽂는 순서에 따라 달라짐 → 재현 불가 버그 발생.
+
+---
+
+### 11-3. faster-whisper 지연 구간 측정
+
+4~5초가 **모델 로딩**인지 **실제 추론**인지 분리해야 최적화 방향이 다름.
+
+```python
+import time
+from faster_whisper import WhisperModel
+import numpy as np
+
+# 모델 로드 시간
+t0 = time.monotonic()
+model = WhisperModel("small", device="cpu", compute_type="int8")
+print(f"모델 로드: {time.monotonic() - t0:.2f}s")
+
+# 더미 오디오 추론 시간 (3초짜리)
+dummy = np.zeros(16000 * 3, dtype=np.float32)
+
+t1 = time.monotonic()
+segs, _ = model.transcribe(dummy, language="ko", beam_size=5)
+list(segs)  # generator 소비
+print(f"추론 (3s 오디오): {time.monotonic() - t1:.2f}s")
+```
+
+> 예상: 로드 ~20s (최초) / 캐시 후 ~2s, 추론 ~4~5s.  
+> 추론이 병목이면 `beam_size=1` 또는 GPU 전환 고려.
+
+---
+
+### 11-4. edge-tts 합성 시간 측정
+
+```python
+import asyncio, time
+from pathlib import Path
+from tts.engine.engine import synthesize_to_file
+
+async def bench():
+    texts = [
+        "알겠어요, 확인 중이에요.",          # 짧은 선응답
+        "컵을 원래 자리로 옮겨드릴게요.",     # 중간 응답
+        "집중 모드로 전환했어요. 거북목 감지 시 알려드릴게요.",  # 긴 응답
+    ]
+    for text in texts:
+        tmp = Path("/tmp/bench_tts.mp3")
+        t0 = time.monotonic()
+        await synthesize_to_file(text, tmp)
+        print(f"{len(text)}자 → {time.monotonic() - t0:.2f}s")
+
+asyncio.run(bench())
+```
+
+> 목표: 선응답(10자 내외) **< 0.5s**. 초과 시 Kokoro 캐싱 전략 ([13_Cold_Start_TTS_선응답.md §8](13_Cold_Start_TTS_선응답.md)) 적용 검토.
