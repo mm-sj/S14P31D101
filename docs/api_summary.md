@@ -38,6 +38,8 @@
 | `GET /api/vision/stream/{id}` | 1호기/2호기 → BE → FE | ✅ 완료 | `vision.py` | MJPEG 4채널 실시간 스트리밍 (top/front/arm-left/arm-right) |
 | `POST /api/posture/update` | 1호기 → BE | 🚧 미구현 | `posture.py` (신규) | 1호기가 매 프레임별 자세 판단 데이터 푸시 |
 | `GET /api/posture/current` | FE → BE | 🚧 미구현 | `posture.py` (신규) | 현재 사용자의 최신 자세 스냅샷 조회 |
+| `GET /api/history/posture` | FE → BE | 🚧 미구현 | `history.py` (수정) | 시간대별 자세 이력 조회 (N분 단위 집계) |
+| `GET /api/history/posture/summary` | FE → BE | 🚧 미구현 | `history.py` (수정) | 일별 자세 요약 조회 (비율, 감지 횟수 등) |
 | `WS /ws` | BE → FE | ✅ 완료 | `ws.py` | 실시간 인식 결과(비전, 관절 등)를 FE로 뿌려주는 파이프라인 |
 
 ---

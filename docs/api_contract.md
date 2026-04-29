@@ -532,6 +532,8 @@ BE에서 2호기로 REST API 호출로 전달한다.
 | `/api/history` | GET | 동작 이력 조회 (날짜, type 등 선택 필터) |
 | `/api/history/summary` | GET | 요약 통계 |
 | `/api/history/export` | GET | CSV 다운로드 |
+| `/api/history/posture` | GET | 시간대별 자세 이력 조회 (N분 단위 집계) |
+| `/api/history/posture/summary` | GET | 일별 자세 요약 조회 (비율, 감지 횟수 등) |
 
 #### 자세 모니터링
 
@@ -831,7 +833,54 @@ BE는 `main_status`가 변경될 때마다 WS로 FE에 브로드캐스트한다.
 
 ---
 
-### 8.4 `main_status` 값 정의
+### 8.4 자세 이력 조회 API
+
+**`GET /api/history/posture`**
+
+특정 날짜의 자세 상태를 N분 단위로 집계하여 반환한다.
+
+**Query Parameters:**
+- `date` (string, 필수): YYYY-MM-DD 형식 (예: "2026-04-29")
+- `interval_minutes` (int, 선택): 집계 단위 분 (기본값: 5)
+
+**응답:**
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": [
+    { "time": "09:00", "status": "good", "neckAngle": 12.5 },
+    { "time": "09:05", "status": "warning", "neckAngle": 25.1 },
+    { "time": "09:10", "status": "bad", "neckAngle": 33.2 }
+  ]
+}
+```
+
+---
+
+**`GET /api/history/posture/summary`**
+
+특정 날짜의 자세 통계 요약을 반환한다.
+
+**Query Parameters:**
+- `date` (string, 필수): YYYY-MM-DD 형식 (예: "2026-04-29")
+
+**응답:**
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "good_posture_ratio": 85.5,
+    "turtle_neck_count": 3,
+    "worst_time_range": "14:00~15:00"
+  }
+}
+```
+
+---
+
+### 8.5 `main_status` 값 정의
 
 | 값 | 의미 | FE 표시 |
 |----|------|--------|
