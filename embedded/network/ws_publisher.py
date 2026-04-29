@@ -11,7 +11,7 @@ v2 변경 (S14P31D101-263):
 
 사용 예:
     from network.ws_publisher import WSPublisher
-    pub = WSPublisher(uri="ws://192.168.10.2:9000/ws")
+    pub = WSPublisher(uri="ws://192.168.100.230:9000/ws")
     pub.set_on_robot_moving(lambda: bridge.send_robot_signal("moving"))
     pub.start()
     pub.stop()
@@ -166,7 +166,7 @@ class WSPublisher:
         """5초마다 heartbeat를 2호기로 전송. 서버 10초 watchdog 유지용."""
         try:
             while self._running:
-                hb = {"type": "heartbeat", "timestamp": str(asyncio.get_event_loop().time())}
+                hb = {"type": "heartbeat", "timestamp": str(asyncio.get_running_loop().time())}
                 await ws.send(json.dumps(hb))
                 logger.debug("ws_publisher heartbeat sent")
                 await asyncio.sleep(5.0)
@@ -206,7 +206,7 @@ class WSPublisher:
     async def _send_loop(self, ws) -> Optional[str]:
         """큐에서 메시지를 꺼내 2호기로 송신."""
         while self._running:
-            msg = await asyncio.get_event_loop().run_in_executor(None, self._queue.get)
+            msg = await asyncio.get_running_loop().run_in_executor(None, self._queue.get)
             if msg is None:
                 return "sentinel"
             try:

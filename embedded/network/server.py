@@ -36,7 +36,7 @@ class ConnectionManager:
             self.active_connections.remove(websocket)
             self.last_heartbeats.pop(websocket, None)
             logger.info(f"Client disconnected. Total active connections: {len(self.active_connections)}")
-            logger.critical("🚨 [E-STOP] 클라이언트 연결이 끊어졌습니다! 서보 모터 토크를 강제 OFF 합니다! 🚨")
+            logger.warning("⚠️ 클라이언트 연결 해제 감지. 실제 E-STOP은 watchdog 타임아웃 시 발동.")
 
     def update_heartbeat(self, websocket: WebSocket):
         # 하트비트가 수신될 때마다 생존 시간을 가장 최신 시간으로 갱신
