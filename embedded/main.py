@@ -1,4 +1,4 @@
-"""1호기 음성 파이프라인 진입점.
+"""Jabis 1호기 음성 파이프라인 진입점.
 
 부품 조립:
     MultiWakeWordDetector(jarvis + stop)
@@ -6,12 +6,14 @@
         + OllamaReasoner(prompt_v3 → 2호기 11434)
         + ModeRouter(reasoner)
         + WSPublisher(2호기 9000/ws)
+        + SerialBridge(ESP32 LCD)
         ─→ Coordinator.run()  (블로킹, Ctrl+C 종료)
 
 외부 의존성:
     - 2호기 Ollama 데몬 도달 가능 (OLLAMA_KEEP_ALIVE=0 권장)
     - 2호기 WS 서버 도달 가능 (없으면 best-effort, 1호기는 안 죽음)
     - Jabra 마이크/스피커 (sounddevice가 자동 탐색)
+    - ESP32 LCD (USB Serial, 없으면 best-effort)
     - GUI 정지 상태 (LLM 메모리 8GB 제약)
 """
 
@@ -22,9 +24,11 @@ import logging
 import signal
 import sys
 
+from lcd.serial_bridge import SerialBridge
 from llm.prompt_v3 import SYSTEM_PROMPT_V3
 from llm.reason import DEFAULT_HOST, DEFAULT_MODEL, DEFAULT_PORT, OllamaReasoner
 from mode.router import ModeRouter
+from mode.state import MODE_STATE
 from network.ws_publisher import DEFAULT_URI as DEFAULT_WS_URI
 from network.ws_publisher import WSPublisher
 from pipeline.coordinator import Coordinator
@@ -47,7 +51,7 @@ COOLDOWNS = {
 
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="DeskMate 1호기 음성 파이프라인")
+    p = argparse.ArgumentParser(description="Jabis 1호기 음성 파이프라인")
     p.add_argument("--ollama-host", default=DEFAULT_HOST)
     p.add_argument("--ollama-port", type=int, default=DEFAULT_PORT)
     p.add_argument("--ollama-model", default=DEFAULT_MODEL,
@@ -57,6 +61,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--whisper-size", default="small", choices=["tiny", "base", "small", "medium"])
     p.add_argument("--mic", type=int, default=None,
                    help="sounddevice 입력 인덱스. 생략 시 Jabra 자동 탐색.")
+    p.add_argument("--lcd-port", default="/dev/ttyUSB0",
+                   help="ESP32 LCD USB Serial 포트. 'none'이면 LCD 비활성화.")
     p.add_argument("--log-level", default="INFO",
                    choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     return p.parse_args()
@@ -99,12 +105,26 @@ def main() -> int:
     log.info(f"WSPublisher → {args.ws_uri}")
     ws_publisher = WSPublisher(uri=args.ws_uri)
 
+    # LCD SerialBridge (ESP32 ILI9488)
+    lcd_bridge = None
+    if args.lcd_port.lower() != "none":
+        log.info(f"LCD SerialBridge → {args.lcd_port}")
+        lcd_bridge = SerialBridge(
+            port=args.lcd_port,
+            on_touch_event=lambda mode: MODE_STATE.set(mode, source="lcd_touch"),
+            on_estop=lambda: ws_publisher.send_estop(reason="LCD Touch E-Stop"),
+            on_estop_resume=lambda: ws_publisher.send_estop_resume(),
+        )
+    else:
+        log.info("LCD 비활성화 (--lcd-port=none)")
+
     coord = Coordinator(
         detector=detector,
         stt=stt,
         reasoner=reasoner,
         router=router,
         ws_publisher=ws_publisher,
+        lcd_bridge=lcd_bridge,
     )
 
     def _sigterm(signum, frame):
