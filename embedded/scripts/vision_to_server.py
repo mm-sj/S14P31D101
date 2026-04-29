@@ -1,14 +1,14 @@
 """카메라 ↔ 1호기(클라이언트) ↔ 2호기(서버) 실시간 비전 파이프라인.
 
 D456으로 YOLO 객체 인식, D405로 자세 판정을 수행하고
-결과를 2호기 서버로 실시간 전송합니다.
+결과를 2호기 서버(WS) 및 BE(REST)로 전송합니다.
 
 실행:
     # SSH 환경 (디스플레이 없음, 젯슨 프로덕션)
     uv run python scripts/vision_to_server.py
 
-    # 디스플레이 있는 환경 (화면 확인 가능할 때)
-    uv run python scripts/vision_to_server.py --display
+    # BE URL 지정 (자세 데이터 push)
+    uv run python scripts/vision_to_server.py --be-url http://192.168.100.100:8000
 
     # 서버 IP를 직접 지정할 때
     uv run python scripts/vision_to_server.py --server ws://192.168.100.230:9000/ws
@@ -29,6 +29,8 @@ import time
 import argparse
 import logging
 import threading
+from datetime import datetime, timezone
+import requests
 import cv2
 
 from vision.vision_camera import RealsenseCamera, draw_detections, np
@@ -39,21 +41,57 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(level
 logger = logging.getLogger("VisionPipeline")
 
 
-def _build_posture_dict(result) -> dict:
-    """PostureResult → perception.posture 필드 dict 변환."""
+def _build_posture_for_ws(result) -> dict:
+    """PostureResult → 2호기 WS perception.posture 필드.
+
+    docs/07 §2 스키마 기준 + 판정 status, CVA 추가.
+    """
     fo = result.forward_offset_metrics or {}
     return {
         "forward_offset_m": round(float(fo.get("forward_offset", 0.0)), 4),
         "neck_duration_min": 0,
-        "status": result.main_status,
-        "cva_deg": round(float(result.cva_mp_mean_deg or 0.0), 2),
+        "main_status": result.main_status,
+        "cva_mp_mean_deg": round(float(result.cva_mp_mean_deg or 0.0), 2),
     }
+
+
+def _build_posture_for_be(result) -> dict:
+    """PostureResult → BE POST /api/posture/update 요청 본문.
+
+    api_contract §8.1 스키마 준수.
+    """
+    return {
+        "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "main_status": result.main_status,
+        "main_mode": result.main_mode,
+        "pitch_deg": round(float(result.pitch_deg), 2) if result.pitch_deg is not None else None,
+        "cva_mp_mean_deg": round(float(result.cva_mp_mean_deg), 2) if result.cva_mp_mean_deg is not None else None,
+        "lean_deg": round(float(result.lean_deg), 2) if result.lean_deg is not None else None,
+        "delta_pitch": round(float(result.delta_pitch), 2) if result.delta_pitch is not None else None,
+        "delta_cva": round(float(result.delta_cva), 2) if result.delta_cva is not None else None,
+        "calibrated": not result.calibration_just_completed and result.delta_pitch is not None,
+    }
+
+
+def _push_posture_to_be(be_url: str, payload: dict) -> None:
+    """BE POST /api/posture/update 호출. 실패 시 warn만."""
+    try:
+        resp = requests.post(
+            f"{be_url}/api/posture/update",
+            json=payload,
+            timeout=2.0,
+        )
+        if resp.status_code != 200:
+            logger.warning("BE posture push 실패: status=%d", resp.status_code)
+    except Exception as e:
+        logger.warning("BE posture push 에러: %s", e)
 
 
 def _start_posture_thread(posture_lock: threading.Lock, posture_store: list) -> bool:
     """D405Camera + PostureEngine을 데몬 스레드로 시작.
 
-    posture_store[0]에 최신 posture dict를 저장한다 (list를 mutable 컨테이너로 활용).
+    posture_store[0]: WS용 dict (간략)
+    posture_store[1]: BE용 dict (상세)
     D405 연결 실패 시 False 반환 (best-effort).
     """
     try:
@@ -84,7 +122,8 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list) -> 
                 result = engine.process(frame, time.monotonic())
                 if result is not None:
                     with posture_lock:
-                        posture_store[0] = _build_posture_dict(result)
+                        posture_store[0] = _build_posture_for_ws(result)
+                        posture_store[1] = _build_posture_for_be(result)
         except Exception as e:
             logger.error("D405 posture loop 에러: %s", e)
         finally:
@@ -98,11 +137,16 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list) -> 
 def main():
     parser = argparse.ArgumentParser("Jabis Vision Pipeline")
     parser.add_argument("--server", default="ws://192.168.100.230:9000/ws", help="2호기 웹소켓 주소")
+    parser.add_argument("--be-url", default="", help="BE 주소 (예: http://192.168.100.100:8000). 비워두면 BE push 비활성화")
     parser.add_argument("--fps", type=int, default=5, help="객체 감지 네트워크 전송 초당 횟수 (기본 5fps)")
     parser.add_argument("--cam-h", type=float, default=0.55, help="카메라 마운트 높이 m (기본 0.55)")
     parser.add_argument("--posture-interval", type=float, default=15.0, help="자세 데이터 전송 주기 초 (기본 15)")
     parser.add_argument("--display", action="store_true", help="카메라 화면 창 표시 (디스플레이 환경에서만 사용)")
     args = parser.parse_args()
+
+    be_url = args.be_url.rstrip("/")
+    if not be_url:
+        logger.warning("--be-url 미설정: BE posture push 비활성화. FE 실시간 그래프 미동작.")
 
     # 1. 네트워크 클라이언트 시작
     logger.info(f"서버({args.server}) 연결 준비 중...")
@@ -112,7 +156,7 @@ def main():
 
     # 2. D405 PostureEngine 데몬 스레드 시작 (best-effort)
     posture_lock = threading.Lock()
-    posture_store: list[dict | None] = [None]  # posture_store[0] = 최신 posture dict
+    posture_store: list = [None, None]  # [0]=WS용, [1]=BE용
     posture_enabled = _start_posture_thread(posture_lock, posture_store)
     if not posture_enabled:
         logger.info("자세 전송 비활성화 상태로 계속합니다.")
@@ -167,11 +211,20 @@ def main():
             # 자세 데이터 주기 전송 (posture_interval마다, 객체 감지 여부와 무관)
             if posture_enabled and current_time - last_posture_time >= args.posture_interval:
                 with posture_lock:
-                    posture_snap = posture_store[0]
+                    ws_posture = posture_store[0]
+                    be_posture = posture_store[1]
+
+                # 2호기 WS: objects + posture (간략 스키마)
                 objects_data = [det.to_dict() for det in latest_detections]
-                client.send_full_perception(objects=objects_data, posture=posture_snap)
-                status = posture_snap.get("status", "none") if posture_snap else "캘리브레이션 중"
-                logger.info(f"자세 전송 완료 (status={status}, 객체={len(objects_data)})")
+                client.send_full_perception(objects=objects_data, posture=ws_posture)
+                status = ws_posture.get("main_status", "none") if ws_posture else "캘리브레이션 중"
+                logger.info(f"자세 WS 전송 완료 (status={status}, 객체={len(objects_data)})")
+
+                # BE REST: 상세 posture push (api_contract §8.1)
+                if be_url and be_posture:
+                    _push_posture_to_be(be_url, be_posture)
+                    logger.info(f"자세 BE push 완료 (main_status={be_posture.get('main_status')})")
+
                 last_posture_time = current_time
 
             # 디스플레이 모드

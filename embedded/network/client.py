@@ -72,8 +72,8 @@ class JabisClient:
         """음성 담당자가 사용할 함수: '멈춰' 키워드 인식 시 호출합니다."""
         msg = {
             "type": "e_stop",
-            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
-            "data": {"reason": reason}
+            "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "data": {"reason": reason},
         }
         self._send_data_threadsafe(msg)
 

@@ -155,8 +155,8 @@ async def websocket_endpoint(websocket: WebSocket):
                 json_data = json.loads(data)
                 msg_type = json_data.get("type", "unknown")
                 
-                # 5초마다 날아오는 하트비트 로그는 지저분하므로 콘솔에서 숨김 처리 (단, update는 확실히 진행)
-                if msg_type != "heartbeat":
+                # 고빈도 메시지(heartbeat, perception)는 콘솔 로그 생략
+                if msg_type not in ("heartbeat", "perception"):
                     logger.info(f"Received message type: {msg_type} | raw: {data}")
                 
                 if msg_type == "heartbeat":
