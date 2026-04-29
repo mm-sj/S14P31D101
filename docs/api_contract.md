@@ -584,12 +584,44 @@ BE에서 2호기로 REST API 호출로 전달한다.
 | 1호기 데이터 | 전송 방식 (WebSocket `type`) | 설명 |
 |-------------|----------------------------|------|
 | STT 결과 | `"type": "stt_command"` | 음성 → 텍스트 변환 결과 |
-| 물체 감지 | `"type": "perception"` | YOLO 감지 물체 목록 + 3D 좌표 스냅샷 |
+| 물체 감지 | `"type": "perception"` | YOLO 감지 물체 목록 + 3D 좌표 스냅샷 (15초 주기, posture 포함) |
 | 사람 접근 알림 | `"type": "proximity_alert"` | 거리별 사람 접근 여부 알림 |
 | 자세/졸음 트리거 | `"type": "trigger"` | 거북목, 졸음, 자리비움 등 위험 자세 감지 |
 | E-Stop (음성) | `"type": "e_stop"` | "멈춰" 긴급 키워드 감지 시 즉달 |
 | E-Stop 복귀 (음성) | `"type": "e_stop_resume"` | "복귀해" 키워드 감지 시 전송 |
 | 스캔 응답 | `"type": "scan_result"` | 2호기 탐색 요청에 대한 스캔 결과 |
+
+#### perception 메시지 objects 필드 스키마
+
+```json
+{
+  "type": "perception",
+  "timestamp": "2026-04-29T10:30:00.123Z",
+  "objects": [
+    {
+      "object_id": "obj_001",
+      "name": "컵",
+      "confidence": 0.92,
+      "position_3d": {"x": 0.10, "y": 0.05, "z": 0.65},
+      "size_3d": {"h": 0.05},
+      "is_displaced": false
+    }
+  ],
+  "posture": {
+    "forward_offset_m": 0.031,
+    "neck_duration_min": 0,
+    "main_status": "warning",
+    "cva_mp_mean_deg": 54.3
+  }
+}
+```
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| `position_3d` | `{x,y,z} \| null` | 카메라 원점 기준 3D 좌표 (m) |
+| `size_3d` | `{h} \| null` | 물체 높이. `h = cam_h - z` (m). depth 미측정 시 null |
+| `posture.main_status` | `string` | `normal` \| `warning` \| `turtle_neck` \| ... |
+| `posture.cva_mp_mean_deg` | `float` | CVA 평균 각도 (°) |
 
 ---
 
@@ -691,6 +723,7 @@ BE에서 2호기로 REST API 호출로 전달한다.
 | 2026.04.14 | 시나리오 리뷰 반영 — health/state, 물체 등록/감지, 동시 명령 정책 추가 |
 | 2026.04.27 | 물체 등록 세션, 모드별 원위치, 상세 WS 타입 가이드 추가 |
 | 2026.04.29 | 자세 모니터링 API 추가 (섹션 8) — PostureEngine 기반 거북목/자세 데이터 push/조회 |
+| 2026.04.29 | perception objects에 `size_3d.h` 추가 (cam_h - z, D456 탑뷰 기준 물체 높이), posture 필드 스키마 확정 |
 
 ---
 
