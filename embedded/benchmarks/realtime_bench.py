@@ -59,6 +59,30 @@ RECOMMENDED_UTTERANCES = [
 ]
 
 
+# ─────────────────────────────── stdin 안전 입력 ───────────────────────────────
+
+
+def safe_input(prompt: str = "") -> str:
+    """UTF-8 안전 input.
+
+    PortAudio 활성 + 한글 IME 입력 등으로 multi-byte 시퀀스가 잘려 들어와도
+    UnicodeDecodeError 발생 없이 처리. 디코딩 실패 시 ? 치환 + stderr 경고.
+
+    S14P31D101-302 Phase 3 크래시 재발 방지 (S14P31D101-305).
+    """
+    if prompt:
+        print(prompt, end="", flush=True)
+    line = sys.stdin.buffer.readline()
+    decoded = line.decode("utf-8", errors="replace").rstrip("\n")
+    if "�" in decoded:
+        print(
+            f"  [warn] 입력 디코딩 일부 실패. 받은 값: {decoded!r}",
+            file=sys.stderr,
+            flush=True,
+        )
+    return decoded
+
+
 # ─────────────────────────────── 마이크 캡처 ───────────────────────────────
 
 
@@ -224,9 +248,9 @@ def run_cycle(
     }
 
     try:
-        input("\n[ENTER] 녹음 시작…")
+        safe_input("\n[ENTER] 녹음 시작…")
         mic.start_recording()
-        input("[ENTER] 녹음 종료…")
+        safe_input("[ENTER] 녹음 종료…")
         chunks = mic.stop_recording()
 
         if chunks:
@@ -459,7 +483,7 @@ def main() -> int:
                     llm_think=think_arg,
                 )
 
-                label = input("발화 라벨 입력 (생략 가능): ").strip()
+                label = safe_input("발화 라벨 입력 (생략 가능): ").strip()
                 record["label"] = label
 
                 # 결과 요약 print (측정 후 — 타이밍 영향 없음)
@@ -480,7 +504,7 @@ def main() -> int:
 
                 write_jsonl_line(output_path, record)
 
-                choice = input("\n[ENTER] 다시 / [s] 저장 후 다시 / [q] 종료 : ").strip().lower()
+                choice = safe_input("\n[ENTER] 다시 / [s] 저장 후 다시 / [q] 종료 : ").strip().lower()
                 if choice == "q":
                     break
                 # ENTER 와 s 는 동등 (이미 매 사이클 저장 — 요청서 표현 유지)
