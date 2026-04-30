@@ -3,6 +3,9 @@
 D456으로 YOLO 객체 인식, D405로 자세 판정을 수행하고
 결과를 2호기 서버(WS) 및 BE(REST)로 전송합니다.
 
+환경변수 (S14P31D101-307):
+- BACKEND_HOST: 2호기 WS 호스트 (default: 192.168.100.230) — --server 의 기본값에 반영
+
 실행:
     # SSH 환경 (디스플레이 없음, 젯슨 프로덕션)
     uv run python scripts/vision_to_server.py
@@ -10,8 +13,8 @@ D456으로 YOLO 객체 인식, D405로 자세 판정을 수행하고
     # BE URL 지정 (자세 데이터 push)
     uv run python scripts/vision_to_server.py --be-url http://192.168.100.100:8000
 
-    # 서버 IP를 직접 지정할 때
-    uv run python scripts/vision_to_server.py --server ws://192.168.100.230:9000/ws
+    # 서버 IP를 환경변수로 지정 (또는 --server 직접)
+    BACKEND_HOST=192.168.0.16 uv run python scripts/vision_to_server.py
 
     # 카메라 높이·자세 전송 주기 조정
     uv run python scripts/vision_to_server.py --cam-h 0.53 --posture-interval 10
@@ -19,6 +22,7 @@ D456으로 YOLO 객체 인식, D405로 자세 판정을 수행하고
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -28,6 +32,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import time
 import argparse
 import logging
+
+# S14P31D101-307: BACKEND_HOST 환경변수로 default override 가능
+_BACKEND_HOST = os.getenv("BACKEND_HOST", "192.168.100.230")
 import threading
 from datetime import datetime, timezone
 import requests
@@ -136,7 +143,8 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list) -> 
 
 def main():
     parser = argparse.ArgumentParser("Jabis Vision Pipeline")
-    parser.add_argument("--server", default="ws://192.168.100.230:9000/ws", help="2호기 웹소켓 주소")
+    parser.add_argument("--server", default=f"ws://{_BACKEND_HOST}:9000/ws",
+                        help="2호기 웹소켓 주소 (env: BACKEND_HOST 로 host override 가능)")
     parser.add_argument("--be-url", default="", help="BE 주소 (예: http://192.168.100.100:8000). 비워두면 BE push 비활성화")
     parser.add_argument("--fps", type=int, default=5, help="객체 감지 네트워크 전송 초당 횟수 (기본 5fps)")
     parser.add_argument("--cam-h", type=float, default=0.55, help="카메라 마운트 높이 m (기본 0.55)")

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import os
 import time
 import threading
 from datetime import datetime, timezone
@@ -10,7 +11,9 @@ from websockets.exceptions import ConnectionClosed
 logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("Jabis1_Client")
 
-SERVER_URI = "ws://192.168.100.230:9000/ws"
+# S14P31D101-307: BACKEND_HOST 환경변수로 override 가능 (default 192.168.100.230)
+_BACKEND_HOST = os.getenv("BACKEND_HOST", "192.168.100.230")
+SERVER_URI = f"ws://{_BACKEND_HOST}:9000/ws"
 
 class JabisClient:
     """Jabis 1호기 통신 클라이언트 (백그라운드 실행 지원)
