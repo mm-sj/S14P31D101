@@ -12,9 +12,14 @@ import type {
 } from '@/types/robot';
 
 const INITIAL_POSTURE: PostureState = {
-  isTurtleNeck: false,
-  neckAngle: 0,
-  status: 'good',
+  mainStatus: 'normal',
+  mainMode: 'sitting',
+  pitchDeg: null,
+  cvaMpMeanDeg: null,
+  leanDeg: null,
+  deltaPitch: null,
+  deltaCva: null,
+  calibrated: false,
 };
 
 const INITIAL_DROWSINESS: DrowsinessState = {

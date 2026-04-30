@@ -9,9 +9,12 @@ import { CameraStream } from '@/components/dashboard/CameraStream';
 import { usePerceptionStore } from '@/stores/usePerceptionStore';
 
 // [DEV ONLY] bbox 테스트용 mock 주입 — Jetson 연결 후 제거
+// size3d.h 다양한 케이스 검증: 5cm / 10cm / 20cm / null(fallback 8cm)
 const MOCK_DETECTIONS = [
-  { objectId: 'obj_001', name: 'cup', confidence: 0.92, position3d: { x: 0.1, y: 0.05, z: 0.12 }, isDisplaced: false, bbox: [40, 30, 160, 130] as [number, number, number, number] },
-  { objectId: 'obj_002', name: 'scissors', confidence: 0.78, position3d: { x: -0.15, y: -0.05, z: 0.03 }, isDisplaced: true, bbox: [180, 80, 280, 180] as [number, number, number, number] },
+  { objectId: 'obj_001', name: 'pen',      confidence: 0.95, position3d: { x: -0.18, y: 0.10, z: 0.50 }, isDisplaced: false, size3d: { h: 0.05 }, bbox: [20, 20, 80, 80] as [number, number, number, number] },
+  { objectId: 'obj_002', name: 'cup',      confidence: 0.92, position3d: { x: -0.06, y: 0.05, z: 0.45 }, isDisplaced: false, size3d: { h: 0.10 }, bbox: [100, 30, 180, 130] as [number, number, number, number] },
+  { objectId: 'obj_003', name: 'bottle',   confidence: 0.88, position3d: { x:  0.06, y: 0.00, z: 0.35 }, isDisplaced: true,  size3d: { h: 0.20 }, bbox: [200, 10, 280, 200] as [number, number, number, number] },
+  { objectId: 'obj_004', name: 'scissors', confidence: 0.78, position3d: { x:  0.18, y: -0.05, z: 0.55 }, isDisplaced: false, /* size3d 없음 → 8cm fallback */ bbox: [300, 80, 380, 160] as [number, number, number, number] },
 ];
 
 export default function DashboardPage() {
@@ -23,7 +26,7 @@ export default function DashboardPage() {
       <section className="flex-1 flex flex-col gap-4 min-w-0 min-h-0">
         {/* 3D Digital Twin */}
         <div className="flex-[7] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 relative overflow-hidden flex flex-col">
-          {/* 우측 상단 안내 배너 */}
+          {/* 로봇 시뮬레이터 배지 */}
           <div className="absolute top-4 left-4 z-10 pointer-events-none">
             <span className="bg-zinc-800/80 text-zinc-300 text-xs px-3 py-1.5 rounded-full border border-zinc-700/50 backdrop-blur-sm">
               로봇 시뮬레이터
@@ -39,16 +42,11 @@ export default function DashboardPage() {
 
             <Grid infiniteGrid position={[0, -0.7, 0]} fadeDistance={4} cellColor="#3f3f46" sectionColor="#52525b" />
 
-            {/* 책상 */}
             <DeskEnv position={[0, 0, 0]} />
 
-            {/* 왼쪽 팔 — 동쪽(+X)을 바라봄 */}
             <RobotTwin side="left" position={[-0.55, 0, 0.12]} rotation={[0, 0, 0]} />
-
-            {/* 오른쪽 팔 — 서쪽(-X)을 바라봄 */}
             <RobotTwin side="right" position={[0.55, 0, 0.12]} rotation={[0, Math.PI, 0]} />
 
-            {/* 인식된 물체 3D 바운딩 박스 */}
             <DetectionBoxes />
 
             <OrbitControls makeDefault target={[0, 0, 0.12]} minPolarAngle={0} maxPolarAngle={Math.PI / 2 + 0.1} />
@@ -60,7 +58,9 @@ export default function DashboardPage() {
       </section>
 
       {/* ── Right: Cameras + Telemetry (전체 높이) ── */}
-      <section className="w-[400px] shrink-0 flex flex-col gap-3 min-h-0 overflow-hidden">
+      <section
+        className="w-[400px] shrink-0 flex flex-col gap-3 min-h-0 overflow-hidden"
+      >
         {/* [DEV] bbox 테스트 버튼 — Jetson 연결 후 제거 */}
         <div className="flex gap-2">
           <button onClick={() => setDetections(MOCK_DETECTIONS)} className="text-xs px-2 py-1 bg-cyan-800 text-cyan-200 rounded">bbox ON</button>
