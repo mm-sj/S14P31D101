@@ -2,5 +2,6 @@
 scripts/outputs/
 outputs/.last_dataset
 benchmarks/results/*.jsonl
+llm/test/results/
 !scripts/lerobot/lib/
 !scripts/lerobot/lib/dataset_env.sh
