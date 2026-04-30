@@ -432,10 +432,16 @@ def main_baseline(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--timeout", type=float, default=60.0)
     ap.add_argument("--fixture", default=str(FIXTURE))
     ap.add_argument("--out", default=None, help="결과 JSON 저장 경로 (선택)")
+    ap.add_argument(
+        "--think", choices=["default", "false", "true"], default="default",
+        help="페이로드 think 옵션 (S14P31D101-302). default=미주입(운영 동작), false/true=명시 주입",
+    )
     args = ap.parse_args(argv)
 
     data = json.loads(Path(args.fixture).read_text(encoding="utf-8"))
     items = data["items"]
+
+    think_arg: Optional[bool] = None if args.think == "default" else (args.think == "true")
 
     reasoner = OllamaReasoner(
         host=args.host,
@@ -449,6 +455,7 @@ def main_baseline(argv: Optional[list[str]] = None) -> int:
     print(f"host     : {args.host}:{args.port}  model={args.model}")
     print(f"fixture  : {args.fixture}")
     print(f"total    : {len(items)}건  (target {TARGET_ACCURACY*100:.0f}%)")
+    print(f"think    : {args.think}")
     print("=" * 90)
 
     results: list[dict[str, Any]] = []
@@ -460,6 +467,7 @@ def main_baseline(argv: Optional[list[str]] = None) -> int:
             command_text=item.get("text"),
             context=item["context"],
             known_objects=known if known else None,
+            think=think_arg,
         )
         dt = time.monotonic() - t_i
 
