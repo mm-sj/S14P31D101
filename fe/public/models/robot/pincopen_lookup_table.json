@@ -1,0 +1,1211 @@
+{
+  "calibration": {
+    "motor_min_deg": 0,
+    "motor_max_deg": 130,
+    "mujoco_min_rad": -0.77,
+    "mujoco_max_rad": 0.77,
+    "num_samples": 100
+  },
+  "table": [
+    {
+      "motor_deg": 0.0,
+      "left_displacement_m": 0.0,
+      "right_displacement_m": 0.0,
+      "gap_mm": 30.89,
+      "joint_angles": {
+        "left_proximal": -0.77,
+        "left_distal": 0.77,
+        "right_proximal": 0.7702,
+        "right_distal": -0.7701
+      }
+    },
+    {
+      "motor_deg": 1.3,
+      "left_displacement_m": 0.000563,
+      "right_displacement_m": -0.00057,
+      "gap_mm": 32.02,
+      "joint_angles": {
+        "left_proximal": -0.7545,
+        "left_distal": 0.7545,
+        "right_proximal": 0.7545,
+        "right_distal": -0.7545
+      }
+    },
+    {
+      "motor_deg": 2.6,
+      "left_displacement_m": 0.001132,
+      "right_displacement_m": -0.001139,
+      "gap_mm": 33.16,
+      "joint_angles": {
+        "left_proximal": -0.7389,
+        "left_distal": 0.7389,
+        "right_proximal": 0.7389,
+        "right_distal": -0.7389
+      }
+    },
+    {
+      "motor_deg": 3.9,
+      "left_displacement_m": 0.001705,
+      "right_displacement_m": -0.001712,
+      "gap_mm": 34.3,
+      "joint_angles": {
+        "left_proximal": -0.7233,
+        "left_distal": 0.7233,
+        "right_proximal": 0.7233,
+        "right_distal": -0.7233
+      }
+    },
+    {
+      "motor_deg": 5.3,
+      "left_displacement_m": 0.002281,
+      "right_displacement_m": -0.002288,
+      "gap_mm": 35.46,
+      "joint_angles": {
+        "left_proximal": -0.7078,
+        "left_distal": 0.7078,
+        "right_proximal": 0.7078,
+        "right_distal": -0.7078
+      }
+    },
+    {
+      "motor_deg": 6.6,
+      "left_displacement_m": 0.002861,
+      "right_displacement_m": -0.002868,
+      "gap_mm": 36.62,
+      "joint_angles": {
+        "left_proximal": -0.6922,
+        "left_distal": 0.6922,
+        "right_proximal": 0.6922,
+        "right_distal": -0.6922
+      }
+    },
+    {
+      "motor_deg": 7.9,
+      "left_displacement_m": 0.003445,
+      "right_displacement_m": -0.003452,
+      "gap_mm": 37.78,
+      "joint_angles": {
+        "left_proximal": -0.6767,
+        "left_distal": 0.6767,
+        "right_proximal": 0.6767,
+        "right_distal": -0.6767
+      }
+    },
+    {
+      "motor_deg": 9.2,
+      "left_displacement_m": 0.004032,
+      "right_displacement_m": -0.004038,
+      "gap_mm": 38.96,
+      "joint_angles": {
+        "left_proximal": -0.6611,
+        "left_distal": 0.6611,
+        "right_proximal": 0.6611,
+        "right_distal": -0.6611
+      }
+    },
+    {
+      "motor_deg": 10.5,
+      "left_displacement_m": 0.004621,
+      "right_displacement_m": -0.004628,
+      "gap_mm": 40.14,
+      "joint_angles": {
+        "left_proximal": -0.6456,
+        "left_distal": 0.6456,
+        "right_proximal": 0.6456,
+        "right_distal": -0.6456
+      }
+    },
+    {
+      "motor_deg": 11.8,
+      "left_displacement_m": 0.005214,
+      "right_displacement_m": -0.005221,
+      "gap_mm": 41.32,
+      "joint_angles": {
+        "left_proximal": -0.63,
+        "left_distal": 0.63,
+        "right_proximal": 0.63,
+        "right_distal": -0.63
+      }
+    },
+    {
+      "motor_deg": 13.1,
+      "left_displacement_m": 0.00581,
+      "right_displacement_m": -0.005817,
+      "gap_mm": 42.51,
+      "joint_angles": {
+        "left_proximal": -0.6145,
+        "left_distal": 0.6145,
+        "right_proximal": 0.6145,
+        "right_distal": -0.6145
+      }
+    },
+    {
+      "motor_deg": 14.4,
+      "left_displacement_m": 0.006409,
+      "right_displacement_m": -0.006415,
+      "gap_mm": 43.71,
+      "joint_angles": {
+        "left_proximal": -0.5989,
+        "left_distal": 0.5989,
+        "right_proximal": 0.5989,
+        "right_distal": -0.5989
+      }
+    },
+    {
+      "motor_deg": 15.8,
+      "left_displacement_m": 0.00701,
+      "right_displacement_m": -0.007016,
+      "gap_mm": 44.91,
+      "joint_angles": {
+        "left_proximal": -0.5833,
+        "left_distal": 0.5833,
+        "right_proximal": 0.5833,
+        "right_distal": -0.5833
+      }
+    },
+    {
+      "motor_deg": 17.1,
+      "left_displacement_m": 0.007613,
+      "right_displacement_m": -0.00762,
+      "gap_mm": 46.12,
+      "joint_angles": {
+        "left_proximal": -0.5678,
+        "left_distal": 0.5678,
+        "right_proximal": 0.5678,
+        "right_distal": -0.5678
+      }
+    },
+    {
+      "motor_deg": 18.4,
+      "left_displacement_m": 0.008219,
+      "right_displacement_m": -0.008226,
+      "gap_mm": 47.33,
+      "joint_angles": {
+        "left_proximal": -0.5522,
+        "left_distal": 0.5522,
+        "right_proximal": 0.5522,
+        "right_distal": -0.5522
+      }
+    },
+    {
+      "motor_deg": 19.7,
+      "left_displacement_m": 0.008827,
+      "right_displacement_m": -0.008833,
+      "gap_mm": 48.55,
+      "joint_angles": {
+        "left_proximal": -0.5367,
+        "left_distal": 0.5367,
+        "right_proximal": 0.5367,
+        "right_distal": -0.5367
+      }
+    },
+    {
+      "motor_deg": 21.0,
+      "left_displacement_m": 0.009437,
+      "right_displacement_m": -0.009443,
+      "gap_mm": 49.77,
+      "joint_angles": {
+        "left_proximal": -0.5211,
+        "left_distal": 0.5211,
+        "right_proximal": 0.5211,
+        "right_distal": -0.5211
+      }
+    },
+    {
+      "motor_deg": 22.3,
+      "left_displacement_m": 0.010048,
+      "right_displacement_m": -0.010055,
+      "gap_mm": 50.99,
+      "joint_angles": {
+        "left_proximal": -0.5056,
+        "left_distal": 0.5056,
+        "right_proximal": 0.5056,
+        "right_distal": -0.5056
+      }
+    },
+    {
+      "motor_deg": 23.6,
+      "left_displacement_m": 0.010662,
+      "right_displacement_m": -0.010669,
+      "gap_mm": 52.22,
+      "joint_angles": {
+        "left_proximal": -0.49,
+        "left_distal": 0.49,
+        "right_proximal": 0.49,
+        "right_distal": -0.49
+      }
+    },
+    {
+      "motor_deg": 24.9,
+      "left_displacement_m": 0.011277,
+      "right_displacement_m": -0.011284,
+      "gap_mm": 53.45,
+      "joint_angles": {
+        "left_proximal": -0.4745,
+        "left_distal": 0.4745,
+        "right_proximal": 0.4745,
+        "right_distal": -0.4745
+      }
+    },
+    {
+      "motor_deg": 26.3,
+      "left_displacement_m": 0.011893,
+      "right_displacement_m": -0.0119,
+      "gap_mm": 54.68,
+      "joint_angles": {
+        "left_proximal": -0.4589,
+        "left_distal": 0.4589,
+        "right_proximal": 0.4589,
+        "right_distal": -0.4589
+      }
+    },
+    {
+      "motor_deg": 27.6,
+      "left_displacement_m": 0.012511,
+      "right_displacement_m": -0.012518,
+      "gap_mm": 55.91,
+      "joint_angles": {
+        "left_proximal": -0.4433,
+        "left_distal": 0.4433,
+        "right_proximal": 0.4433,
+        "right_distal": -0.4433
+      }
+    },
+    {
+      "motor_deg": 28.9,
+      "left_displacement_m": 0.01313,
+      "right_displacement_m": -0.013136,
+      "gap_mm": 57.15,
+      "joint_angles": {
+        "left_proximal": -0.4278,
+        "left_distal": 0.4278,
+        "right_proximal": 0.4278,
+        "right_distal": -0.4278
+      }
+    },
+    {
+      "motor_deg": 30.2,
+      "left_displacement_m": 0.013749,
+      "right_displacement_m": -0.013756,
+      "gap_mm": 58.39,
+      "joint_angles": {
+        "left_proximal": -0.4122,
+        "left_distal": 0.4122,
+        "right_proximal": 0.4122,
+        "right_distal": -0.4122
+      }
+    },
+    {
+      "motor_deg": 31.5,
+      "left_displacement_m": 0.01437,
+      "right_displacement_m": -0.014376,
+      "gap_mm": 59.63,
+      "joint_angles": {
+        "left_proximal": -0.3967,
+        "left_distal": 0.3967,
+        "right_proximal": 0.3967,
+        "right_distal": -0.3967
+      }
+    },
+    {
+      "motor_deg": 32.8,
+      "left_displacement_m": 0.014991,
+      "right_displacement_m": -0.014998,
+      "gap_mm": 60.87,
+      "joint_angles": {
+        "left_proximal": -0.3811,
+        "left_distal": 0.3811,
+        "right_proximal": 0.3811,
+        "right_distal": -0.3811
+      }
+    },
+    {
+      "motor_deg": 34.1,
+      "left_displacement_m": 0.015612,
+      "right_displacement_m": -0.015619,
+      "gap_mm": 62.12,
+      "joint_angles": {
+        "left_proximal": -0.3656,
+        "left_distal": 0.3656,
+        "right_proximal": 0.3656,
+        "right_distal": -0.3656
+      }
+    },
+    {
+      "motor_deg": 35.5,
+      "left_displacement_m": 0.016234,
+      "right_displacement_m": -0.016241,
+      "gap_mm": 63.36,
+      "joint_angles": {
+        "left_proximal": -0.35,
+        "left_distal": 0.35,
+        "right_proximal": 0.35,
+        "right_distal": -0.35
+      }
+    },
+    {
+      "motor_deg": 36.8,
+      "left_displacement_m": 0.016857,
+      "right_displacement_m": -0.016863,
+      "gap_mm": 64.61,
+      "joint_angles": {
+        "left_proximal": -0.3345,
+        "left_distal": 0.3345,
+        "right_proximal": 0.3345,
+        "right_distal": -0.3345
+      }
+    },
+    {
+      "motor_deg": 38.1,
+      "left_displacement_m": 0.017479,
+      "right_displacement_m": -0.017486,
+      "gap_mm": 65.85,
+      "joint_angles": {
+        "left_proximal": -0.3189,
+        "left_distal": 0.3189,
+        "right_proximal": 0.3189,
+        "right_distal": -0.3189
+      }
+    },
+    {
+      "motor_deg": 39.4,
+      "left_displacement_m": 0.018101,
+      "right_displacement_m": -0.018108,
+      "gap_mm": 67.09,
+      "joint_angles": {
+        "left_proximal": -0.3033,
+        "left_distal": 0.3033,
+        "right_proximal": 0.3033,
+        "right_distal": -0.3033
+      }
+    },
+    {
+      "motor_deg": 40.7,
+      "left_displacement_m": 0.018723,
+      "right_displacement_m": -0.018729,
+      "gap_mm": 68.34,
+      "joint_angles": {
+        "left_proximal": -0.2878,
+        "left_distal": 0.2878,
+        "right_proximal": 0.2878,
+        "right_distal": -0.2878
+      }
+    },
+    {
+      "motor_deg": 42.0,
+      "left_displacement_m": 0.019344,
+      "right_displacement_m": -0.019351,
+      "gap_mm": 69.58,
+      "joint_angles": {
+        "left_proximal": -0.2722,
+        "left_distal": 0.2722,
+        "right_proximal": 0.2722,
+        "right_distal": -0.2722
+      }
+    },
+    {
+      "motor_deg": 43.3,
+      "left_displacement_m": 0.019965,
+      "right_displacement_m": -0.019972,
+      "gap_mm": 70.82,
+      "joint_angles": {
+        "left_proximal": -0.2567,
+        "left_distal": 0.2567,
+        "right_proximal": 0.2567,
+        "right_distal": -0.2567
+      }
+    },
+    {
+      "motor_deg": 44.6,
+      "left_displacement_m": 0.020585,
+      "right_displacement_m": -0.020592,
+      "gap_mm": 72.06,
+      "joint_angles": {
+        "left_proximal": -0.2411,
+        "left_distal": 0.2411,
+        "right_proximal": 0.2411,
+        "right_distal": -0.2411
+      }
+    },
+    {
+      "motor_deg": 46.0,
+      "left_displacement_m": 0.021205,
+      "right_displacement_m": -0.021211,
+      "gap_mm": 73.3,
+      "joint_angles": {
+        "left_proximal": -0.2256,
+        "left_distal": 0.2256,
+        "right_proximal": 0.2256,
+        "right_distal": -0.2256
+      }
+    },
+    {
+      "motor_deg": 47.3,
+      "left_displacement_m": 0.021823,
+      "right_displacement_m": -0.02183,
+      "gap_mm": 74.54,
+      "joint_angles": {
+        "left_proximal": -0.21,
+        "left_distal": 0.21,
+        "right_proximal": 0.21,
+        "right_distal": -0.21
+      }
+    },
+    {
+      "motor_deg": 48.6,
+      "left_displacement_m": 0.02244,
+      "right_displacement_m": -0.022447,
+      "gap_mm": 75.77,
+      "joint_angles": {
+        "left_proximal": -0.1945,
+        "left_distal": 0.1945,
+        "right_proximal": 0.1945,
+        "right_distal": -0.1945
+      }
+    },
+    {
+      "motor_deg": 49.9,
+      "left_displacement_m": 0.023056,
+      "right_displacement_m": -0.023063,
+      "gap_mm": 77.0,
+      "joint_angles": {
+        "left_proximal": -0.1789,
+        "left_distal": 0.1789,
+        "right_proximal": 0.1789,
+        "right_distal": -0.1789
+      }
+    },
+    {
+      "motor_deg": 51.2,
+      "left_displacement_m": 0.02367,
+      "right_displacement_m": -0.023677,
+      "gap_mm": 78.23,
+      "joint_angles": {
+        "left_proximal": -0.1633,
+        "left_distal": 0.1633,
+        "right_proximal": 0.1633,
+        "right_distal": -0.1633
+      }
+    },
+    {
+      "motor_deg": 52.5,
+      "left_displacement_m": 0.024283,
+      "right_displacement_m": -0.02429,
+      "gap_mm": 79.46,
+      "joint_angles": {
+        "left_proximal": -0.1478,
+        "left_distal": 0.1478,
+        "right_proximal": 0.1478,
+        "right_distal": -0.1478
+      }
+    },
+    {
+      "motor_deg": 53.8,
+      "left_displacement_m": 0.024894,
+      "right_displacement_m": -0.024901,
+      "gap_mm": 80.68,
+      "joint_angles": {
+        "left_proximal": -0.1322,
+        "left_distal": 0.1322,
+        "right_proximal": 0.1322,
+        "right_distal": -0.1322
+      }
+    },
+    {
+      "motor_deg": 55.2,
+      "left_displacement_m": 0.025504,
+      "right_displacement_m": -0.02551,
+      "gap_mm": 81.9,
+      "joint_angles": {
+        "left_proximal": -0.1167,
+        "left_distal": 0.1167,
+        "right_proximal": 0.1167,
+        "right_distal": -0.1167
+      }
+    },
+    {
+      "motor_deg": 56.5,
+      "left_displacement_m": 0.026111,
+      "right_displacement_m": -0.026117,
+      "gap_mm": 83.11,
+      "joint_angles": {
+        "left_proximal": -0.1011,
+        "left_distal": 0.1011,
+        "right_proximal": 0.1011,
+        "right_distal": -0.1011
+      }
+    },
+    {
+      "motor_deg": 57.8,
+      "left_displacement_m": 0.026716,
+      "right_displacement_m": -0.026722,
+      "gap_mm": 84.32,
+      "joint_angles": {
+        "left_proximal": -0.0856,
+        "left_distal": 0.0856,
+        "right_proximal": 0.0856,
+        "right_distal": -0.0856
+      }
+    },
+    {
+      "motor_deg": 59.1,
+      "left_displacement_m": 0.027318,
+      "right_displacement_m": -0.027325,
+      "gap_mm": 85.53,
+      "joint_angles": {
+        "left_proximal": -0.07,
+        "left_distal": 0.07,
+        "right_proximal": 0.07,
+        "right_distal": -0.07
+      }
+    },
+    {
+      "motor_deg": 60.4,
+      "left_displacement_m": 0.027918,
+      "right_displacement_m": -0.027925,
+      "gap_mm": 86.73,
+      "joint_angles": {
+        "left_proximal": -0.0545,
+        "left_distal": 0.0545,
+        "right_proximal": 0.0545,
+        "right_distal": -0.0545
+      }
+    },
+    {
+      "motor_deg": 61.7,
+      "left_displacement_m": 0.028516,
+      "right_displacement_m": -0.028523,
+      "gap_mm": 87.92,
+      "joint_angles": {
+        "left_proximal": -0.0389,
+        "left_distal": 0.0389,
+        "right_proximal": 0.0389,
+        "right_distal": -0.0389
+      }
+    },
+    {
+      "motor_deg": 63.0,
+      "left_displacement_m": 0.029111,
+      "right_displacement_m": -0.029117,
+      "gap_mm": 89.11,
+      "joint_angles": {
+        "left_proximal": -0.0233,
+        "left_distal": 0.0233,
+        "right_proximal": 0.0233,
+        "right_distal": -0.0233
+      }
+    },
+    {
+      "motor_deg": 64.3,
+      "left_displacement_m": 0.029702,
+      "right_displacement_m": -0.029709,
+      "gap_mm": 90.3,
+      "joint_angles": {
+        "left_proximal": -0.0078,
+        "left_distal": 0.0078,
+        "right_proximal": 0.0078,
+        "right_distal": -0.0078
+      }
+    },
+    {
+      "motor_deg": 65.7,
+      "left_displacement_m": 0.030291,
+      "right_displacement_m": -0.030298,
+      "gap_mm": 91.47,
+      "joint_angles": {
+        "left_proximal": 0.0078,
+        "left_distal": -0.0078,
+        "right_proximal": -0.0078,
+        "right_distal": 0.0078
+      }
+    },
+    {
+      "motor_deg": 67.0,
+      "left_displacement_m": 0.030877,
+      "right_displacement_m": -0.030883,
+      "gap_mm": 92.65,
+      "joint_angles": {
+        "left_proximal": 0.0233,
+        "left_distal": -0.0233,
+        "right_proximal": -0.0233,
+        "right_distal": 0.0233
+      }
+    },
+    {
+      "motor_deg": 68.3,
+      "left_displacement_m": 0.031459,
+      "right_displacement_m": -0.031466,
+      "gap_mm": 93.81,
+      "joint_angles": {
+        "left_proximal": 0.0389,
+        "left_distal": -0.0389,
+        "right_proximal": -0.0389,
+        "right_distal": 0.0389
+      }
+    },
+    {
+      "motor_deg": 69.6,
+      "left_displacement_m": 0.032038,
+      "right_displacement_m": -0.032044,
+      "gap_mm": 94.97,
+      "joint_angles": {
+        "left_proximal": 0.0544,
+        "left_distal": -0.0544,
+        "right_proximal": -0.0544,
+        "right_distal": 0.0544
+      }
+    },
+    {
+      "motor_deg": 70.9,
+      "left_displacement_m": 0.032613,
+      "right_displacement_m": -0.032619,
+      "gap_mm": 96.12,
+      "joint_angles": {
+        "left_proximal": 0.07,
+        "left_distal": -0.07,
+        "right_proximal": -0.07,
+        "right_distal": 0.07
+      }
+    },
+    {
+      "motor_deg": 72.2,
+      "left_displacement_m": 0.033184,
+      "right_displacement_m": -0.033191,
+      "gap_mm": 97.26,
+      "joint_angles": {
+        "left_proximal": 0.0855,
+        "left_distal": -0.0855,
+        "right_proximal": -0.0855,
+        "right_distal": 0.0855
+      }
+    },
+    {
+      "motor_deg": 73.5,
+      "left_displacement_m": 0.033751,
+      "right_displacement_m": -0.033758,
+      "gap_mm": 98.4,
+      "joint_angles": {
+        "left_proximal": 0.1011,
+        "left_distal": -0.1011,
+        "right_proximal": -0.1011,
+        "right_distal": 0.1011
+      }
+    },
+    {
+      "motor_deg": 74.8,
+      "left_displacement_m": 0.034315,
+      "right_displacement_m": -0.034322,
+      "gap_mm": 99.52,
+      "joint_angles": {
+        "left_proximal": 0.1167,
+        "left_distal": -0.1167,
+        "right_proximal": -0.1167,
+        "right_distal": 0.1167
+      }
+    },
+    {
+      "motor_deg": 76.2,
+      "left_displacement_m": 0.034874,
+      "right_displacement_m": -0.034881,
+      "gap_mm": 100.64,
+      "joint_angles": {
+        "left_proximal": 0.1322,
+        "left_distal": -0.1322,
+        "right_proximal": -0.1322,
+        "right_distal": 0.1322
+      }
+    },
+    {
+      "motor_deg": 77.5,
+      "left_displacement_m": 0.035429,
+      "right_displacement_m": -0.035436,
+      "gap_mm": 101.75,
+      "joint_angles": {
+        "left_proximal": 0.1478,
+        "left_distal": -0.1478,
+        "right_proximal": -0.1478,
+        "right_distal": 0.1478
+      }
+    },
+    {
+      "motor_deg": 78.8,
+      "left_displacement_m": 0.035979,
+      "right_displacement_m": -0.035986,
+      "gap_mm": 102.85,
+      "joint_angles": {
+        "left_proximal": 0.1633,
+        "left_distal": -0.1633,
+        "right_proximal": -0.1633,
+        "right_distal": 0.1633
+      }
+    },
+    {
+      "motor_deg": 80.1,
+      "left_displacement_m": 0.036525,
+      "right_displacement_m": -0.036532,
+      "gap_mm": 103.94,
+      "joint_angles": {
+        "left_proximal": 0.1789,
+        "left_distal": -0.1789,
+        "right_proximal": -0.1789,
+        "right_distal": 0.1789
+      }
+    },
+    {
+      "motor_deg": 81.4,
+      "left_displacement_m": 0.037066,
+      "right_displacement_m": -0.037073,
+      "gap_mm": 105.03,
+      "joint_angles": {
+        "left_proximal": 0.1944,
+        "left_distal": -0.1944,
+        "right_proximal": -0.1944,
+        "right_distal": 0.1944
+      }
+    },
+    {
+      "motor_deg": 82.7,
+      "left_displacement_m": 0.037603,
+      "right_displacement_m": -0.037609,
+      "gap_mm": 106.1,
+      "joint_angles": {
+        "left_proximal": 0.21,
+        "left_distal": -0.21,
+        "right_proximal": -0.21,
+        "right_distal": 0.21
+      }
+    },
+    {
+      "motor_deg": 84.0,
+      "left_displacement_m": 0.038134,
+      "right_displacement_m": -0.038141,
+      "gap_mm": 107.16,
+      "joint_angles": {
+        "left_proximal": 0.2255,
+        "left_distal": -0.2255,
+        "right_proximal": -0.2255,
+        "right_distal": 0.2255
+      }
+    },
+    {
+      "motor_deg": 85.4,
+      "left_displacement_m": 0.03866,
+      "right_displacement_m": -0.038667,
+      "gap_mm": 108.21,
+      "joint_angles": {
+        "left_proximal": 0.2411,
+        "left_distal": -0.2411,
+        "right_proximal": -0.2411,
+        "right_distal": 0.2411
+      }
+    },
+    {
+      "motor_deg": 86.7,
+      "left_displacement_m": 0.039181,
+      "right_displacement_m": -0.039188,
+      "gap_mm": 109.26,
+      "joint_angles": {
+        "left_proximal": 0.2567,
+        "left_distal": -0.2567,
+        "right_proximal": -0.2567,
+        "right_distal": 0.2567
+      }
+    },
+    {
+      "motor_deg": 88.0,
+      "left_displacement_m": 0.039697,
+      "right_displacement_m": -0.039704,
+      "gap_mm": 110.29,
+      "joint_angles": {
+        "left_proximal": 0.2722,
+        "left_distal": -0.2722,
+        "right_proximal": -0.2722,
+        "right_distal": 0.2722
+      }
+    },
+    {
+      "motor_deg": 89.3,
+      "left_displacement_m": 0.040207,
+      "right_displacement_m": -0.040214,
+      "gap_mm": 111.31,
+      "joint_angles": {
+        "left_proximal": 0.2878,
+        "left_distal": -0.2878,
+        "right_proximal": -0.2878,
+        "right_distal": 0.2878
+      }
+    },
+    {
+      "motor_deg": 90.6,
+      "left_displacement_m": 0.040712,
+      "right_displacement_m": -0.040718,
+      "gap_mm": 112.32,
+      "joint_angles": {
+        "left_proximal": 0.3033,
+        "left_distal": -0.3033,
+        "right_proximal": -0.3033,
+        "right_distal": 0.3033
+      }
+    },
+    {
+      "motor_deg": 91.9,
+      "left_displacement_m": 0.04121,
+      "right_displacement_m": -0.041217,
+      "gap_mm": 113.31,
+      "joint_angles": {
+        "left_proximal": 0.3189,
+        "left_distal": -0.3189,
+        "right_proximal": -0.3189,
+        "right_distal": 0.3189
+      }
+    },
+    {
+      "motor_deg": 93.2,
+      "left_displacement_m": 0.041703,
+      "right_displacement_m": -0.04171,
+      "gap_mm": 114.3,
+      "joint_angles": {
+        "left_proximal": 0.3344,
+        "left_distal": -0.3344,
+        "right_proximal": -0.3344,
+        "right_distal": 0.3344
+      }
+    },
+    {
+      "motor_deg": 94.5,
+      "left_displacement_m": 0.04219,
+      "right_displacement_m": -0.042197,
+      "gap_mm": 115.27,
+      "joint_angles": {
+        "left_proximal": 0.35,
+        "left_distal": -0.35,
+        "right_proximal": -0.35,
+        "right_distal": 0.35
+      }
+    },
+    {
+      "motor_deg": 95.9,
+      "left_displacement_m": 0.042671,
+      "right_displacement_m": -0.042678,
+      "gap_mm": 116.24,
+      "joint_angles": {
+        "left_proximal": 0.3655,
+        "left_distal": -0.3655,
+        "right_proximal": -0.3655,
+        "right_distal": 0.3655
+      }
+    },
+    {
+      "motor_deg": 97.2,
+      "left_displacement_m": 0.043146,
+      "right_displacement_m": -0.043153,
+      "gap_mm": 117.19,
+      "joint_angles": {
+        "left_proximal": 0.3811,
+        "left_distal": -0.3811,
+        "right_proximal": -0.3811,
+        "right_distal": 0.3811
+      }
+    },
+    {
+      "motor_deg": 98.5,
+      "left_displacement_m": 0.043615,
+      "right_displacement_m": -0.043621,
+      "gap_mm": 118.12,
+      "joint_angles": {
+        "left_proximal": 0.3967,
+        "left_distal": -0.3967,
+        "right_proximal": -0.3967,
+        "right_distal": 0.3967
+      }
+    },
+    {
+      "motor_deg": 99.8,
+      "left_displacement_m": 0.044077,
+      "right_displacement_m": -0.044083,
+      "gap_mm": 119.05,
+      "joint_angles": {
+        "left_proximal": 0.4122,
+        "left_distal": -0.4122,
+        "right_proximal": -0.4122,
+        "right_distal": 0.4122
+      }
+    },
+    {
+      "motor_deg": 101.1,
+      "left_displacement_m": 0.044532,
+      "right_displacement_m": -0.044539,
+      "gap_mm": 119.96,
+      "joint_angles": {
+        "left_proximal": 0.4278,
+        "left_distal": -0.4278,
+        "right_proximal": -0.4278,
+        "right_distal": 0.4278
+      }
+    },
+    {
+      "motor_deg": 102.4,
+      "left_displacement_m": 0.044981,
+      "right_displacement_m": -0.044988,
+      "gap_mm": 120.85,
+      "joint_angles": {
+        "left_proximal": 0.4433,
+        "left_distal": -0.4433,
+        "right_proximal": -0.4433,
+        "right_distal": 0.4433
+      }
+    },
+    {
+      "motor_deg": 103.7,
+      "left_displacement_m": 0.045423,
+      "right_displacement_m": -0.04543,
+      "gap_mm": 121.74,
+      "joint_angles": {
+        "left_proximal": 0.4589,
+        "left_distal": -0.4589,
+        "right_proximal": -0.4589,
+        "right_distal": 0.4589
+      }
+    },
+    {
+      "motor_deg": 105.1,
+      "left_displacement_m": 0.045858,
+      "right_displacement_m": -0.045865,
+      "gap_mm": 122.61,
+      "joint_angles": {
+        "left_proximal": 0.4744,
+        "left_distal": -0.4744,
+        "right_proximal": -0.4744,
+        "right_distal": 0.4744
+      }
+    },
+    {
+      "motor_deg": 106.4,
+      "left_displacement_m": 0.046286,
+      "right_displacement_m": -0.046293,
+      "gap_mm": 123.47,
+      "joint_angles": {
+        "left_proximal": 0.49,
+        "left_distal": -0.49,
+        "right_proximal": -0.49,
+        "right_distal": 0.49
+      }
+    },
+    {
+      "motor_deg": 107.7,
+      "left_displacement_m": 0.046708,
+      "right_displacement_m": -0.046714,
+      "gap_mm": 124.31,
+      "joint_angles": {
+        "left_proximal": 0.5055,
+        "left_distal": -0.5055,
+        "right_proximal": -0.5055,
+        "right_distal": 0.5055
+      }
+    },
+    {
+      "motor_deg": 109.0,
+      "left_displacement_m": 0.047122,
+      "right_displacement_m": -0.047128,
+      "gap_mm": 125.14,
+      "joint_angles": {
+        "left_proximal": 0.5211,
+        "left_distal": -0.5211,
+        "right_proximal": -0.5211,
+        "right_distal": 0.5211
+      }
+    },
+    {
+      "motor_deg": 110.3,
+      "left_displacement_m": 0.047528,
+      "right_displacement_m": -0.047535,
+      "gap_mm": 125.95,
+      "joint_angles": {
+        "left_proximal": 0.5367,
+        "left_distal": -0.5367,
+        "right_proximal": -0.5367,
+        "right_distal": 0.5367
+      }
+    },
+    {
+      "motor_deg": 111.6,
+      "left_displacement_m": 0.047928,
+      "right_displacement_m": -0.047934,
+      "gap_mm": 126.75,
+      "joint_angles": {
+        "left_proximal": 0.5522,
+        "left_distal": -0.5522,
+        "right_proximal": -0.5522,
+        "right_distal": 0.5522
+      }
+    },
+    {
+      "motor_deg": 112.9,
+      "left_displacement_m": 0.048319,
+      "right_displacement_m": -0.048326,
+      "gap_mm": 127.53,
+      "joint_angles": {
+        "left_proximal": 0.5678,
+        "left_distal": -0.5678,
+        "right_proximal": -0.5678,
+        "right_distal": 0.5678
+      }
+    },
+    {
+      "motor_deg": 114.2,
+      "left_displacement_m": 0.048704,
+      "right_displacement_m": -0.048711,
+      "gap_mm": 128.3,
+      "joint_angles": {
+        "left_proximal": 0.5833,
+        "left_distal": -0.5833,
+        "right_proximal": -0.5833,
+        "right_distal": 0.5833
+      }
+    },
+    {
+      "motor_deg": 115.6,
+      "left_displacement_m": 0.04908,
+      "right_displacement_m": -0.049087,
+      "gap_mm": 129.05,
+      "joint_angles": {
+        "left_proximal": 0.5989,
+        "left_distal": -0.5989,
+        "right_proximal": -0.5989,
+        "right_distal": 0.5989
+      }
+    },
+    {
+      "motor_deg": 116.9,
+      "left_displacement_m": 0.049449,
+      "right_displacement_m": -0.049456,
+      "gap_mm": 129.79,
+      "joint_angles": {
+        "left_proximal": 0.6144,
+        "left_distal": -0.6144,
+        "right_proximal": -0.6144,
+        "right_distal": 0.6144
+      }
+    },
+    {
+      "motor_deg": 118.2,
+      "left_displacement_m": 0.04981,
+      "right_displacement_m": -0.049817,
+      "gap_mm": 130.51,
+      "joint_angles": {
+        "left_proximal": 0.63,
+        "left_distal": -0.63,
+        "right_proximal": -0.63,
+        "right_distal": 0.63
+      }
+    },
+    {
+      "motor_deg": 119.5,
+      "left_displacement_m": 0.050164,
+      "right_displacement_m": -0.05017,
+      "gap_mm": 131.22,
+      "joint_angles": {
+        "left_proximal": 0.6455,
+        "left_distal": -0.6455,
+        "right_proximal": -0.6455,
+        "right_distal": 0.6455
+      }
+    },
+    {
+      "motor_deg": 120.8,
+      "left_displacement_m": 0.050509,
+      "right_displacement_m": -0.050515,
+      "gap_mm": 131.91,
+      "joint_angles": {
+        "left_proximal": 0.6611,
+        "left_distal": -0.6611,
+        "right_proximal": -0.6611,
+        "right_distal": 0.6611
+      }
+    },
+    {
+      "motor_deg": 122.1,
+      "left_displacement_m": 0.050846,
+      "right_displacement_m": -0.050853,
+      "gap_mm": 132.58,
+      "joint_angles": {
+        "left_proximal": 0.6767,
+        "left_distal": -0.6767,
+        "right_proximal": -0.6767,
+        "right_distal": 0.6767
+      }
+    },
+    {
+      "motor_deg": 123.4,
+      "left_displacement_m": 0.051174,
+      "right_displacement_m": -0.051181,
+      "gap_mm": 133.24,
+      "joint_angles": {
+        "left_proximal": 0.6922,
+        "left_distal": -0.6922,
+        "right_proximal": -0.6922,
+        "right_distal": 0.6922
+      }
+    },
+    {
+      "motor_deg": 124.7,
+      "left_displacement_m": 0.051495,
+      "right_displacement_m": -0.051502,
+      "gap_mm": 133.88,
+      "joint_angles": {
+        "left_proximal": 0.7078,
+        "left_distal": -0.7078,
+        "right_proximal": -0.7078,
+        "right_distal": 0.7078
+      }
+    },
+    {
+      "motor_deg": 126.1,
+      "left_displacement_m": 0.051807,
+      "right_displacement_m": -0.051814,
+      "gap_mm": 134.51,
+      "joint_angles": {
+        "left_proximal": 0.7233,
+        "left_distal": -0.7233,
+        "right_proximal": -0.7233,
+        "right_distal": 0.7233
+      }
+    },
+    {
+      "motor_deg": 127.4,
+      "left_displacement_m": 0.052111,
+      "right_displacement_m": -0.052118,
+      "gap_mm": 135.12,
+      "joint_angles": {
+        "left_proximal": 0.7389,
+        "left_distal": -0.7389,
+        "right_proximal": -0.7389,
+        "right_distal": 0.7389
+      }
+    },
+    {
+      "motor_deg": 128.7,
+      "left_displacement_m": 0.052407,
+      "right_displacement_m": -0.052413,
+      "gap_mm": 135.71,
+      "joint_angles": {
+        "left_proximal": 0.7544,
+        "left_distal": -0.7544,
+        "right_proximal": -0.7544,
+        "right_distal": 0.7544
+      }
+    },
+    {
+      "motor_deg": 130.0,
+      "left_displacement_m": 0.052693,
+      "right_displacement_m": -0.0527,
+      "gap_mm": 136.28,
+      "joint_angles": {
+        "left_proximal": 0.77,
+        "left_distal": -0.77,
+        "right_proximal": -0.77,
+        "right_distal": 0.77
+      }
+    }
+  ]
+}
