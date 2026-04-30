@@ -14,14 +14,16 @@ Phase 3-B 확장:
   PYTHONUNBUFFERED=1 uv run python -m llm.test_action_mapping
   PYTHONUNBUFFERED=1 uv run python -m llm.test_action_mapping fc --host 192.168.100.155
 
-  # Qwen 베이스라인 (기존 경로, Jetson 2호기)
-  PYTHONUNBUFFERED=1 uv run python -m llm.test_action_mapping baseline --host 192.168.10.2
+  # Qwen 베이스라인 (기존 경로, Jetson 2호기 — default 192.168.100.230)
+  PYTHONUNBUFFERED=1 uv run python -m llm.test_action_mapping baseline --host 192.168.100.230
+  # 또는 LLM_HOST 환경변수로 default override 가능
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from collections import defaultdict
@@ -424,8 +426,8 @@ def main_fc(argv: Optional[list[str]] = None) -> int:
 def main_baseline(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Qwen JSON-mode baseline 벤치")
     ap.add_argument(
-        "--host", default="192.168.10.2",
-        help="Ollama 호스트 (기본: 192.168.10.2 - Jetson 2호기)",
+        "--host", default=os.getenv("LLM_HOST", "192.168.100.230"),
+        help="Ollama 호스트 (env: LLM_HOST, 기본: 192.168.100.230 - Jetson 2호기)",
     )
     ap.add_argument("--port", type=int, default=11434)
     ap.add_argument("--model", default="qwen2.5:7b-instruct-q4_K_M")

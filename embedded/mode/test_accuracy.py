@@ -7,8 +7,9 @@ router.route(text)를 호출, mode_changed + 최종 mode가 expected와 일치�
   # 오프라인 (keyword path만, LLM 호출 없음)
   uv run python -m mode.test_accuracy --offline
 
-  # 온라인 (Tier 2/3은 2호기 Ollama 호출)
-  uv run python -m mode.test_accuracy --host 192.168.10.2
+  # 온라인 (Tier 2/3은 2호기 Ollama 호출 — default 192.168.100.230)
+  uv run python -m mode.test_accuracy --host 192.168.100.230
+  # 또는 LLM_HOST 환경변수로 default override 가능
 
 온라인 실행 시 2호기 GUI 토글(sudo systemctl stop gdm3) + OLLAMA_KEEP_ALIVE=0
 이 필요할 수 있다.
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -47,7 +49,8 @@ def _is_correct(res: RouteResult, expected: Optional[str]) -> bool:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--offline", action="store_true", help="LLM 호출 없이 keyword path만 측정")
-    ap.add_argument("--host", default="192.168.10.2", help="Ollama 2호기 호스트")
+    ap.add_argument("--host", default=os.getenv("LLM_HOST", "192.168.100.230"),
+                    help="Ollama 2호기 호스트 (env: LLM_HOST)")
     ap.add_argument("--fixture", default=str(FIXTURE))
     args = ap.parse_args()
 
