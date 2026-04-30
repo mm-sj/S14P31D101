@@ -62,12 +62,16 @@ class OllamaReasoner:
         context: dict[str, Any],
         known_objects: Optional[Iterable[str]] = None,
         max_retries: int = 1,
+        think: Optional[bool] = None,
     ) -> dict[str, Any]:
         """command + context → action dict. command_text=None이면 자율 트리거.
 
         스키마 검증(validation.validate_response_with_status) 실패 시
         `max_retries` 횟수만큼 동일 payload로 재요청한다 (S14P31D101-134).
         네트워크·HTTP 오류는 재시도하지 않고 즉시 FALLBACK.
+
+        think (S14P31D101-302): None이면 페이로드 미주입(운영 동작). False면 thinking
+        비활성(qwen3 같은 thinking-native 모델에서 format=json과 충돌 회피용).
         """
         command = {"source": "stt", "text": command_text} if command_text else None
         user_payload = json.dumps({"context": context, "command": command}, ensure_ascii=False)
@@ -82,6 +86,8 @@ class OllamaReasoner:
             "format": "json",
             "options": {"temperature": 0.1, "num_predict": 100},
         }
+        if think is not None:
+            payload["think"] = think
 
         last_obj: dict[str, Any] = dict(FALLBACK_RESPONSE)
         attempts = max_retries + 1
