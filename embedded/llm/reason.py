@@ -1,17 +1,25 @@
 """LLM 추론 래퍼 — 132 프롬프트 v1 기반 Ollama /api/chat 직접 호출.
 
-2호기 Ollama 서버(192.168.10.2:11434)를 대상으로 한다. 139에서는 모드 판별기
-Tier 2/3 경로에서만 호출된다 (Tier 1은 이 래퍼를 타지 않고 즉시 ModeState만
-업데이트).
+2호기 Ollama 서버를 대상으로 한다 (default: 192.168.100.230:11434). 139에서는
+모드 판별기 Tier 2/3 경로에서만 호출된다 (Tier 1은 이 래퍼를 타지 않고 즉시
+ModeState만 업데이트).
 
 응답 검증은 `llm.validation.validate_response`(133)에 위임한다. 네트워크/HTTP
 오류나 스키마 실패 시 모두 speak_only fallback을 돌려주어 coordinator가 안전히
 이어갈 수 있게 한다.
+
+환경변수 (S14P31D101-306):
+- LLM_HOST:  ollama 서버 호스트 (default: 192.168.100.230)
+- LLM_MODEL: ollama 모델 식별자 (default: qwen3:1.7b-q4_K_M)
+
+핫픽스 롤백 예시:
+    LLM_MODEL=qwen2.5:7b-instruct-q4_K_M python -m main
 """
 
 from __future__ import annotations
 
 import json
+import os
 from typing import Any, Iterable, Optional
 
 import httpx
@@ -26,9 +34,9 @@ from llm.validation import (
     validate_response_with_status,
 )
 
-DEFAULT_HOST = "192.168.10.2"
+DEFAULT_HOST = os.getenv("LLM_HOST", "192.168.100.230")
 DEFAULT_PORT = 11434
-DEFAULT_MODEL = "qwen2.5:7b-instruct-q4_K_M"
+DEFAULT_MODEL = os.getenv("LLM_MODEL", "qwen3:1.7b-q4_K_M")
 
 __all__ = [
     "OllamaReasoner",
