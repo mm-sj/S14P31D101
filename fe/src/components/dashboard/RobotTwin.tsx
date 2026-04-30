@@ -79,9 +79,11 @@ export function RobotTwin({ side, position, rotation }: RobotTwinProps) {
     const gripperPct = state[side].gripper;
 
     // 2. 1~5축 lerp 후 매핑 (20Hz WS → 60fps 렌더 스무딩)
+    // 백엔드는 degree 로 보내고 URDF setJointValue 는 radian 을 받으므로 변환
     const jointNames = ['shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll'];
     jointNames.forEach((name, idx) => {
-      smoothAngles.current[idx] = MathUtils.lerp(smoothAngles.current[idx], angles[idx], LERP);
+      const rad = MathUtils.degToRad(angles[idx] ?? 0);
+      smoothAngles.current[idx] = MathUtils.lerp(smoothAngles.current[idx], rad, LERP);
       if (robot.joints[name]) {
         robot.joints[name].setJointValue(smoothAngles.current[idx]);
       }
