@@ -9,12 +9,14 @@ v2 변경 (S14P31D101-263):
     → on_robot_moving 콜백으로 LCD SerialBridge에 전달
   - set_on_robot_moving() setter로 콜백 지연 등록 가능
 
+환경변수 (S14P31D101-307):
+- BACKEND_HOST: BE 호스트 (default: 192.168.100.230)
+
 사용 예:
     from network.ws_publisher import WSPublisher
-    pub = WSPublisher(uri="ws://192.168.100.230:9000/ws")
-    pub.set_on_robot_moving(lambda: bridge.send_robot_signal("moving"))
-    pub.start()
-    pub.stop()
+    pub = WSPublisher()  # default DEFAULT_URI 사용
+    # 또는 시연/평가 환경 override:
+    #   BACKEND_HOST=127.0.0.1 python -m main
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import queue
 import threading
 from datetime import datetime, timezone
@@ -34,7 +37,8 @@ from vision.perception_bus import PerceptionBus
 
 logger = logging.getLogger("ws_publisher")
 
-DEFAULT_URI = "ws://192.168.100.230:9000/ws"
+_BACKEND_HOST = os.getenv("BACKEND_HOST", "192.168.100.230")
+DEFAULT_URI = f"ws://{_BACKEND_HOST}:9000/ws"
 CONNECT_TIMEOUT = 3.0
 RETRY_DELAY = 2.0
 QUEUE_MAXSIZE = 100

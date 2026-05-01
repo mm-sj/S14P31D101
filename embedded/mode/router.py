@@ -82,7 +82,7 @@ class ModeRouter:
                 llm_response=None,
             )
 
-        llm_resp = self._reasoner.reason(text, ctx)
+        llm_resp = self._reasoner.reason(text, ctx, think=False)
         action = llm_resp.get("action", "speak_only")
         tts_text = llm_resp.get("tts_text", "")
 

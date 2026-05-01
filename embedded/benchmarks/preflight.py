@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from typing import Any
@@ -28,7 +29,9 @@ from llm.reason import DEFAULT_MODEL
 MIN_AVAIL_MB_RECOMMENDED = 6000
 
 OLLAMA_URL = "http://127.0.0.1:11434"
-MODEL_NAME_PREFIX = "qwen2.5:7b"  # DEFAULT_MODEL 의 family 매칭
+# DEFAULT_MODEL 의 family 매칭 (S14P31D101-306: LLM_MODEL 환경변수 동조)
+_LLM_MODEL = os.getenv("LLM_MODEL", "qwen3:1.7b-q4_K_M")
+MODEL_NAME_PREFIX = _LLM_MODEL.split(":")[0] + ":" + _LLM_MODEL.split(":")[1].split("-")[0]
 
 USE_COLOR = sys.stdout.isatty()
 G = "\033[32m" if USE_COLOR else ""

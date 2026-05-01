@@ -14,14 +14,16 @@ Phase 3-B 확장:
   PYTHONUNBUFFERED=1 uv run python -m llm.test_action_mapping
   PYTHONUNBUFFERED=1 uv run python -m llm.test_action_mapping fc --host 192.168.100.155
 
-  # Qwen 베이스라인 (기존 경로, Jetson 2호기)
-  PYTHONUNBUFFERED=1 uv run python -m llm.test_action_mapping baseline --host 192.168.10.2
+  # Qwen 베이스라인 (기존 경로, Jetson 2호기 — default 192.168.100.230)
+  PYTHONUNBUFFERED=1 uv run python -m llm.test_action_mapping baseline --host 192.168.100.230
+  # 또는 LLM_HOST 환경변수로 default override 가능
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from collections import defaultdict
@@ -424,18 +426,24 @@ def main_fc(argv: Optional[list[str]] = None) -> int:
 def main_baseline(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Qwen JSON-mode baseline 벤치")
     ap.add_argument(
-        "--host", default="192.168.10.2",
-        help="Ollama 호스트 (기본: 192.168.10.2 - Jetson 2호기)",
+        "--host", default=os.getenv("LLM_HOST", "192.168.100.230"),
+        help="Ollama 호스트 (env: LLM_HOST, 기본: 192.168.100.230 - Jetson 2호기)",
     )
     ap.add_argument("--port", type=int, default=11434)
     ap.add_argument("--model", default="qwen2.5:7b-instruct-q4_K_M")
     ap.add_argument("--timeout", type=float, default=60.0)
     ap.add_argument("--fixture", default=str(FIXTURE))
     ap.add_argument("--out", default=None, help="결과 JSON 저장 경로 (선택)")
+    ap.add_argument(
+        "--think", choices=["default", "false", "true"], default="default",
+        help="페이로드 think 옵션 (S14P31D101-302). default=미주입(운영 동작), false/true=명시 주입",
+    )
     args = ap.parse_args(argv)
 
     data = json.loads(Path(args.fixture).read_text(encoding="utf-8"))
     items = data["items"]
+
+    think_arg: Optional[bool] = None if args.think == "default" else (args.think == "true")
 
     reasoner = OllamaReasoner(
         host=args.host,
@@ -449,6 +457,7 @@ def main_baseline(argv: Optional[list[str]] = None) -> int:
     print(f"host     : {args.host}:{args.port}  model={args.model}")
     print(f"fixture  : {args.fixture}")
     print(f"total    : {len(items)}건  (target {TARGET_ACCURACY*100:.0f}%)")
+    print(f"think    : {args.think}")
     print("=" * 90)
 
     results: list[dict[str, Any]] = []
@@ -460,6 +469,7 @@ def main_baseline(argv: Optional[list[str]] = None) -> int:
             command_text=item.get("text"),
             context=item["context"],
             known_objects=known if known else None,
+            think=think_arg,
         )
         dt = time.monotonic() - t_i
 

@@ -1,8 +1,12 @@
 import cv2
+import os
 import requests
 import time
 import threading
 import argparse
+
+# S14P31D101-307: BACKEND_HOST 환경변수로 default override 가능 (default 192.168.100.230)
+_BACKEND_HOST = os.getenv("BACKEND_HOST", "192.168.100.230")
 
 class VisionSender:
     def __init__(self, backend_url: str, camera_id: str, camera_index: int = 0):
@@ -56,7 +60,8 @@ class VisionSender:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Jabis Vision Sender")
-    parser.add_argument("--url", default="http://192.168.100.230:8000", help="Backend URL")
+    parser.add_argument("--url", default=f"http://{_BACKEND_HOST}:8000",
+                        help="Backend URL (env: BACKEND_HOST 으로 host override 가능)")
     parser.add_argument("--id", required=True, choices=["top", "front", "arm-left", "arm-right"], help="Camera ID")
     parser.add_argument("--idx", type=int, default=0, help="Camera Device Index")
     

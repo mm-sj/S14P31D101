@@ -21,7 +21,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import httpx
 import numpy as np
@@ -57,6 +57,30 @@ RECOMMENDED_UTTERANCES = [
     "안녕 컵 치워줘 고마워",
     "어 음 그러니까 컵을 치워줘",
 ]
+
+
+# ─────────────────────────────── stdin 안전 입력 ───────────────────────────────
+
+
+def safe_input(prompt: str = "") -> str:
+    """UTF-8 안전 input.
+
+    PortAudio 활성 + 한글 IME 입력 등으로 multi-byte 시퀀스가 잘려 들어와도
+    UnicodeDecodeError 발생 없이 처리. 디코딩 실패 시 ? 치환 + stderr 경고.
+
+    S14P31D101-302 Phase 3 크래시 재발 방지 (S14P31D101-305).
+    """
+    if prompt:
+        print(prompt, end="", flush=True)
+    line = sys.stdin.buffer.readline()
+    decoded = line.decode("utf-8", errors="replace").rstrip("\n")
+    if "�" in decoded:
+        print(
+            f"  [warn] 입력 디코딩 일부 실패. 받은 값: {decoded!r}",
+            file=sys.stderr,
+            flush=True,
+        )
+    return decoded
 
 
 # ─────────────────────────────── 마이크 캡처 ───────────────────────────────
@@ -137,8 +161,14 @@ def transcribe_with_timing(stt: WhisperSTT, chunks: list[np.ndarray]) -> tuple[s
     return result[0], (t1 - t0) * 1000.0
 
 
-def build_payload(stt_text: str, model: str, *, warm: bool) -> dict[str, Any]:
-    """OllamaReasoner.reason()과 동등한 페이로드 구성. 코드 변경 없이 동일성 유지."""
+def build_payload(
+    stt_text: str, model: str, *, warm: bool, think: Optional[bool] = None
+) -> dict[str, Any]:
+    """OllamaReasoner.reason()과 동등한 페이로드 구성. 코드 변경 없이 동일성 유지.
+
+    think (S14P31D101-302): None이면 페이로드 미주입(운영 동작 동일).
+    qwen3 같은 thinking-native 모델에서는 False 명시해야 format=json과 충돌 회피.
+    """
     command = {"source": "stt", "text": stt_text}
     user_payload = json.dumps(
         {"context": DUMMY_PERCEPTION, "command": command}, ensure_ascii=False
@@ -155,6 +185,8 @@ def build_payload(stt_text: str, model: str, *, warm: bool) -> dict[str, Any]:
     }
     if warm:
         payload["keep_alive"] = "5m"
+    if think is not None:
+        payload["think"] = think
     return payload
 
 
@@ -193,6 +225,7 @@ def run_cycle(
     llm_url: str,
     llm_model: str,
     llm_warm: bool,
+    llm_think: Optional[bool] = None,
 ) -> dict[str, Any]:
     """한 사이클 실행 — push-to-talk 녹음 + STT + LLM + parse 측정."""
     cycle_record: dict[str, Any] = {
@@ -200,6 +233,7 @@ def run_cycle(
         "cycle": cycle,
         "warmup": False,
         "llm_warm": llm_warm,
+        "llm_think": llm_think,
         "label": "",
         "audio_duration_ms": None,
         "stt_text": None,
@@ -214,9 +248,9 @@ def run_cycle(
     }
 
     try:
-        input("\n[ENTER] 녹음 시작…")
+        safe_input("\n[ENTER] 녹음 시작…")
         mic.start_recording()
-        input("[ENTER] 녹음 종료…")
+        safe_input("[ENTER] 녹음 종료…")
         chunks = mic.stop_recording()
 
         if chunks:
@@ -240,7 +274,7 @@ def run_cycle(
 
         # LLM
         try:
-            payload = build_payload(text, llm_model, warm=llm_warm)
+            payload = build_payload(text, llm_model, warm=llm_warm, think=llm_think)
             content, llm_ms = call_llm_with_timing(llm_url, payload)
             cycle_record["llm_ms"] = round(llm_ms, 1)
         except Exception as e:
@@ -281,9 +315,11 @@ def warmup_stt(stt: WhisperSTT) -> None:
     transcribe_with_timing(stt, chunks)
 
 
-def warmup_llm(llm_url: str, model: str, warm: bool) -> None:
+def warmup_llm(
+    llm_url: str, model: str, warm: bool, think: Optional[bool] = None
+) -> None:
     """안녕 1회 호출 — 모델 메모리 적재."""
-    payload = build_payload("안녕", model, warm=warm)
+    payload = build_payload("안녕", model, warm=warm, think=think)
     call_llm_with_timing(llm_url, payload, timeout=120.0)  # 콜드 로드 마진
 
 
@@ -341,6 +377,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--llm-model", default=DEFAULT_MODEL)
     p.add_argument("--llm-warm", action="store_true",
                    help="페이로드에 keep_alive=5m 추가 → 모델 상주 강제 (순수 추론 시간 측정)")
+    p.add_argument("--think", choices=["default", "false", "true"], default="default",
+                   help="페이로드 think 옵션 (S14P31D101-302). default=미주입(운영), false/true=명시")
     p.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     return p.parse_args()
 
@@ -348,11 +386,14 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
 
+    think_arg: Optional[bool] = None if args.think == "default" else (args.think == "true")
+
     print("=" * 64)
     print("S14P31D101-301 음성 파이프라인 e2e 병목 측정")
-    print(f"  STT : faster-whisper small / cpu / int8 / ko")
-    print(f"  LLM : {args.llm_model} @ {args.llm_host}:{args.llm_port}")
-    print(f"  Mode: {'WARM (keep_alive=5m)' if args.llm_warm else 'COLD (운영 실태, KEEP_ALIVE=0)'}")
+    print(f"  STT  : faster-whisper small / cpu / int8 / ko")
+    print(f"  LLM  : {args.llm_model} @ {args.llm_host}:{args.llm_port}")
+    print(f"  Mode : {'WARM (keep_alive=5m)' if args.llm_warm else 'COLD (운영 실태, KEEP_ALIVE=0)'}")
+    print(f"  Think: {args.think}" + (" (페이로드 미주입)" if think_arg is None else f" (페이로드 think={think_arg})"))
     print("=" * 64)
     print("[안내] 측정 정확도를 위해 다른 GPU/CPU 무거운 프로세스(YOLO, 메인 음성 파이프라인 등)는 종료 권장.")
     print()
@@ -380,7 +421,7 @@ def main() -> int:
         "stt": {"model_size": "small", "device": "cpu", "compute_type": "int8", "language": "ko"},
         "prompt_hash": prompt_hash,
         "git_commit": git_commit_short(),
-        "args": {"device": args.device, "llm_warm": args.llm_warm},
+        "args": {"device": args.device, "llm_warm": args.llm_warm, "think": args.think},
     }
     write_jsonl_line(output_path, meta)
     print(f"[output] {output_path}")
@@ -418,7 +459,7 @@ def main() -> int:
             "warmup": True, "stage": "llm", "error": None,
         }
         try:
-            warmup_llm(llm_url, args.llm_model, args.llm_warm)
+            warmup_llm(llm_url, args.llm_model, args.llm_warm, think=think_arg)
         except Exception as e:
             llm_warm_rec["error"] = repr(e)
             print(f"[warmup] LLM 워밍업 실패(무시): {e!r}")
@@ -439,9 +480,10 @@ def main() -> int:
                     stt, mic,
                     cycle=cycle_idx,
                     llm_url=llm_url, llm_model=args.llm_model, llm_warm=args.llm_warm,
+                    llm_think=think_arg,
                 )
 
-                label = input("발화 라벨 입력 (생략 가능): ").strip()
+                label = safe_input("발화 라벨 입력 (생략 가능): ").strip()
                 record["label"] = label
 
                 # 결과 요약 print (측정 후 — 타이밍 영향 없음)
@@ -462,7 +504,7 @@ def main() -> int:
 
                 write_jsonl_line(output_path, record)
 
-                choice = input("\n[ENTER] 다시 / [s] 저장 후 다시 / [q] 종료 : ").strip().lower()
+                choice = safe_input("\n[ENTER] 다시 / [s] 저장 후 다시 / [q] 종료 : ").strip().lower()
                 if choice == "q":
                     break
                 # ENTER 와 s 는 동등 (이미 매 사이클 저장 — 요청서 표현 유지)

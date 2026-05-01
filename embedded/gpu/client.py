@@ -6,6 +6,7 @@ OllamaReasoner가 reason() 호출 전후로 acquire_ollama()/release_ollama()를
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import contextmanager
 from typing import Optional
 
@@ -18,10 +19,13 @@ class GpuAcquireTimeout(RuntimeError):
     """arbiter가 timeout_s 내에 락을 내주지 못함. 보통 ACT가 홀딩 중."""
 
 
+_DEFAULT_HOST = os.getenv("LLM_HOST", "192.168.100.230")
+
+
 class GpuClient:
     def __init__(
         self,
-        host: str = "192.168.10.2",
+        host: str = _DEFAULT_HOST,
         port: int = 9000,
         timeout_s: float = 5.0,
     ) -> None:
