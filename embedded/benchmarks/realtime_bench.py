@@ -429,6 +429,8 @@ def main() -> int:
 
     # STT 로딩
     print("[STT] WhisperModel 로딩 중 (small / cpu / int8) …")
+    # NOTE: rule1=1.2 default 의도적 사용. S14P31D101-308 spike 측정 기준 보존
+    #       (운영은 main.py에서 rule1_min_trailing_silence=3.0 명시 전달).
     stt = WhisperSTT(
         model_size="small",
         device="cpu",
