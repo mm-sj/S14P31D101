@@ -10,17 +10,24 @@
 
 import { Eye, Moon } from 'lucide-react';
 import { usePerceptionStore } from '@/stores/usePerceptionStore';
+import type { PostureMainStatus } from '@/types/robot';
+
+const POSTURE_CONFIG: Record<
+  PostureMainStatus,
+  { label: string; color: string; bg: string }
+> = {
+  normal:       { label: '양호', color: 'text-emerald-400', bg: 'bg-emerald-400/10' },
+  warning:      { label: '주의', color: 'text-amber-400',   bg: 'bg-amber-400/10' },
+  turtle_neck:  { label: '거북목', color: 'text-red-400',   bg: 'bg-red-400/10' },
+  posture_lean: { label: '기울어짐', color: 'text-amber-400', bg: 'bg-amber-400/10' },
+};
 
 export function PerceptionInfo() {
   const posture = usePerceptionStore((s) => s.posture);
   const drowsiness = usePerceptionStore((s) => s.drowsiness);
 
-  const postureConfigMap = {
-    good: { label: '양호', color: 'text-emerald-400', bg: 'bg-emerald-400/10' },
-    warning: { label: '주의', color: 'text-amber-400', bg: 'bg-amber-400/10' },
-    bad: { label: '위험', color: 'text-red-400', bg: 'bg-red-400/10' },
-  };
-  const postureConfig = postureConfigMap[posture.status] ?? postureConfigMap.good;
+  const postureConfig = POSTURE_CONFIG[posture.mainStatus] ?? POSTURE_CONFIG.normal;
+  const isAbnormal = posture.mainStatus !== 'normal';
 
   return (
     <div className="flex-1 overflow-hidden bg-zinc-900 rounded-xl border border-zinc-800 p-4 space-y-3">
@@ -37,8 +44,10 @@ export function PerceptionInfo() {
           <p className={`text-sm font-semibold ${postureConfig.color}`}>
             {postureConfig.label}
           </p>
-          {posture.isTurtleNeck && (
-            <p className="text-xs text-amber-400 mt-0.5">🐢 거북목 감지</p>
+          {isAbnormal && posture.pitchDeg !== null && (
+            <p className="text-xs text-zinc-400 mt-0.5 font-mono">
+              pitch {posture.pitchDeg.toFixed(1)}°
+            </p>
           )}
         </div>
 

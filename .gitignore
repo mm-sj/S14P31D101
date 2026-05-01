@@ -483,3 +483,5 @@ embedded/posture_*.csv
 # End of https://www.toptal.com/developers/gitignore/api/windows,macos,linux,node,visualstudiocode,python
 !embedded/tts/models/
 !embedded/tts/models/**
+!fe/public/models/
+!fe/public/models/**

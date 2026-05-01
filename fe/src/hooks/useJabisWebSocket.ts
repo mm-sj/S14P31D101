@@ -37,11 +37,6 @@ interface WsMessage {
   timestamp?: number;
 }
 
-/** 관절 상태 메시지 데이터 */
-interface JointStateData {
-  jointState: JointState;
-}
-
 /** 모드 변경 메시지 데이터 */
 interface ModeChangeData {
   mode: RobotMode;
@@ -50,17 +45,6 @@ interface ModeChangeData {
 /** E-Stop 상태 메시지 데이터 */
 interface EStopData {
   eStopped: boolean;
-}
-
-
-/** 자세 분석 메시지 데이터 */
-interface PostureData {
-  posture: PostureState;
-}
-
-/** 졸음 감지 메시지 데이터 */
-interface DrowsinessData {
-  drowsiness: DrowsinessState;
 }
 
 // ─── 상수 ────────────────────────────────────
@@ -123,24 +107,30 @@ export function useJabisWebSocket() {
 
         // 2. 메시지 type에 따라 해당 스토어에 저장
         switch (msg.type) {
-          // 관절 각도 업데이트 (60Hz 고빈도)
+          // 관절 각도 업데이트 (20Hz)
+          // 백엔드 포맷: { type: 'joint_state', data: { left, right } }
           case 'joint_state': {
-            const d = msg.data as JointStateData;
-            setJointState(d.jointState);
+            const d = msg.data as JointState;
+            if (d?.left && d?.right) {
+              setJointState(d);
+            }
             break;
           }
 
           // 모드 변경 알림
+          // ⚠ 백엔드 REST 핸들러는 현재 이 메시지를 브로드캐스트하지 않음.
+          // 모드 변경은 GNB 의 낙관적 업데이트로 단일 클라이언트 기준 동작.
           case 'mode_change': {
-            const d = msg.data as ModeChangeData;
-            setMode(d.mode);
+            const d = msg.data as ModeChangeData | null;
+            if (d?.mode) setMode(d.mode);
             break;
           }
 
           // E-Stop 상태 변경
+          // ⚠ Jetson 이 직접 보내는 e_stop 만 도달. BE REST 호출 시엔 미브로드캐스트.
           case 'e_stop': {
-            const d = msg.data as EStopData;
-            setEStopped(d.eStopped);
+            const d = msg.data as EStopData | null;
+            if (typeof d?.eStopped === 'boolean') setEStopped(d.eStopped);
             break;
           }
 
@@ -158,17 +148,18 @@ export function useJabisWebSocket() {
             break;
           }
 
-          // 자세 분석 결과
+          // 자세 분석 결과 (백엔드 posture.py: data 자체가 PostureState)
           case 'posture': {
-            const d = msg.data as PostureData;
-            setPosture(d.posture);
+            const d = msg.data as PostureState | null;
+            if (d?.mainStatus) setPosture(d);
             break;
           }
 
           // 졸음 감지 결과
+          // ⚠ 백엔드는 현재 이 메시지를 브로드캐스트하지 않음 (Jetson 직송 예정)
           case 'drowsiness': {
-            const d = msg.data as DrowsinessData;
-            setDrowsiness(d.drowsiness);
+            const d = msg.data as DrowsinessState | null;
+            if (d && typeof d.isDrowsy === 'boolean') setDrowsiness(d);
             break;
           }
 

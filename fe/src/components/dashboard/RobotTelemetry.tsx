@@ -14,9 +14,6 @@ import type { RobotMode, ArmJointState } from '@/types/robot';
 /** 관절 이름 (SO-ARM101 6축) */
 const JOINT_NAMES = ['Base', 'Shoulder', 'Elbow', 'Wrist P', 'Wrist R', 'Wrist Y'];
 
-/** rad → degree 변환 */
-const toDeg = (rad: number) => (rad * 180) / Math.PI;
-
 /** 모드별 표시 설정 */
 const MODE_CONFIG: Record<RobotMode, { label: string; color: string; bg: string }> = {
   idle: { label: '  ', color: 'text-zinc-400', bg: 'bg-zinc-700' },
@@ -56,8 +53,7 @@ function ArmPanel({ arm, label }: { arm: ArmJointState; label: string }) {
         <span className="text-xs font-semibold text-zinc-300">{label}</span>
         <GripperBadge value={arm.gripper} />
       </div>
-      {arm.angles.map((rad, i) => {
-        const deg = toDeg(rad);
+      {arm.angles.map((deg, i) => {
         // -180 ~ +180 범위를 0~100%로 매핑
         const pct = Math.min(Math.abs(deg) / 180 * 100, 100);
         return (
@@ -118,9 +114,17 @@ export function RobotTelemetry() {
 
       {/* 관절 상세 (항상 보임) */}
       <div className="flex-1 overflow-hidden px-4 pb-2 space-y-2 min-h-0">
-        <ArmPanel arm={jointState.left} label="왼팔 (L)" />
-        <div className="border-t border-zinc-800" />
-        <ArmPanel arm={jointState.right} label="오른팔 (R)" />
+        {jointState?.left && jointState?.right ? (
+          <>
+            <ArmPanel arm={jointState.left} label="왼팔 (L)" />
+            <div className="border-t border-zinc-800" />
+            <ArmPanel arm={jointState.right} label="오른팔 (R)" />
+          </>
+        ) : (
+          <div className="flex items-center justify-center h-full text-zinc-600 text-xs">
+            관절 데이터 대기 중...
+          </div>
+        )}
       </div>
     </div>
   );

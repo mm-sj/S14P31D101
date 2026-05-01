@@ -13,6 +13,14 @@ import { useRobotStore } from '@/stores/useRobotStore';
 import { setRobotMode } from '@/api/robot';
 import type { RobotMode } from '@/types/robot';
 
+const MODE_ACCENT: Record<RobotMode, string> = {
+  idle:   '#71717a',
+  focus:  '#7c6cff',
+  movie:  '#ff8a5a',
+  game:   '#7fd9c2',
+  outing: '#ffae42',
+};
+
 /** 네비게이션 탭 정의 */
 const NAV_ITEMS = [
   { to: '/', label: '대시보드', icon: Monitor },
@@ -31,6 +39,7 @@ const MODE_OPTIONS: { value: RobotMode; label: string }[] = [
 
 export function GNB() {
   const currentMode = useRobotStore((s) => s.mode);
+  const accent = MODE_ACCENT[currentMode];
   const storeSetMode = useRobotStore((s) => s.setMode);
 
   const handleModeChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -44,7 +53,10 @@ export function GNB() {
   };
 
   return (
-    <header className="w-full bg-zinc-900 border-b border-zinc-800 px-4 shrink-0">
+    <header
+      className="relative z-10 w-full bg-zinc-900/90 px-4 shrink-0"
+      style={{ borderBottom: `1px solid ${accent}`, transition: 'border-color 600ms ease' }}
+    >
       <div className="flex items-center justify-between h-14">
         {/* ── 좌측: 로고 + 탭 ── */}
         <div className="flex items-center gap-6">

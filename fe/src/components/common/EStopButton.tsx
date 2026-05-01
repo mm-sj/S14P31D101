@@ -34,23 +34,25 @@ export function EStopButton() {
   const [isLoading, setIsLoading] = useState(false);
 
   // ── 버튼 클릭 핸들러 ──
+  // 백엔드가 e_stop 상태를 WS 로 브로드캐스트하지 않으므로 낙관적 업데이트.
+  // 실패 시 이전 상태로 롤백.
   const handleClick = useCallback(async () => {
     if (isLoading) return; // 이미 처리 중이면 무시
 
+    const prev = eStopped;
+    const next = !eStopped;
+    setEStopped(next); // 즉시 UI 반영
     setIsLoading(true);
+
     try {
-      if (eStopped) {
-        // 현재 정지 상태 → 복귀 요청
-        await resumeEStop();
-        setEStopped(false);
-      } else {
-        // 현재 작동 중 → 정지 요청
+      if (next) {
         await triggerEStop();
-        setEStopped(true);
+      } else {
+        await resumeEStop();
       }
     } catch {
-      // 에러는 apiClient 인터셉터가 토스트로 이미 처리함
-      // 여기서는 상태만 롤백하지 않음 (서버 상태가 진짜이므로)
+      // 에러는 apiClient 인터셉터가 토스트로 처리. 상태 롤백.
+      setEStopped(prev);
     } finally {
       setIsLoading(false);
     }

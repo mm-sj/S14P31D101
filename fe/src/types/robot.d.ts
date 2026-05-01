@@ -1,7 +1,7 @@
 // ──────────────────────────────────────────────
 // Jabis — 프론트엔드 타입 정의
 // 백엔드 snake_case → 프론트엔드 camelCase 매핑 완료
-// 물리 단위: 거리(m), 각도(rad) — UI 표시 시에만 degree 변환
+// 물리 단위: 거리(m), 관절 각도(degree) — URDF 적용 시에만 rad 변환
 // ──────────────────────────────────────────────
 
 // ─── 공통 ────────────────────────────────────
@@ -20,7 +20,7 @@ export type RobotMode = 'idle' | 'focus' | 'movie' | 'game' | 'outing';
 
 /** 단일 팔의 관절 상태 */
 export interface ArmJointState {
-  /** 6축 관절 각도 배열 (단위: rad) */
+  /** 6축 관절 각도 배열 (단위: degree) — 백엔드 api_contract.md §3.1 */
   angles: number[];
   /** 그리퍼 개폐 값 (0 = 완전 닫힘, 1 = 완전 열림) */
   gripper: number;
@@ -68,14 +68,31 @@ export interface Detection {
   size3d?: { h: number };
 }
 
-/** 자세 분석 결과 (posture) */
+/** 자세 메인 상태 (백엔드 PostureHistory.main_status 와 일치) */
+export type PostureMainStatus =
+  | 'normal'
+  | 'warning'
+  | 'turtle_neck'
+  | 'posture_lean';
+
+/** 자세 분석 결과 (posture) — 백엔드 api_contract.md §8.3 / posture.py */
 export interface PostureState {
-  /** 현재 거북목 여부 */
-  isTurtleNeck: boolean;
-  /** 목 기울기 각도 (단위: rad) */
-  neckAngle: number;
-  /** 자세 상태 라벨 */
-  status: 'good' | 'warning' | 'bad';
+  /** 메인 상태 — `normal` 외엔 모두 경고 상태 */
+  mainStatus: PostureMainStatus;
+  /** 측정 모드 (예: 'sitting') */
+  mainMode: string;
+  /** 머리 pitch 각도 (degree). depth 미측정 시 null */
+  pitchDeg: number | null;
+  /** CVA(목경사각) 평균 (degree). 측정 실패 시 null */
+  cvaMpMeanDeg: number | null;
+  /** 좌우 기울기 (degree) */
+  leanDeg: number | null;
+  /** 캘리브레이션 대비 pitch 변화량 (degree) */
+  deltaPitch: number | null;
+  /** 캘리브레이션 대비 CVA 변화량 (degree) */
+  deltaCva: number | null;
+  /** 캘리브레이션 완료 여부 */
+  calibrated: boolean;
 }
 
 /** 졸음 감지 결과 (drowsiness) */
