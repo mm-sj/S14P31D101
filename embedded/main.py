@@ -42,7 +42,7 @@ KEYWORD_MODELS = {
 }
 THRESHOLDS = {
     "jarvis": 0.6,   # 무음 FP 0.578 차단
-    "stop":   0.3,   # E-Stop FN 금지 우선
+    "stop":   0.85,  # S14P31D101-311 임시 mitigation: 자비스 cross-trigger(309 Step 5 0.811) 차단. 1/10 FN 위험은 S14P31D101-312 spike에서 처리
 }
 COOLDOWNS = {
     "jarvis": 1.5,
