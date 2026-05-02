@@ -93,6 +93,7 @@ class OllamaReasoner:
             "stream": False,
             "format": "json",
             "options": {"temperature": 0.1, "num_predict": 100},
+            "keep_alive": "5m",  # S14P31D101-315: KEEP_ALIVE=0 cold load(2.4s/호출) 회피. 시연 5분 이내 warm 유지.
         }
         if think is not None:
             payload["think"] = think
