@@ -33,7 +33,7 @@ from network.ws_publisher import DEFAULT_URI as DEFAULT_WS_URI
 from network.ws_publisher import WSPublisher
 from pipeline.coordinator import Coordinator
 from voice.detector import MultiWakeWordDetector
-from voice.stt_whisper import WhisperSTT
+from voice.stt_whisper import WhisperSTT, load_hotwords_from_env
 
 # voice/test_wake_live.py 실측 기준 (145 Phase 2)
 KEYWORD_MODELS = {
@@ -84,13 +84,16 @@ def main() -> int:
         cooldowns=COOLDOWNS,
     )
 
-    log.info(f"WhisperSTT 로딩 (size={args.whisper_size}, cpu+int8)")
+    hotwords = load_hotwords_from_env()
+    log.info(f"WhisperSTT 로딩 (size={args.whisper_size}, cpu+int8, "
+             f"hotwords={'on(' + str(len(hotwords.split())) + ' words)' if hotwords else 'off'})")
     stt = WhisperSTT(
         model_size=args.whisper_size,
         device="cpu",
         compute_type="int8",
         language="ko",
         rule1_min_trailing_silence=3.0,  # S14P31D101-308 spike 권고: 1.2 → 3.0 (skipped_empty 결함 해소)
+        hotwords=hotwords,  # S14P31D101-310: STT_HOTWORDS 환경변수 (default = hotwords_310_whisper.txt)
     )
 
     log.info(f"OllamaReasoner: {args.ollama_host}:{args.ollama_port} model={args.ollama_model}")

@@ -1,6 +1,6 @@
-"""S14P31D101-146 STT Layer 2 정확도 측정 + S14P31D101-308 spike 메트릭 확장.
+"""S14P31D101-146 STT Layer 2 정확도 측정 + S14P31D101-308/310 spike 메트릭 확장.
 
-15발화(명령 7 + 일상 5 + 외래어 3)를 순차 제시하고 STT 결과를
+16발화(명령 7 + 일상 5 + 외래어 3 + 인사 1)를 순차 제시하고 STT 결과를
 정답과 비교해 CER(글자 오류율) + 단순 정답률을 산출한다.
 
 실행 (Jetson에서는 .venv/bin/python 직접 — uv run 금지):
@@ -13,8 +13,13 @@
     --label                              : 결과 jsonl 파일명에 반영
     --baseline-only / --skip-baseline    : 베이스라인 RMS 측정 토글
 
+310 hotwords/initial_prompt biasing 옵션 (운영 코드 미변경, monkey-patch):
+    --hotwords STRING        : faster-whisper hotwords 단일 string (공백 구분 어휘)
+    --initial-prompt STRING  : faster-whisper initial_prompt 자연어 컨텍스트
+    두 인자는 동시 사용 비권장 (A/B 비교 목적상 한 번에 하나만)
+
 각 프롬프트에서 Enter 후 또박또박 발화 → 침묵(endpoint) 감지 시 자동 종료.
-15발화 완료 후 카테고리별/전체 요약 + RMS/추론시간/skipped_empty 메트릭 출력.
+16발화 완료 후 카테고리별/전체 요약 + RMS/추론시간/skipped_empty 메트릭 출력.
 결과는 embedded/results/raw/308_stt_*.jsonl 에 저장.
 """
 from __future__ import annotations
@@ -51,6 +56,8 @@ PROMPTS: list[tuple[str, str]] = [
     ("loanword", "넷플릭스 틀어줘"),
     ("loanword", "유튜브 재생해줘"),
     ("loanword", "아이폰 위치 알려줘"),
+    # S14P31D101-310: 309 Step 5 부수 관찰 #3 단일 인사 발화 추가 (greeting)
+    ("greeting", "안녕"),
 ]
 
 CHUNK_SAMPLES = 1280
@@ -272,9 +279,14 @@ def main() -> None:
     parser.add_argument("--label", type=str, default="unlabeled",
                         help="결과 jsonl 파일명에 반영 (예: run1_baseline / run2_optionE)")
     parser.add_argument("--baseline-only", action="store_true",
-                        help="베이스라인 RMS 측정만 진행 (15발화 생략)")
+                        help="베이스라인 RMS 측정만 진행 (16발화 생략)")
     parser.add_argument("--skip-baseline", action="store_true",
-                        help="베이스라인 측정 생략 (15발화만 진행)")
+                        help="베이스라인 측정 생략 (16발화만 진행)")
+    # S14P31D101-310: hotwords/initial_prompt biasing (운영 코드 미변경, monkey-patch)
+    parser.add_argument("--hotwords", type=str, default=None,
+                        help="faster-whisper hotwords 단일 string (공백 구분 어휘)")
+    parser.add_argument("--initial-prompt", type=str, default=None,
+                        help="faster-whisper initial_prompt 자연어 컨텍스트")
     args = parser.parse_args()
 
     # VAD_RMS_THRESHOLD monkey-patch (운영 코드 미변경, 모듈 상수만 덮어씀)
@@ -307,8 +319,20 @@ def main() -> None:
     else:
         stt, model_label = _build_whisper(args.whisper_size, args.rule1, args.rule2)
 
+    # S14P31D101-310: hotwords/initial_prompt monkey-patch (운영 코드 미변경)
+    if args.backend == "whisper" and (args.hotwords or args.initial_prompt):
+        import functools
+        orig = stt._model.transcribe
+        kwargs = {}
+        if args.hotwords:
+            kwargs["hotwords"] = args.hotwords
+        if args.initial_prompt:
+            kwargs["initial_prompt"] = args.initial_prompt
+        stt._model.transcribe = functools.partial(orig, **kwargs)
+        print(f"[측정 도구] biasing 주입: { {k: (v[:60] + '…' if len(v) > 60 else v) for k, v in kwargs.items()} }")
+
     print(f"모델 : {model_label}")
-    print(f"총 {len(PROMPTS)}발화 (명령 7 / 일상 5 / 외래어 3)")
+    print(f"총 {len(PROMPTS)}발화 (명령 7 / 일상 5 / 외래어 3 / 인사 1)")
     print("-" * 60)
 
     results: list[dict] = []
@@ -342,7 +366,8 @@ def main() -> None:
 
     _print_summary(results)
     _save_results(args.label, args.rule1, args.rule2, args.vad_threshold,
-                  args.backend, model_label, mic_name, baseline, results)
+                  args.backend, model_label, mic_name, baseline, results,
+                  hotwords=args.hotwords, initial_prompt=args.initial_prompt)
 
 
 def _print_summary(results: list[dict]) -> None:
@@ -355,7 +380,7 @@ def _print_summary(results: list[dict]) -> None:
     overall_cer = sum(r["cer"] for r in results) / len(results)
     print(f"전체      : 정답률 {overall_exact:.1%} | 평균 CER {overall_cer:.2%} (n={len(results)})")
 
-    for cat in ("command", "daily", "loanword"):
+    for cat in ("command", "daily", "loanword", "greeting"):
         subset = [r for r in results if r["category"] == cat]
         if not subset:
             continue
@@ -411,7 +436,9 @@ def _results_dir() -> Path:
 
 def _save_results(label: str, rule1: float, rule2: float, vad_threshold: float,
                   backend: str, model_label: str, mic_name: str,
-                  baseline: dict | None, results: list[dict]) -> None:
+                  baseline: dict | None, results: list[dict],
+                  hotwords: str | None = None,
+                  initial_prompt: str | None = None) -> None:
     ts = int(time.time())
     out = _results_dir() / f"308_stt_{label}_{ts}.jsonl"
     with out.open("w") as f:
@@ -424,6 +451,8 @@ def _save_results(label: str, rule1: float, rule2: float, vad_threshold: float,
             "backend": backend, "model": model_label, "mic": mic_name,
             "baseline": baseline,
             "n_prompts": len(results),
+            "hotwords": hotwords,
+            "initial_prompt": initial_prompt,
         }, ensure_ascii=False) + "\n")
         for r in results:
             f.write(json.dumps({"_type": "utterance", **r}, ensure_ascii=False) + "\n")
