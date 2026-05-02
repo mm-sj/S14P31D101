@@ -1,4 +1,4 @@
-# [S14P31D101-310] STT hotwords biasing (DeskMate 도메인 어휘 72개)
+# [S14P31D101-310] STT hotwords biasing (Jabis 도메인 어휘 72개)
 
 ## §1 배경
 
@@ -19,7 +19,7 @@
 
 | 가설 | 내용 |
 |---|---|
-| 1 | DeskMate 도메인 어휘 biasing → faster-whisper STT 정확도 회복 (≥80% 합격선) |
+| 1 | Jabis 도메인 어휘 biasing → faster-whisper STT 정확도 회복 (≥80% 합격선) |
 | 2 | 응답시간 영향 +50~100ms 미만 (transcribe mean) |
 | 3 | STT 정확도 회복 → LLM action 매핑 자동 정상화 (309 부수 관찰 4건) |
 
