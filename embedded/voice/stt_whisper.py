@@ -15,9 +15,11 @@ Whisper에 넘긴다.
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Optional
 
 import numpy as np
@@ -26,6 +28,26 @@ SAMPLE_RATE = 16000
 
 # VAD: test_asr_mic.py / stt.py의 노이즈 게이트와 동일 임계값
 VAD_RMS_THRESHOLD = 0.005
+
+# S14P31D101-310: 도메인 어휘 default 파일. 환경변수 STT_HOTWORDS 미설정 시 자동 로드.
+DEFAULT_HOTWORDS_FILE = Path(__file__).parent / "hotwords_310_whisper.txt"
+
+
+def load_hotwords_from_env() -> Optional[str]:
+    """`STT_HOTWORDS` 환경변수를 faster-whisper hotwords string으로 해석.
+
+    - 미설정 → `hotwords_310_whisper.txt` 줄바꿈 공백 치환 string
+    - 빈 문자열 "" → None (명시적 비활성화)
+    - 명시 값 → 그대로 사용
+    """
+    val = os.environ.get("STT_HOTWORDS")
+    if val is None:
+        if DEFAULT_HOTWORDS_FILE.exists():
+            return DEFAULT_HOTWORDS_FILE.read_text().replace("\n", " ").strip() or None
+        return None
+    if val == "":
+        return None
+    return val
 
 
 class WhisperSTT:
@@ -47,6 +69,7 @@ class WhisperSTT:
         rule2_min_trailing_silence: float = 0.8,
         num_workers: int = 1,
         vad_filter_internal: bool = False,
+        hotwords: Optional[str] = None,
     ):
         """
         Args:
@@ -76,6 +99,7 @@ class WhisperSTT:
         self._rule1 = rule1_min_trailing_silence
         self._rule2 = rule2_min_trailing_silence
         self._vad_filter_internal = vad_filter_internal
+        self._hotwords = hotwords
 
         self._lock = threading.Lock()
         self._active = False
@@ -171,6 +195,7 @@ class WhisperSTT:
                     language=self._language,
                     beam_size=self._beam_size,
                     vad_filter=self._vad_filter_internal,
+                    hotwords=self._hotwords,
                 )
                 text = " ".join(seg.text.strip() for seg in segments).strip()
             except Exception as e:
