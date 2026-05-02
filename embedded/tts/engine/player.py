@@ -28,7 +28,21 @@ def _mp3_to_pcm(mp3_path: Path) -> tuple[np.ndarray, int]:
     return samples, 48000
 
 
-DEVICE = 24  # Jabra SPEAK 410 USB
+def _find_jabra_output_device() -> int:
+    """Jabra 우선 선택. detector.py `_find_jabra_device` 패턴과 일관. 미발견 시 default 출력 폴백.
+
+    S14P31D101-311 fix: 144 시점 `DEVICE = 24` 하드코딩이 환경 변동으로 Jetson APE 내부 디바이스를
+    가리켜 TTS가 무음 출력. 자동 탐색으로 환경 robust 회복.
+    """
+    devices = sd.query_devices()
+    jabras = [i for i, d in enumerate(devices)
+              if "jabra" in d["name"].lower() and d["max_output_channels"] > 0]
+    if not jabras:
+        return sd.default.device[1]
+    return jabras[0]
+
+
+DEVICE = _find_jabra_output_device()
 
 
 def play_file(path: Path) -> None:

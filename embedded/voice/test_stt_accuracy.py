@@ -1,24 +1,34 @@
-"""S14P31D101-146 STT Layer 2 정확도 측정.
+"""S14P31D101-146 STT Layer 2 정확도 측정 + S14P31D101-308 spike 메트릭 확장.
 
 15발화(명령 7 + 일상 5 + 외래어 3)를 순차 제시하고 STT 결과를
 정답과 비교해 CER(글자 오류율) + 단순 정답률을 산출한다.
 
-실행:
-    cd embedded && uv run python -m voice.test_stt_accuracy               # whisper (기본, 80%)
-    cd embedded && uv run python -m voice.test_stt_accuracy --backend=sherpa  # 비교용 baseline(26.7%)
+실행 (Jetson에서는 .venv/bin/python 직접 — uv run 금지):
+    cd embedded && .venv/bin/python -m voice.test_stt_accuracy
+    cd embedded && .venv/bin/python -m voice.test_stt_accuracy --rule1 1.2 --label run1_baseline
+    cd embedded && .venv/bin/python -m voice.test_stt_accuracy --rule1 3.0 --vad-threshold 0.003 --label run2_optionE
+
+308 spike 추가 옵션:
+    --rule1 / --rule2 / --vad-threshold : 운영 파라미터를 인자로 토글 (운영 코드 미변경)
+    --label                              : 결과 jsonl 파일명에 반영
+    --baseline-only / --skip-baseline    : 베이스라인 RMS 측정 토글
 
 각 프롬프트에서 Enter 후 또박또박 발화 → 침묵(endpoint) 감지 시 자동 종료.
-15발화 완료 후 카테고리별/전체 요약이 출력된다.
+15발화 완료 후 카테고리별/전체 요약 + RMS/추론시간/skipped_empty 메트릭 출력.
+결과는 embedded/results/raw/308_stt_*.jsonl 에 저장.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import re
+import statistics
 import threading
 import time
 from collections import deque
 from pathlib import Path
 
+import numpy as np
 import sounddevice as sd
 
 SAMPLE_RATE = 16000
@@ -88,59 +98,91 @@ def _find_jabra() -> int:
     return sd.default.device[0]
 
 
-def run_one(stt: StreamingSTT, device: int) -> str:
-    """한 발화를 수집해 STT 텍스트를 반환. endpoint 또는 타임아웃에 종료."""
+def run_one(stt, device: int) -> dict:
+    """한 발화를 수집해 STT 텍스트 + 메트릭을 반환.
+
+    반환 dict:
+      hyp              : str       — STT 최종 텍스트 (빈 문자열이면 skipped_empty)
+      rms_chunks       : list[float]— audio_cb에서 캡처한 chunk별 RMS
+      session_sec      : float     — start_session ~ on_text 콜백까지 전체 시간
+      transcribe_sec   : float|None— endpoint(stt.is_active False) ~ on_text 시간 (skipped_empty면 None)
+      skipped_empty    : bool      — hyp == ""
+    """
     done = threading.Event()
     captured: list[str] = []
+    on_text_t: list = [None]
+    endpoint_t: list = [None]
 
     def on_text(text: str) -> None:
+        on_text_t[0] = time.monotonic()
         captured.append(text)
         done.set()
 
-    audio_queue: deque = deque(maxlen=100)
+    audio_queue: deque = deque(maxlen=200)
+    rms_chunks: list[float] = []
     lock = threading.Lock()
 
     def audio_cb(indata, frames, time_info, status):
+        chunk = indata[:, 0].copy()
+        rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
         with lock:
-            audio_queue.append(indata[:, 0].copy())
+            audio_queue.append(chunk)
+            rms_chunks.append(rms)
 
+    session_start = time.monotonic()
     stt.start_session(on_text=on_text)
     with sd.InputStream(
         device=device, channels=1, dtype="float32",
         samplerate=SAMPLE_RATE, blocksize=CHUNK_SAMPLES,
         callback=audio_cb,
     ):
-        start = time.monotonic()
-        while not done.is_set() and time.monotonic() - start < PER_UTTERANCE_MAX_SEC:
+        while not done.is_set() and time.monotonic() - session_start < PER_UTTERANCE_MAX_SEC:
             with lock:
                 chunk = audio_queue.popleft() if audio_queue else None
             if chunk is None:
                 time.sleep(0.005)
                 continue
             stt.feed(chunk)
+            # endpoint 시점 캡처 (stt.is_active False 전이)
+            if endpoint_t[0] is None and not stt.is_active:
+                endpoint_t[0] = time.monotonic()
 
     if not done.is_set():
+        if endpoint_t[0] is None:
+            endpoint_t[0] = time.monotonic()
         stt.stop_session()
-    # 콜백은 별도 스레드에서 실행 (Whisper는 전사에 수초 소요). 완료 대기.
     done.wait(timeout=FINAL_WAIT_SEC)
 
-    return captured[-1].strip() if captured else ""
+    hyp = captured[-1].strip() if captured else ""
+    skipped_empty = (hyp == "")
+    session_sec = (on_text_t[0] - session_start) if on_text_t[0] else None
+    transcribe_sec = None
+    if (not skipped_empty) and endpoint_t[0] and on_text_t[0]:
+        transcribe_sec = on_text_t[0] - endpoint_t[0]
+
+    return {
+        "hyp": hyp,
+        "rms_chunks": rms_chunks,
+        "session_sec": session_sec,
+        "transcribe_sec": transcribe_sec,
+        "skipped_empty": skipped_empty,
+    }
 
 
-def _build_sherpa():
+def _build_sherpa(rule1: float, rule2: float):
     """sherpa-onnx 백엔드. Run 1 baseline(26.7%)과 동일 설정."""
     from voice.stt import StreamingSTT
     stt = StreamingSTT(
         timeout_sec=15.0,
-        rule1_min_trailing_silence=5.0,
-        rule2_min_trailing_silence=0.8,
+        rule1_min_trailing_silence=rule1,
+        rule2_min_trailing_silence=rule2,
         use_int8=True,
         hotwords_file=None,
     )
-    return stt, "Zipformer-Korean int8 (sherpa-onnx)"
+    return stt, f"Zipformer-Korean int8 (sherpa-onnx) rule1={rule1} rule2={rule2}"
 
 
-def _build_whisper(model_size: str):
+def _build_whisper(model_size: str, rule1: float, rule2: float):
     """faster-whisper 백엔드. CPU int8 (Jetson aarch64는 CUDA wheel 부재)."""
     from voice.stt_whisper import WhisperSTT
     stt = WhisperSTT(
@@ -150,33 +192,123 @@ def _build_whisper(model_size: str):
         language="ko",
         beam_size=5,
         timeout_sec=15.0,
-        rule1_min_trailing_silence=5.0,
-        rule2_min_trailing_silence=0.8,
+        rule1_min_trailing_silence=rule1,
+        rule2_min_trailing_silence=rule2,
     )
-    return stt, f"faster-whisper {model_size} int8 CPU"
+    return stt, f"faster-whisper {model_size} int8 CPU rule1={rule1} rule2={rule2}"
+
+
+def _rms_stats(values: list[float]) -> dict:
+    if not values:
+        return {"n": 0, "mean": None, "p50": None, "p95": None, "max": None, "min": None}
+    sorted_v = sorted(values)
+    n = len(sorted_v)
+    return {
+        "n": n,
+        "mean": float(statistics.mean(sorted_v)),
+        "p50": float(sorted_v[n // 2]),
+        "p95": float(sorted_v[min(n - 1, int(n * 0.95))]),
+        "max": float(sorted_v[-1]),
+        "min": float(sorted_v[0]),
+    }
+
+
+def run_baseline(device: int) -> dict:
+    """Phase 2 베이스라인 RMS 측정: 무음 5초 + 속삭임 1회 + 정상 발화 1회.
+
+    VAD_RMS_THRESHOLD 결정의 정량 근거. STT 디코딩은 수행하지 않음.
+    """
+    print()
+    print("=" * 60)
+    print("[Baseline] RMS 분포 측정 (VAD_RMS_THRESHOLD 결정 근거)")
+    print("=" * 60)
+
+    samples_per_sec = SAMPLE_RATE  # 1초당 샘플 수
+
+    def collect(label: str, duration: float, instruction: str) -> list[float]:
+        print()
+        print(f"[Baseline · {label}]  {instruction}")
+        input(f"    Enter 누르면 {duration:.0f}초 측정 시작: ")
+        rms_list: list[float] = []
+        t0 = time.monotonic()
+        def cb(indata, frames, ti, status):
+            chunk = indata[:, 0]
+            rms_list.append(float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2))))
+        with sd.InputStream(
+            device=device, channels=1, dtype="float32",
+            samplerate=SAMPLE_RATE, blocksize=CHUNK_SAMPLES,
+            callback=cb,
+        ):
+            while time.monotonic() - t0 < duration:
+                time.sleep(0.05)
+        stats = _rms_stats(rms_list)
+        print(f"    n={stats['n']}  mean={stats['mean']:.4f}  p50={stats['p50']:.4f}  "
+              f"p95={stats['p95']:.4f}  max={stats['max']:.4f}")
+        return rms_list
+
+    silent = collect("1/3 무음", 5.0, "마이크 켠 채로 조용히 (환경 노이즈 베이스라인)")
+    whisper = collect("2/3 속삭임", 3.0, "작은 소리로 '안녕' 1회 (하한 케이스)")
+    normal = collect("3/3 정상 발화", 3.0, "평소 톤으로 '안녕' 1회 (일반 케이스)")
+
+    return {
+        "silent": _rms_stats(silent),
+        "whisper": _rms_stats(whisper),
+        "normal": _rms_stats(normal),
+    }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="STT Layer 2 정확도 측정")
+    parser = argparse.ArgumentParser(description="STT Layer 2 정확도 측정 (308 spike 메트릭 포함)")
     parser.add_argument("--backend", choices=["sherpa", "whisper"], default="whisper")
     parser.add_argument("--whisper-size", default="small",
                         choices=["tiny", "base", "small", "medium"])
+    # 308 spike: 운영 파라미터 토글 (default = 운영값)
+    parser.add_argument("--rule1", type=float, default=1.2,
+                        help="rule1_min_trailing_silence (default 1.2 = 운영값)")
+    parser.add_argument("--rule2", type=float, default=0.8,
+                        help="rule2_min_trailing_silence (default 0.8 = 운영값)")
+    parser.add_argument("--vad-threshold", type=float, default=0.005,
+                        help="VAD_RMS_THRESHOLD monkey-patch (default 0.005 = 운영값)")
+    parser.add_argument("--label", type=str, default="unlabeled",
+                        help="결과 jsonl 파일명에 반영 (예: run1_baseline / run2_optionE)")
+    parser.add_argument("--baseline-only", action="store_true",
+                        help="베이스라인 RMS 측정만 진행 (15발화 생략)")
+    parser.add_argument("--skip-baseline", action="store_true",
+                        help="베이스라인 측정 생략 (15발화만 진행)")
     args = parser.parse_args()
 
-    print("S14P31D101-146 · STT Layer 2 정확도 측정")
-    print(f"총 {len(PROMPTS)}발화 (명령 7 / 일상 5 / 외래어 3)")
-    print("-" * 60)
+    # VAD_RMS_THRESHOLD monkey-patch (운영 코드 미변경, 모듈 상수만 덮어씀)
+    if args.backend == "whisper" and args.vad_threshold != 0.005:
+        import voice.stt_whisper as _sw
+        print(f"[측정 도구] VAD_RMS_THRESHOLD: {_sw.VAD_RMS_THRESHOLD} → {args.vad_threshold} (monkey-patch)")
+        _sw.VAD_RMS_THRESHOLD = args.vad_threshold
 
-    print(f"백엔드 초기화 중: {args.backend}" + (f" ({args.whisper_size})" if args.backend == "whisper" else "") + "...")
-    if args.backend == "sherpa":
-        stt, model_label = _build_sherpa()
-    else:
-        stt, model_label = _build_whisper(args.whisper_size)
+    print("S14P31D101-146/308 · STT Layer 2 정확도 + spike 메트릭 측정")
+    print(f"label={args.label}  rule1={args.rule1}  rule2={args.rule2}  vad_threshold={args.vad_threshold}")
+    print("-" * 60)
 
     device = _find_jabra()
     mic_name = sd.query_devices(device)["name"]
     print(f"마이크: [{device}] {mic_name}")
+
+    # Phase 2 베이스라인 (옵션)
+    baseline = None
+    if not args.skip_baseline:
+        baseline = run_baseline(device)
+
+    if args.baseline_only:
+        _save_baseline_only(args.label, args.rule1, args.rule2, args.vad_threshold, baseline, mic_name)
+        return
+
+    print()
+    print(f"백엔드 초기화 중: {args.backend}" + (f" ({args.whisper_size})" if args.backend == "whisper" else "") + "...")
+    if args.backend == "sherpa":
+        stt, model_label = _build_sherpa(args.rule1, args.rule2)
+    else:
+        stt, model_label = _build_whisper(args.whisper_size, args.rule1, args.rule2)
+
     print(f"모델 : {model_label}")
+    print(f"총 {len(PROMPTS)}발화 (명령 7 / 일상 5 / 외래어 3)")
     print("-" * 60)
 
     results: list[dict] = []
@@ -185,18 +317,32 @@ def main() -> None:
         print()
         print(f"[{idx:2d}/{len(PROMPTS)}] ({category:8s}) '{ref}'")
         input("    Enter 후 또박또박 발화 → 침묵 시 자동 종료: ")
-        hyp = run_one(stt, device)
+        m = run_one(stt, device)
+        hyp = m["hyp"]
         error_rate = cer(ref, hyp)
         exact = normalize(ref) == normalize(hyp)
         mark = "O" if exact else "X"
+        rms_stats = _rms_stats(m["rms_chunks"])
         print(f"    인식: {hyp or '(빈 결과)'}")
-        print(f"    CER : {error_rate:.2%}   정답: {mark}")
+        print(f"    CER : {error_rate:.2%}   정답: {mark}   skipped_empty={m['skipped_empty']}")
+        if rms_stats["n"]:
+            print(f"    RMS : mean={rms_stats['mean']:.4f}  p95={rms_stats['p95']:.4f}  "
+                  f"max={rms_stats['max']:.4f}  n={rms_stats['n']}")
+        if m["transcribe_sec"] is not None:
+            print(f"    transcribe={m['transcribe_sec']:.2f}s  session={m['session_sec']:.2f}s")
         results.append({
+            "idx": idx,
             "category": category, "ref": ref, "hyp": hyp,
             "cer": error_rate, "exact": exact,
+            "skipped_empty": m["skipped_empty"],
+            "session_sec": m["session_sec"],
+            "transcribe_sec": m["transcribe_sec"],
+            "rms_stats": rms_stats,
         })
 
     _print_summary(results)
+    _save_results(args.label, args.rule1, args.rule2, args.vad_threshold,
+                  args.backend, model_label, mic_name, baseline, results)
 
 
 def _print_summary(results: list[dict]) -> None:
@@ -225,7 +371,81 @@ def _print_summary(results: list[dict]) -> None:
     print("상세:")
     for i, r in enumerate(results, 1):
         mark = "O" if r["exact"] else "X"
-        print(f"  {i:2d} {mark} [{r['category']:8s}] CER {r['cer']:5.2%} | {r['ref']} → {r['hyp']}")
+        empty = " [SKIPPED_EMPTY]" if r.get("skipped_empty") else ""
+        print(f"  {i:2d} {mark} [{r['category']:8s}] CER {r['cer']:5.2%} | {r['ref']} → {r['hyp']!r}{empty}")
+
+    # 308 spike 메트릭 요약
+    print()
+    print("-" * 60)
+    print("308 spike 메트릭")
+    print("-" * 60)
+    skipped = sum(1 for r in results if r.get("skipped_empty"))
+    print(f"skipped_empty       : {skipped}/{len(results)}  (빈 결과 emit, BE에 stt_command 미발행)")
+
+    transcribe_secs = [r["transcribe_sec"] for r in results if r.get("transcribe_sec") is not None]
+    if transcribe_secs:
+        ts_sorted = sorted(transcribe_secs)
+        ts_p95 = ts_sorted[min(len(ts_sorted) - 1, int(len(ts_sorted) * 0.95))]
+        ts_p99 = ts_sorted[min(len(ts_sorted) - 1, int(len(ts_sorted) * 0.99))]
+        print(f"transcribe_sec      : mean={statistics.mean(ts_sorted):.2f}s  "
+              f"p95={ts_p95:.2f}s  p99={ts_p99:.2f}s  max={max(ts_sorted):.2f}s  "
+              f"(n={len(ts_sorted)}, skipped 제외)")
+
+    all_rms = []
+    for r in results:
+        st = r.get("rms_stats") or {}
+        if st.get("mean") is not None:
+            all_rms.append(st["mean"])
+    if all_rms:
+        rms_overall = _rms_stats(all_rms)
+        print(f"utterance RMS mean  : mean={rms_overall['mean']:.4f}  p50={rms_overall['p50']:.4f}  "
+              f"p95={rms_overall['p95']:.4f}  max={rms_overall['max']:.4f}")
+
+
+def _results_dir() -> Path:
+    """embedded/results/raw/ — cwd 무관 절대 경로."""
+    d = Path(__file__).resolve().parent.parent / "results" / "raw"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _save_results(label: str, rule1: float, rule2: float, vad_threshold: float,
+                  backend: str, model_label: str, mic_name: str,
+                  baseline: dict | None, results: list[dict]) -> None:
+    ts = int(time.time())
+    out = _results_dir() / f"308_stt_{label}_{ts}.jsonl"
+    with out.open("w") as f:
+        f.write(json.dumps({
+            "_type": "header",
+            "ticket": "S14P31D101-308",
+            "label": label,
+            "timestamp": ts,
+            "rule1": rule1, "rule2": rule2, "vad_threshold": vad_threshold,
+            "backend": backend, "model": model_label, "mic": mic_name,
+            "baseline": baseline,
+            "n_prompts": len(results),
+        }, ensure_ascii=False) + "\n")
+        for r in results:
+            f.write(json.dumps({"_type": "utterance", **r}, ensure_ascii=False) + "\n")
+    print()
+    print(f"결과 저장: {out}")
+
+
+def _save_baseline_only(label: str, rule1: float, rule2: float, vad_threshold: float,
+                        baseline: dict | None, mic_name: str) -> None:
+    ts = int(time.time())
+    out = _results_dir() / f"308_baseline_{label}_{ts}.json"
+    with out.open("w") as f:
+        json.dump({
+            "ticket": "S14P31D101-308",
+            "label": label,
+            "timestamp": ts,
+            "rule1": rule1, "rule2": rule2, "vad_threshold": vad_threshold,
+            "mic": mic_name,
+            "baseline": baseline,
+        }, f, ensure_ascii=False, indent=2)
+    print()
+    print(f"베이스라인 저장: {out}")
 
 
 if __name__ == "__main__":
