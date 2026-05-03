@@ -77,13 +77,14 @@ async def run_bridge():
     2호기 WS 서버에 접속하여 메시지를 수신하고 FE로 릴레이.
     연결이 끊기면 5초 후 자동 재접속.
     """
+    global _ws_connection, LATEST_PERCEPTION
+    
     url = settings.jetson_ws_url
     while True:
         try:
             logger.info(f"[bridge] 2호기 연결 시도: {url}")
             async with websockets.connect(url) as ws:
                 logger.info("[bridge] 2호기 연결 성공 ✅")
-                global _ws_connection
                 _ws_connection = ws
                 state_manager.update_state({"connection": "connected", "real_connection": True})
                 async for raw in ws:
@@ -94,7 +95,6 @@ async def run_bridge():
                         
                         # perception 타입이면 최신 상태 메모리에 저장
                         if msg_type == "perception":
-                            global LATEST_PERCEPTION
                             LATEST_PERCEPTION = msg
                             
                         # stt_command 타입이면 자율 파이프라인 가동 (다이렉트 캡처)
@@ -128,7 +128,6 @@ async def run_bridge():
 
         except ConnectionClosed:
             logger.warning("[bridge] 2호기 연결 종료, 재접속 대기...")
-            global _ws_connection
             _ws_connection = None
             state_manager.update_state({"connection": "disconnected", "real_connection": False})
         except Exception as e:
