@@ -428,14 +428,18 @@ def main() -> int:
     print()
 
     # STT 로딩
-    print("[STT] WhisperModel 로딩 중 (small / cpu / int8) …")
+    print("[STT] WhisperModel 로딩 중 (small / cpu / int8 / beam=5 / VAD off) …")
     # NOTE: rule1=1.2 default 의도적 사용. S14P31D101-308 spike 측정 기준 보존
     #       (운영은 main.py에서 rule1_min_trailing_silence=3.0 명시 전달).
+    # NOTE: S14P31D101-314 default 변경 후에도 308 측정 일관성 보존 위해
+    #       beam_size=5 + vad_filter_internal=False 명시 잠금.
     stt = WhisperSTT(
         model_size="small",
         device="cpu",
         compute_type="int8",
         language="ko",
+        beam_size=5,
+        vad_filter_internal=False,
     )
 
     # 워밍업 — STT는 두 모드 공통, LLM은 warm 모드에서만

@@ -190,7 +190,12 @@ def _build_sherpa(rule1: float, rule2: float):
 
 
 def _build_whisper(model_size: str, rule1: float, rule2: float):
-    """faster-whisper 백엔드. CPU int8 (Jetson aarch64는 CUDA wheel 부재)."""
+    """faster-whisper 백엔드. CPU int8 (Jetson aarch64는 CUDA wheel 부재).
+
+    NOTE: 146 측정 기준 보존용 측정 도구. S14P31D101-314 운영 default
+    (beam=1, vad_filter=True) 변경 후에도 146/308 비교 일관성을 위해
+    beam_size=5 + vad_filter_internal=False 명시 잠금.
+    """
     from voice.stt_whisper import WhisperSTT
     stt = WhisperSTT(
         model_size=model_size,
@@ -198,6 +203,7 @@ def _build_whisper(model_size: str, rule1: float, rule2: float):
         compute_type="int8",
         language="ko",
         beam_size=5,
+        vad_filter_internal=False,
         timeout_sec=15.0,
         rule1_min_trailing_silence=rule1,
         rule2_min_trailing_silence=rule2,
