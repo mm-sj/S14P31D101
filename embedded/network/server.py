@@ -180,6 +180,20 @@ async def websocket_endpoint(websocket: WebSocket):
                     # 로봇 태스크 상태(executing/complete/failed) → 모든 클라이언트에 broadcast
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": "Successfully broadcasted task_status"}
+                elif msg_type == "command":
+                    # 백엔드로부터 받은 실제 로봇 동작 명령
+                    task_id = json_data.get("data", {}).get("task_id", "unknown")
+                    action = json_data.get("data", {}).get("action", "unknown")
+                    target = json_data.get("data", {}).get("target", "unknown")
+                    
+                    logger.info(f"🦾 [Robot Command] Task: {task_id} | Action: {action} | Target: {target}")
+                    
+                    # TODO: 여기서 실제 로봇 제어 루프(ACT/LeRobot)를 실행하는 함수 호출
+                    # 예: await robot_executor.run(task_id, action, target, ...)
+                    
+                    # 명령 수신 확인을 위해 전체 broadcast (웹 대시보드 상태 갱신용)
+                    await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
+                    response = {"type": "ack", "task_id": task_id, "message": "Command received and scheduled"}
                 elif msg_type == "stt_command":
                     response = {"type": "ack", "message": "Successfully got stt_command data!"}
                 else:

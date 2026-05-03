@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 # FE에 브로드캐스트할 함수 — ws.py에서 주입
 _broadcast_fn = None
 
+# 2호기 WS 서버와의 연결 세션 (BE -> J2 명령용)
+_ws_connection = None
+
 # 최신 YOLO 인식 결과를 저장할 메모리 버퍼
 LATEST_PERCEPTION = {}
 
@@ -55,6 +58,20 @@ async def _relay(message: str):
         logger.warning(f"[bridge] relay 실패: {e}")
 
 
+async def send_message(message: dict):
+    """2호기 로봇 서버로 메시지 전송 (명령 등)"""
+    global _ws_connection
+    if _ws_connection is None:
+        logger.warning("[bridge] 2호기와 연결되어 있지 않아 메시지를 보낼 수 없습니다.")
+        return False
+    try:
+        await _ws_connection.send(json.dumps(message, ensure_ascii=False))
+        return True
+    except Exception as e:
+        logger.error(f"[bridge] 메시지 전송 실패: {e}")
+        return False
+
+
 async def run_bridge():
     """
     2호기 WS 서버에 접속하여 메시지를 수신하고 FE로 릴레이.
@@ -66,6 +83,8 @@ async def run_bridge():
             logger.info(f"[bridge] 2호기 연결 시도: {url}")
             async with websockets.connect(url) as ws:
                 logger.info("[bridge] 2호기 연결 성공 ✅")
+                global _ws_connection
+                _ws_connection = ws
                 state_manager.update_state({"connection": "connected", "real_connection": True})
                 async for raw in ws:
                     try:
@@ -109,9 +128,12 @@ async def run_bridge():
 
         except ConnectionClosed:
             logger.warning("[bridge] 2호기 연결 종료, 재접속 대기...")
+            global _ws_connection
+            _ws_connection = None
             state_manager.update_state({"connection": "disconnected", "real_connection": False})
         except Exception as e:
             logger.warning(f"[bridge] 연결 실패: {e}, 5초 후 재시도")
+            _ws_connection = None
             state_manager.update_state({"connection": "disconnected", "real_connection": False})
 
         await asyncio.sleep(5)  # 재접속 대기
