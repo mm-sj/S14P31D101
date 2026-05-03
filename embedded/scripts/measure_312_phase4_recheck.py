@@ -58,8 +58,8 @@ COOLDOWNS = {"jarvis": 1.5, "stop": 0.0}
 
 # 멈춰 발화만 — 자비스는 본 Phase 4 결과(80%)를 그대로 사용
 TRIALS = [
-    ("멈춤", 100, 5),
-    ("멈춤", 30, 5),
+    ("멈춰", 100, 5),
+    ("멈춰", 30, 5),
 ]
 
 THIS_FILE = Path(__file__).resolve()
@@ -133,7 +133,7 @@ def main() -> int:
     print(f"  THRESHOLDS: jarvis={THRESHOLDS['jarvis']} / stop={THRESHOLDS['stop']}")
     print(f"  COOLDOWNS:  jarvis={COOLDOWNS['jarvis']}s / stop={COOLDOWNS['stop']}s (운영값)")
     print(f"  ALSA gain:  {get_alsa_gain()}")
-    print(f"  측정: 멈춤 1m × 5 + 멈춤 30cm × 5  (자비스는 본 Phase 4 결과 사용)")
+    print(f"  측정: 멈춰 1m × 5 + 멈춰 30cm × 5  (자비스는 본 Phase 4 결과 사용)")
     print()
 
     print("[detector 로딩]")
@@ -162,7 +162,7 @@ def main() -> int:
 
     rows: list[list] = []
     print("=" * 72)
-    print("  멈춤 발화 측정 + 운영 시뮬")
+    print("  멈춰 발화 측정 + 운영 시뮬")
     print("=" * 72)
 
     for kw, dist_cm, n in TRIALS:
@@ -230,7 +230,7 @@ def main() -> int:
     print("=" * 72)
     print("  분기 판정")
     print("=" * 72)
-    print(f"\n  멈춤 시도 총 {n_total}회")
+    print(f"\n  멈춰 시도 총 {n_total}회")
     print(f"  no E-2 jarvis 트리거 합계:  {no_e2_j_total}")
     print(f"  with E-2 jarvis 트리거 합계: {e2_j_total}")
     print(f"  E-2 차단 효과:              {blocked} (no_e2 - e2)")
@@ -283,7 +283,7 @@ def write_md(path, rows, decision, decision_text, phase5, backlog4,
     lines = []
     lines.append("# S14P31D101-312 Phase 4 재측정 (E-2 운영 시뮬)")
     lines.append("")
-    lines.append("- 측정: 멈춤 1m × 5 + 멈춤 30cm × 5  (자비스는 본 Phase 4 결과 사용)")
+    lines.append("- 측정: 멈춰 1m × 5 + 멈춰 30cm × 5  (자비스는 본 Phase 4 결과 사용)")
     lines.append("- 운영 cooldown 적용 (jarvis 1.5s, stop 0.0s)")
     lines.append("- E-2 시뮬: 청크별 stop 트리거 시 jarvis 제거 (voice_pipeline.py inline 동일 로직)")
     lines.append("- raw 동시 청크: jarvis ≥ 0.6 AND stop ≥ 0.85 동시 충족 청크 수")
