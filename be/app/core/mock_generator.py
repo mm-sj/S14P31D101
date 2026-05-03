@@ -22,70 +22,66 @@ class MockGenerator:
 
     async def run_simulation(self):
         self.is_running = True
-        print("[Mock] 가짜 데이터 생성기 시작 (20Hz)")
+        print("🚀 [Mock Master] 마스터 시뮬레이터 가동 (Joint + Vision + Posture)")
         
         loop_count = 0
         while self.is_running:
             loop_count += 1
-            # 0. E-Stop 또는 진짜 로봇 연결 상태 확인
             current_state = state_manager.get_state()
-            e_stop = current_state.get("e_stopped")
-            real_conn = current_state.get("real_connection")
-
-            # 약 5초마다 상태 로그 출력 (20Hz * 100 = 5s)
-            if loop_count % 100 == 0:
-                print(f"🔍 [Mock Debug] Loop: {loop_count} | E-Stop: {e_stop} | RealConn: {real_conn}")
-
-            if e_stop:
-                # E-Stop 중이면 움직임 시뮬레이션 중단
-                if not getattr(self, '_stop_logged', False):
-                    print(f"🚨🚨 [Mock] E-STOP 감지!! 데이터를 중단합니다. (Loop {loop_count})")
-                    self._stop_logged = True
+            
+            # E-Stop 상태 확인
+            if current_state.get("e_stopped"):
                 await asyncio.sleep(0.1)
                 continue
-            else:
-                if getattr(self, '_stop_logged', False):
-                    print(f"🔓🔓 [Mock] E-STOP 해제!! 데이터를 재개합니다. (Loop {loop_count})")
-                    self._stop_logged = False
-                
-            if real_conn:
-                # 진짜 로봇이 있으면 가짜 데이터 생성 건너뜀
-                await asyncio.sleep(0.5) 
+
+            # 진짜 장치가 연결되어 있다면 시뮬레이션 중단 (실제 장치 데이터 우선)
+            if current_state.get("real_connection"):
+                await asyncio.sleep(1.0)
                 continue
 
             elapsed = time.time() - self.start_time
             
             # 1. 관절 각도 시뮬레이션 (사인파)
-            # 주기적으로 -30도 ~ 30도 사이를 움직이게 함
-            angle = math.sin(elapsed * 2) * 30.0  # 초당 약 0.3회 왕복
-            
+            angle = math.sin(elapsed * 2) * 30.0
             mock_joint_state = {
-                "left": {
-                    "angles": [angle, -10.0, 20.0, 0.0, 10.0, angle/2],
-                    "gripper": (math.sin(elapsed) + 1) / 2  # 0~1 사이 반복
-                },
-                "right": {
-                    "angles": [-angle, 10.0, -20.0, 0.0, -10.0, -angle/2],
-                    "gripper": (math.cos(elapsed) + 1) / 2
-                }
+                "left": {"angles": [angle, -10.0, 20.0, 0.0, 10.0, angle/2], "gripper": (math.sin(elapsed) + 1) / 2},
+                "right": {"angles": [-angle, 10.0, -20.0, 0.0, -10.0, -angle/2], "gripper": (math.cos(elapsed) + 1) / 2}
             }
 
-            # 2. 상태 매니저 업데이트
+            # 2. 비전 인식 시뮬레이션 (물체 이동)
+            mock_x = math.sin(elapsed * 0.5) * 0.3
+            mock_z = 0.6 + math.cos(elapsed * 0.5) * 0.2
+            mock_perception = [
+                {"label": "water_bottle", "confidence": 0.95, "x": mock_x, "y": 0.0, "z": mock_z, "distance": mock_z}
+            ]
+
+            # 3. 자세 판정 시뮬레이션 (10초마다 변화)
+            mock_status = "good" if int(elapsed / 10) % 2 == 0 else "warning"
+            mock_posture = {
+                "main_status": mock_status,
+                "forward_offset_m": 0.05 if mock_status == "good" else 0.18,
+                "cva_mp_mean_deg": 55.0 if mock_status == "good" else 42.0
+            }
+
+            # 상태 매니저 업데이트
             state_manager.update_state({
-                "joint_state": mock_joint_state
+                "joint_state": mock_joint_state,
+                "perception": mock_perception,
+                "posture": mock_posture
             })
 
-            # 3. 웹소켓으로 즉시 브로드캐스트 (실시간성 확보)
+            # 웹소켓 브로드캐스트
             if self.broadcast_func:
-                msg = json.dumps({
-                    "type": "joint_state",
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "data": mock_joint_state
-                })
-                await self.broadcast_func(msg)
+                ts = datetime.now(timezone.utc).isoformat()
+                # 관절 정보 전송
+                await self.broadcast_func(json.dumps({"type": "joint_state", "timestamp": ts, "data": mock_joint_state}))
+                
+                # 5Hz 정도로 비전/자세 전송
+                if loop_count % 4 == 0:
+                    await self.broadcast_func(json.dumps({"type": "perception", "timestamp": ts, "data": mock_perception}))
+                    await self.broadcast_func(json.dumps({"type": "posture", "timestamp": ts, "data": mock_posture}))
 
-            # 20Hz (0.05초) 대기
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.05) # 20Hz
 
     def stop(self):
         self.is_running = False
