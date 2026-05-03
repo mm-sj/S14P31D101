@@ -117,11 +117,15 @@ def main() -> int:
     )
 
     hotwords = load_hotwords_from_env()
-    log.info(f"WhisperSTT 로딩 (size={args.whisper_size}, cpu+int8, "
+    # S14P31D101-314: device=None → STT_DEVICE 환경변수 토글 (기본 "cpu", 321 spike 후 "cuda")
+    # Phase 4 결정: beam_size=1 + vad_filter_internal=True 는 __init__ default 로 반영됨
+    import os as _os
+    _stt_device = _os.environ.get("STT_DEVICE", "cpu")
+    log.info(f"WhisperSTT 로딩 (size={args.whisper_size}, device={_stt_device}+int8, "
              f"hotwords={'on(' + str(len(hotwords.split())) + ' words)' if hotwords else 'off'})")
     stt = WhisperSTT(
         model_size=args.whisper_size,
-        device="cpu",
+        device=None,  # S14P31D101-314: STT_DEVICE 환경변수 토글
         compute_type="int8",
         language="ko",
         rule1_min_trailing_silence=3.0,  # S14P31D101-308 spike 권고: 1.2 → 3.0 (skipped_empty 결함 해소)
