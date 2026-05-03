@@ -141,6 +141,13 @@ class VoicePipeline:
 
                 triggers = self._detector.check_triggers(chunk_i16)
 
+                # S14P31D101-312: 같은 청크에 stop이 트리거되면 wake/기타 키워드 억제.
+                # E-Stop 안전 우선 + 312 측정에서 발견된 stop→jarvis cross-trigger(2/10) 차단.
+                # router.py KeywordRouter._should_suppress와 동일한 의도 — KeywordRouter
+                # 운영 통합은 별도 티켓, 통합 시점에 본 inline 차단 제거.
+                if any(kw == "stop" for kw, _ in triggers):
+                    triggers = [(kw, sc) for kw, sc in triggers if kw == "stop"]
+
                 wake_this_chunk = False
                 for keyword, score in triggers:
                     if keyword == self._wake_keyword:
