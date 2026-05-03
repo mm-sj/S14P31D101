@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import logging
 import signal
+import subprocess
 import sys
 
 from lcd.serial_bridge import SerialBridge
@@ -42,12 +43,40 @@ KEYWORD_MODELS = {
 }
 THRESHOLDS = {
     "jarvis": 0.6,   # 무음 FP 0.578 차단
-    "stop":   0.85,  # S14P31D101-311 임시 mitigation: 자비스 cross-trigger(309 Step 5 0.811) 차단. 1/10 FN 위험은 S14P31D101-312 spike에서 처리
+    "stop":   0.85,  # S14P31D101-311 임시 mitigation 잔존값.
+                     # S14P31D101-312 측정(N=30): jarvis→stop 0/20 (311 가정 미재현),
+                     # stop→jarvis 2/10 (신규 위험). stop→jarvis는 voice_pipeline.py
+                     # 의 inline cross-suppression으로 차단. bimodal 미스 패턴은
+                     # 학습 데이터 재수집 별도 백로그(시연 후).
 }
 COOLDOWNS = {
     "jarvis": 1.5,
     "stop":   0.0,   # E-Stop 스팸 허용 (handler idempotent)
 }
+
+
+def _set_mic_gain() -> None:
+    """Jabra mic capture volume을 운영값(5/7, 0dB)으로 강제.
+
+    부팅 시 디폴트 2/7(-9dB)로 회귀하면 wake 인식률 급락
+    (S14P31D101-312 베이스라인 1m 60%). 코드 진입 시점에서 강제하면
+    재부팅·시연 당일 휘발 사고를 차단할 수 있다. amixer 부재/실패는
+    경고만 남기고 진행 (운영자가 수동 점검).
+    """
+    log = logging.getLogger("main")
+    try:
+        subprocess.run(
+            ["amixer", "-c", "0", "sset", "Mic", "5"],
+            check=True, capture_output=True, text=True,
+        )
+        log.info("Jabra mic capture volume set to 5/7 (0dB)")
+    except FileNotFoundError:
+        log.warning("amixer not found — mic gain 설정 스킵 (수동 확인 필요)")
+    except subprocess.CalledProcessError as e:
+        msg = (e.stderr or e.stdout or "").strip()
+        log.warning(f"amixer 실패 (rc={e.returncode}): {msg}")
+    except Exception as e:
+        log.warning(f"mic gain 설정 실패: {e}")
 
 
 def parse_args() -> argparse.Namespace:
@@ -76,6 +105,9 @@ def main() -> int:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
     log = logging.getLogger("main")
+
+    # S14P31D101-312: 부팅 휘발 방지를 위해 운영 진입 시 mic gain 강제 (5/7, 0dB)
+    _set_mic_gain()
 
     log.info("detector 로딩 (openWakeWord)")
     detector = MultiWakeWordDetector(
