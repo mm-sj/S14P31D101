@@ -24,10 +24,32 @@ class MockGenerator:
         self.is_running = True
         print("[Mock] 가짜 데이터 생성기 시작 (20Hz)")
         
+        loop_count = 0
         while self.is_running:
-            # 0. 진짜 로봇이 연결되어 있는지 확인
-            if state_manager.get_state().get("real_connection"):
-                # 진짜 로봇이 있으면 가짜 데이터 생성 및 전송 건너뜀
+            loop_count += 1
+            # 0. E-Stop 또는 진짜 로봇 연결 상태 확인
+            current_state = state_manager.get_state()
+            e_stop = current_state.get("e_stopped")
+            real_conn = current_state.get("real_connection")
+
+            # 약 5초마다 상태 로그 출력 (20Hz * 100 = 5s)
+            if loop_count % 100 == 0:
+                print(f"🔍 [Mock Debug] Loop: {loop_count} | E-Stop: {e_stop} | RealConn: {real_conn}")
+
+            if e_stop:
+                # E-Stop 중이면 움직임 시뮬레이션 중단
+                if not getattr(self, '_stop_logged', False):
+                    print(f"🚨🚨 [Mock] E-STOP 감지!! 데이터를 중단합니다. (Loop {loop_count})")
+                    self._stop_logged = True
+                await asyncio.sleep(0.1)
+                continue
+            else:
+                if getattr(self, '_stop_logged', False):
+                    print(f"🔓🔓 [Mock] E-STOP 해제!! 데이터를 재개합니다. (Loop {loop_count})")
+                    self._stop_logged = False
+                
+            if real_conn:
+                # 진짜 로봇이 있으면 가짜 데이터 생성 건너뜀
                 await asyncio.sleep(0.5) 
                 continue
 

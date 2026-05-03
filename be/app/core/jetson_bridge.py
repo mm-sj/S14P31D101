@@ -65,6 +65,8 @@ async def send_message(message: dict):
         logger.warning("[bridge] 2호기와 연결되어 있지 않아 메시지를 보낼 수 없습니다.")
         return False
     try:
+        msg_type = message.get("type", "unknown")
+        logger.info(f"📤 [bridge] 2호기로 메시지 전송 중: {msg_type}")
         await _ws_connection.send(json.dumps(message, ensure_ascii=False))
         return True
     except Exception as e:

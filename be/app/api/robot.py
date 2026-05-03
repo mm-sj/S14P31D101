@@ -81,6 +81,10 @@ class RobotCommand(BaseModel):
 @router.post("/command")
 async def post_command(cmd: RobotCommand, session: Session = Depends(get_session)):
     """로봇 명령 수신 -> DB 저장 -> 2호기로 릴레이"""
+    import logging
+    logger = logging.getLogger("app.api.robot")
+    logger.info(f"📬 [API] 명령 수신: {cmd.action} target={cmd.target}")
+    
     task_id = f"task_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"
     
     # 1. DB에 이력 저장 (상태는 일단 pending)
@@ -129,9 +133,20 @@ async def post_command(cmd: RobotCommand, session: Session = Depends(get_session
 # ===== 긴급 정지 / 복귀 =====
 
 @router.post("/e-stop")
-def e_stop():
-    # 상태 매니저 업데이트 (자동 로깅 트리거)
+async def e_stop():
+    import logging
+    logger = logging.getLogger("app.api.robot")
+    logger.critical("🚨 [API] 웹으로부터 E-STOP 명령 수신! 🚨")
+    
+    # 1. 상태 매니저 업데이트
     state_manager.update_state({"e_stopped": True})
+    
+    # 2. 2호기 로봇 서버로 긴급 정지 명령 전송 (server.py의 "e_stop" 타입과 일치)
+    await jetson_bridge.send_message({
+        "type": "e_stop",
+        "data": {"e_stopped": True}
+    })
+    
     return {
         "code": 0,
         "message": "e_stop executed",
@@ -140,9 +155,20 @@ def e_stop():
 
 
 @router.post("/e-stop/resume")
-def e_stop_resume():
-    # 상태 매니저 업데이트
+async def e_stop_resume():
+    import logging
+    logger = logging.getLogger("app.api.robot")
+    logger.info("🔓 [API] 웹으로부터 Resume(해제) 명령 수신!")
+    
+    # 1. 상태 매니저 업데이트
     state_manager.update_state({"e_stopped": False})
+    
+    # 2. 2호기 로봇 서버로 정지 해제 명령 전송 (server.py의 "e_stop_resume" 타입과 일치)
+    await jetson_bridge.send_message({
+        "type": "e_stop_resume",
+        "data": {"e_stopped": False}
+    })
+    
     return {
         "code": 0,
         "message": "e_stop resumed",
