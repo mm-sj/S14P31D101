@@ -22,66 +22,55 @@ class MockGenerator:
 
     async def run_simulation(self):
         self.is_running = True
-        print("🚀 [Mock Master] 마스터 시뮬레이터 가동 (Joint + Vision + Posture)")
+        
+        # 좌우 개별 장비 Mock 여부 읽기
+        mock_top = os.getenv("MOCK_TOP_CAM", "false").lower() == "true"
+        mock_front = os.getenv("MOCK_FRONT_CAM", "false").lower() == "true"
+        mock_l_arm = os.getenv("MOCK_LEFT_ARM", "false").lower() == "true"
+        mock_r_arm = os.getenv("MOCK_RIGHT_ARM", "false").lower() == "true"
+        mock_voice = os.getenv("MOCK_VOICE", "false").lower() == "true"
+        
+        if any([mock_top, mock_front, mock_l_arm, mock_r_arm, mock_voice]):
+            print(f"🚀 [Mock Master] 좌우 개별 시뮬레이션 가동")
+            print(f"   - Arms: Left({mock_l_arm}), Right({mock_r_arm})")
         
         loop_count = 0
         while self.is_running:
             loop_count += 1
             current_state = state_manager.get_state()
             
-            # E-Stop 상태 확인
             if current_state.get("e_stopped"):
                 await asyncio.sleep(0.1)
                 continue
 
-            # 진짜 장치가 연결되어 있다면 시뮬레이션 중단 (실제 장치 데이터 우선)
-            if current_state.get("real_connection"):
-                await asyncio.sleep(1.0)
-                continue
-
             elapsed = time.time() - self.start_time
-            
-            # 1. 관절 각도 시뮬레이션 (사인파)
-            angle = math.sin(elapsed * 2) * 30.0
-            mock_joint_state = {
-                "left": {"angles": [angle, -10.0, 20.0, 0.0, 10.0, angle/2], "gripper": (math.sin(elapsed) + 1) / 2},
-                "right": {"angles": [-angle, 10.0, -20.0, 0.0, -10.0, -angle/2], "gripper": (math.cos(elapsed) + 1) / 2}
-            }
+            ts = datetime.now(timezone.utc).isoformat()
 
-            # 2. 비전 인식 시뮬레이션 (물체 이동)
-            mock_x = math.sin(elapsed * 0.5) * 0.3
-            mock_z = 0.6 + math.cos(elapsed * 0.5) * 0.2
-            mock_perception = [
-                {"label": "water_bottle", "confidence": 0.95, "x": mock_x, "y": 0.0, "z": mock_z, "distance": mock_z}
-            ]
-
-            # 3. 자세 판정 시뮬레이션 (10초마다 변화)
-            mock_status = "good" if int(elapsed / 10) % 2 == 0 else "warning"
-            mock_posture = {
-                "main_status": mock_status,
-                "forward_offset_m": 0.05 if mock_status == "good" else 0.18,
-                "cva_mp_mean_deg": 55.0 if mock_status == "good" else 42.0
-            }
-
-            # 상태 매니저 업데이트
-            state_manager.update_state({
-                "joint_state": mock_joint_state,
-                "perception": mock_perception,
-                "posture": mock_posture
-            })
-
-            # 웹소켓 브로드캐스트
-            if self.broadcast_func:
-                ts = datetime.now(timezone.utc).isoformat()
-                # 관절 정보 전송
-                await self.broadcast_func(json.dumps({"type": "joint_state", "timestamp": ts, "data": mock_joint_state}))
+            # 1. 로봇 관절 시뮬레이션 (좌/우 개별 판단)
+            if mock_l_arm or mock_r_arm:
+                angle = math.sin(elapsed * 2) * 30.0
+                mock_joints = {}
+                if mock_l_arm:
+                    mock_joints["left"] = {"angles": [angle, -10.0, 20.0, 0.0, 10.0, angle/2], "gripper": 0.5}
+                if mock_r_arm:
+                    mock_joints["right"] = {"angles": [-angle, 10.0, -20.0, 0.0, -10.0, -angle/2], "gripper": 0.5}
                 
-                # 5Hz 정도로 비전/자세 전송
-                if loop_count % 4 == 0:
-                    await self.broadcast_func(json.dumps({"type": "perception", "timestamp": ts, "data": mock_perception}))
-                    await self.broadcast_func(json.dumps({"type": "posture", "timestamp": ts, "data": mock_posture}))
+                # 상태 업데이트 및 전송
+                state_manager.update_state({"joint_state": mock_joints})
+                if self.broadcast_func:
+                    await self.broadcast_func(json.dumps({"type": "joint_state", "timestamp": ts, "data": mock_joints}))
 
-            await asyncio.sleep(0.05) # 20Hz
+            # 2. 비전/자세 시뮬레이션 (탑/프론트)
+            if (mock_top or mock_front) and loop_count % 4 == 0:
+                mock_perception = []
+                if mock_top: mock_perception.append({"label": "coffee_bean", "x": 0.1, "z": 0.4, "camera": "top"})
+                if mock_front: mock_perception.append({"label": "water_bottle", "x": 0.0, "z": 0.7, "camera": "front"})
+                
+                state_manager.update_state({"perception": mock_perception})
+                if self.broadcast_func:
+                    await self.broadcast_func(json.dumps({"type": "perception", "timestamp": ts, "data": mock_perception}))
+
+            await asyncio.sleep(0.05)
 
     def stop(self):
         self.is_running = False

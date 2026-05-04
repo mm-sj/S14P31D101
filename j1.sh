@@ -1,3 +1,10 @@
 #!/bin/bash
-echo 🤖 Starting Jetson 1 (Vision + Voice)...
-uv run python run_master.py --node j1 --backend-ip 192.168.100.230
+# --- ⚙️ 장비 ON/OFF 설정 (on 또는 off 입력) ---
+TOP_CAM="on"
+FRONT_CAM="on"
+TOUCH_PANEL="on"
+# ----------------------------------------
+
+echo "🤖 1호기 가동 시작 (TopCam:$TOP_CAM, FrontCam:$FRONT_CAM, Panel:$TOUCH_PANEL)"
+uv run python run_master.py --node j1 --backend-ip 192.168.100.230 \
+    --top-cam $TOP_CAM --front-cam $FRONT_CAM --touch-panel $TOUCH_PANEL

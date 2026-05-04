@@ -1,3 +1,0 @@
-@echo off
-echo 🚀 Running Full-Stack Simulation (Mock Mode)...
-uv run python run_master.py --node all --mock-all

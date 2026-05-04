@@ -1,0 +1,17 @@
+#!/bin/bash
+# --- ⚙️ 장비 ON/OFF 설정 (PC 테스트용은 모두 off 권장) ---
+TOP_CAM="off"
+FRONT_CAM="off"
+TOUCH_PANEL="off"
+
+L_ARM="off"
+R_ARM="off"
+L_WRIST="off"
+R_WRIST="off"
+# ---------------------------------------------------
+
+echo "💻 PC 통합 시뮬레이션 가동 (Individual Mock Mode)"
+uv run python run_master.py --node all \
+    --top-cam $TOP_CAM --front-cam $FRONT_CAM --touch-panel $TOUCH_PANEL \
+    --left-arm $L_ARM --right-arm $R_ARM \
+    --left-wrist-cam $L_WRIST --right-wrist-cam $R_WRIST
