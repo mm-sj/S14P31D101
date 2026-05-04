@@ -11,7 +11,7 @@ async def e_stop():
     logger.critical("🚨 [API] /api/e-stop 호출됨! 긴급 정지 발동 🚨")
     
     # 1. 상태 매니저 업데이트
-    state_manager.update_state({"e_stopped": True})
+    state_manager.update_state({"e_stopped": True, "mode": "idle"})
     
     # 2. 2호기 로봇 서버로 명령 전송
     await jetson_bridge.send_message({
