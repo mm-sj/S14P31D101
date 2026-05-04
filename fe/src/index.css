@@ -117,6 +117,22 @@
     --sidebar-ring: oklch(0.556 0 0);
 }
 
+/* ── StarCraft-style panel slide-in ─────────── */
+@keyframes sc-panel-in {
+  from {
+    transform: translateX(115%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.sc-panel {
+  animation: sc-panel-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

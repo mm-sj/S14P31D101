@@ -7,6 +7,7 @@ import { DeskEnv } from '@/components/dashboard/DeskEnv';
 import { DetectionBoxes } from '@/components/dashboard/DetectionBoxes';
 import { CameraStream } from '@/components/dashboard/CameraStream';
 import { usePerceptionStore } from '@/stores/usePerceptionStore';
+import { useRobotStore } from '@/stores/useRobotStore';
 
 // [DEV ONLY] bbox 테스트용 mock 주입 — Jetson 연결 후 제거
 // size3d.h 다양한 케이스 검증: 5cm / 10cm / 20cm / null(fallback 8cm)
@@ -19,6 +20,7 @@ const MOCK_DETECTIONS = [
 
 export default function DashboardPage() {
   const setDetections = usePerceptionStore((s) => s.setDetections);
+  const mode = useRobotStore((s) => s.mode);
 
   return (
     <div className="w-full h-full flex gap-4 overflow-hidden">
@@ -59,6 +61,7 @@ export default function DashboardPage() {
 
       {/* ── Right: Cameras + Telemetry (전체 높이) ── */}
       <section
+        key={mode}
         className="w-[400px] shrink-0 flex flex-col gap-3 min-h-0 overflow-hidden"
       >
         {/* [DEV] bbox 테스트 버튼 — Jetson 연결 후 제거 */}
@@ -68,19 +71,19 @@ export default function DashboardPage() {
         </div>
 
         {/* 메인 카메라 (1호기 탑뷰 + 정면) */}
-        <div className="flex-[3] min-h-0 grid grid-cols-2 gap-3">
+        <div className="sc-panel flex-[3] min-h-0 grid grid-cols-2 gap-3" style={{ animationDelay: '0ms' }}>
           <CameraStream src="/api/vision/stream/top" label="Top View" />
           <CameraStream src="/api/vision/stream/front" label="Front (D456)" />
         </div>
 
         {/* 손목 카메라 (2호기 양팔) */}
-        <div className="flex-[2] min-h-0 grid grid-cols-2 gap-3">
+        <div className="sc-panel flex-[2] min-h-0 grid grid-cols-2 gap-3" style={{ animationDelay: '65ms' }}>
           <CameraStream src="/api/vision/stream/arm-left" label="Left Wrist" />
           <CameraStream src="/api/vision/stream/arm-right" label="Right Wrist" />
         </div>
 
         {/* 로봇 텔레메트리 (관절/모드/그립) */}
-        <div className="flex-[7] min-h-0 flex flex-col overflow-hidden">
+        <div className="sc-panel flex-[7] min-h-0 flex flex-col overflow-hidden" style={{ animationDelay: '130ms' }}>
           <RobotTelemetry />
         </div>
       </section>
