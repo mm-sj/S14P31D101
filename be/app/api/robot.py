@@ -1,11 +1,16 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from typing import Optional
 import json
+import uuid
 from datetime import datetime, timezone
+from sqlmodel import Session
 
 from app.core.state_manager import state_manager
 from app.api.ws import broadcast
+from app.core.database import get_session
+from app.core.models import History
+from app.core import jetson_bridge
 
 router = APIRouter(prefix="/api/robot", tags=["robot"])
 
@@ -18,7 +23,7 @@ def get_health():
         "code": 0,
         "message": "ok",
         "data": {
-            "connected": True,
+            "connected": state_manager.get_state().get("real_connection", False),
             "uptime_sec": 0
         }
     }
@@ -43,7 +48,7 @@ async def trigger_pending():
         "type": "action_pending",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "data": {
-            "task_id": "test_task_999",
+            "task_id": f"test_{uuid.uuid4().hex[:8]}",
             "action": "push",
             "target_object": "물병",
             "reason": "테스트: 거북목 감지됨!",
@@ -74,12 +79,53 @@ class RobotCommand(BaseModel):
 
 
 @router.post("/command")
-def post_command(cmd: RobotCommand):
+async def post_command(cmd: RobotCommand, session: Session = Depends(get_session)):
+    """로봇 명령 수신 -> DB 저장 -> 2호기로 릴레이"""
+    import logging
+    logger = logging.getLogger("app.api.robot")
+    logger.info(f"📬 [API] 명령 수신: {cmd.action} target={cmd.target}")
+    
+    task_id = f"task_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"
+    
+    # 1. DB에 이력 저장 (상태는 일단 pending)
+    new_history = History(
+        task_id=task_id,
+        action=cmd.action,
+        target=cmd.target,
+        arm=cmd.arm or "auto",
+        status="pending",
+        timestamp=datetime.now(timezone.utc)
+    )
+    session.add(new_history)
+    session.commit()
+    
+    # 2. 2호기로 명령 전송 (WebSocket Bridge 사용)
+    payload = {
+        "type": "command",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "data": {
+            "task_id": task_id,
+            "action": cmd.action,
+            "target": cmd.target,
+            "arm": cmd.arm,
+            "params": cmd.params.dict() if cmd.params else {}
+        }
+    }
+    
+    success = await jetson_bridge.send_message(payload)
+    
+    if not success:
+        new_history.status = "failed"
+        new_history.error_message = "Failed to send command to Jetson"
+        session.add(new_history)
+        session.commit()
+        return {"code": 4001, "message": "Jetson connection error", "data": None}
+
     return {
         "code": 0,
-        "message": "ok",
+        "message": "command sent",
         "data": {
-            "task_id": "task_stub_001"
+            "task_id": task_id
         }
     }
 
@@ -87,9 +133,20 @@ def post_command(cmd: RobotCommand):
 # ===== 긴급 정지 / 복귀 =====
 
 @router.post("/e-stop")
-def e_stop():
-    # 상태 매니저 업데이트 (자동 로깅 트리거)
-    state_manager.update_state({"e_stopped": True})
+async def e_stop():
+    import logging
+    logger = logging.getLogger("app.api.robot")
+    logger.critical("🚨 [API] 웹으로부터 E-STOP 명령 수신! 🚨")
+    
+    # 1. 상태 매니저 업데이트
+    state_manager.update_state({"e_stopped": True, "mode": "idle"})
+    
+    # 2. 2호기 로봇 서버로 긴급 정지 명령 전송 (server.py의 "e_stop" 타입과 일치)
+    await jetson_bridge.send_message({
+        "type": "e_stop",
+        "data": {"e_stopped": True}
+    })
+    
     return {
         "code": 0,
         "message": "e_stop executed",
@@ -98,9 +155,20 @@ def e_stop():
 
 
 @router.post("/e-stop/resume")
-def e_stop_resume():
-    # 상태 매니저 업데이트
+async def e_stop_resume():
+    import logging
+    logger = logging.getLogger("app.api.robot")
+    logger.info("🔓 [API] 웹으로부터 Resume(해제) 명령 수신!")
+    
+    # 1. 상태 매니저 업데이트
     state_manager.update_state({"e_stopped": False})
+    
+    # 2. 2호기 로봇 서버로 정지 해제 명령 전송 (server.py의 "e_stop_resume" 타입과 일치)
+    await jetson_bridge.send_message({
+        "type": "e_stop_resume",
+        "data": {"e_stopped": False}
+    })
+    
     return {
         "code": 0,
         "message": "e_stop resumed",
