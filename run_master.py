@@ -33,6 +33,7 @@ def main():
     parser.add_argument("--top-cam", choices=["on", "off"], default="on")
     parser.add_argument("--front-cam", choices=["on", "off"], default="on")
     parser.add_argument("--touch-panel", choices=["on", "off"], default="on")
+    parser.add_argument("--speaker-and-mic", choices=["on", "off"], default="on")
     
     # 🦾 2호기 장비 제어 (좌우 개별)
     parser.add_argument("--left-arm", choices=["on", "off"], default="on")
@@ -45,7 +46,7 @@ def main():
     args = parser.parse_args()
 
     if args.mock_all:
-        args.top_cam = args.front_cam = args.touch_panel = "off"
+        args.top_cam = args.front_cam = args.touch_panel = args.speaker_and_mic = "off"
         args.left_arm = args.right_arm = args.left_wrist_cam = args.right_wrist_cam = "off"
 
     # 백엔드 시뮬레이터에 전달할 환경 변수
@@ -54,6 +55,7 @@ def main():
         "MOCK_TOP_CAM": "true" if args.top_cam == "off" else "false",
         "MOCK_FRONT_CAM": "true" if args.front_cam == "off" else "false",
         "MOCK_TOUCH": "true" if args.touch_panel == "off" else "false",
+        "MOCK_VOICE": "true" if args.speaker_and_mic == "off" else "false",
         "MOCK_LEFT_ARM": "true" if args.left_arm == "off" else "false",
         "MOCK_RIGHT_ARM": "true" if args.right_arm == "off" else "false",
         "MOCK_LEFT_WRIST": "true" if args.left_wrist_cam == "off" else "false",
@@ -65,9 +67,10 @@ def main():
     try:
         # --- 1호기 가동 ---
         if args.node in ["j1", "all"]:
-            voice_cmd = "python main.py"
-            if args.touch_panel == "off": voice_cmd += " --lcd-port none"
-            processes.append(run_process("Voice-System", voice_cmd, cwd="embedded", env=common_env))
+            if args.speaker_and_mic == "on":
+                voice_cmd = "python main.py"
+                if args.touch_panel == "off": voice_cmd += " --lcd-port none"
+                processes.append(run_process("Voice-System", voice_cmd, cwd="embedded", env=common_env))
             
             if args.top_cam == "on" or args.front_cam == "on":
                 vi_cmd = f"python scripts/vision_to_server.py --be-url http://{args.backend_ip}:8000"

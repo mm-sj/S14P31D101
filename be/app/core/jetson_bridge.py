@@ -26,8 +26,7 @@ from app.core.state_manager import state_manager
 from app.core.config import settings
 from sqlmodel import Session
 from app.core.database import engine
-from app.core.brain import get_brain
-from app.core.schemas import ReasonRequest, Command
+from app.core.models import History
 from app.api.objects import execute_capture_logic
 
 logger = logging.getLogger(__name__)
@@ -113,36 +112,8 @@ async def run_bridge():
                                 noti = {"type": "notification", "message": f"🚨 [음성 감지] 긴급 정지 발동! ({reason}) 🚨"}
                                 await _relay(json.dumps(noti))
                                 
-                        # stt_command 타입이면 자율 파이프라인 가동 (다이렉트 캡처)
-                        elif msg_type == "stt_command":
-                            # 1. 텍스트 추출 (형태는 {"type": "stt_command", "data": {"text": "..."}} 또는 msg["text"] 형태 가정)
-                            text = msg.get("data", {}).get("text") or msg.get("text", "")
-                            if text:
-                                logger.info(f"[bridge] 🎙️ 자율 STT 처리 시작: {text}")
-                                # 2. 자비스 두뇌 호출 (백그라운드 처리)
-                                brain = get_brain()
-                                req = ReasonRequest(context={}, command=Command(source="stt", text=text))
-                                res = await brain.reason(req)
-                                
-                                # FE 시스템 로그로 AI 판단 결과 전송
-                                ai_msg = f"🧠 AI 판단 결과: action='{res.action}'"
-                                if res.destination:
-                                    ai_msg += f", target='{res.destination}'"
-                                await _relay(json.dumps({"type": "notification", "message": ai_msg}, ensure_ascii=False))
-                                
-                                # 3. 판단 결과가 save_mode이면 다이렉트 캡처 실행
-                                if res.action == "save_mode" and res.destination:
-                                    try:
-                                        with Session(engine) as session:
-                                            result_msg = execute_capture_logic(res.destination, session)
-                                        # FE로 토스트 알림만 전송
-                                        noti = {"type": "notification", "message": result_msg}
-                                        await _relay(json.dumps(noti))
-                                        logger.info(f"[bridge] ✅ 자율 캡처 완료: {result_msg}")
-                                    except Exception as e:
-                                        err_noti = {"type": "notification", "message": f"캡처 실패: {str(e)}"}
-                                        await _relay(json.dumps(err_noti))
-                                        logger.error(f"[bridge] ❌ 캡처 에러: {e}")
+                        # 1호기가 이제 직접 LLM을 돌려 API(/api/robot/command)를 호출하므로, 
+                        # 여기서 stt_command를 인터셉트해서 brain.reason을 중복 호출하던 코드는 삭제됨.
                                         
                         await _relay(raw)   # 원본 JSON 문자열 그대로 FE로 전달 (FE에서 로그용으로 사용 가능)
                     except json.JSONDecodeError:
