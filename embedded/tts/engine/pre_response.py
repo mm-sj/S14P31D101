@@ -54,3 +54,12 @@ def pick_pre_response_cached(category: str = "default") -> tuple[str, Path | Non
     key = _cache_key(category, text)
     cached = CACHE_DIR / f"{key}.mp3"
     return text, cached if cached.exists() else None
+
+
+def pick_pre_response_deterministic(category: str = "default", index: int = 0) -> tuple[str, Path | None]:
+    """S14P31D101-324: 시연 일관성용. 카테고리의 index 번째 메시지 고정 반환."""
+    messages = PRE_RESPONSES.get(category, PRE_RESPONSES["default"])
+    text = messages[index % len(messages)]
+    key = _cache_key(category, text)
+    cached = CACHE_DIR / f"{key}.mp3"
+    return text, cached if cached.exists() else None
