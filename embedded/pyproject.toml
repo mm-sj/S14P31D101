@@ -29,6 +29,17 @@ dependencies = [
     "faster-whisper>=1.2.1",
 ]
 
+# S14P31D101-314: STT 측정 도구 (tasks/stt_s1_*.py) 전용 의존성.
+# 운영 코드 (embedded/voice/*) 는 사용하지 않음. 설치는 다음 명령으로:
+#   uv pip install -e ".[dev]"
+# S14P31D101-314: dev-only deps used by STT measurement tools (tasks/stt_s1_*.py).
+# Operational code (embedded/voice/*) does not depend on these.
+[project.optional-dependencies]
+dev = [
+    "jiwer>=4.0.0",
+    "soundfile>=0.13.0",
+]
+
 [tool.uv]
 exclude-dependencies = ["opencv-python-headless"]
 

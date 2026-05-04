@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import tempfile
 from pathlib import Path
 from typing import Optional
@@ -38,12 +39,51 @@ from mode.state import MODE_STATE, ModeState
 from network.ws_publisher import WSPublisher
 from tts.engine.engine import synthesize_to_file
 from tts.engine.player import play_file
+from tts.engine.pre_response import pick_pre_response_cached, pick_pre_response_deterministic
 from voice.detector import MultiWakeWordDetector
 from voice.stt_whisper import WhisperSTT
 from voice.voice_pipeline import VoicePipeline
 from voice.state import VoiceState, VoiceStateMachine
 
 logger = logging.getLogger("coordinator")
+
+
+def maybe_play_pre_response() -> bool:
+    """S14P31D101-324: STT 결과 도착 직후 선응답 재생.
+
+    ENV:
+        TTS_PRE_RESPONSE=0           → 즉시 미실행 (False 반환). 기본 1.
+        TTS_PRE_RESPONSE_DETERMINISTIC=1 → 첫 default 메시지 고정 (시연 일관성). 기본 0(무작위).
+
+    Fallback (시연 안전성):
+        - 캐시 누락 → warning + 미실행 (False 반환). 호출자는 그대로 reason() 진행.
+        - play_file 예외 → warning + 미실행 (False 반환).
+
+    Returns:
+        bool: 실제 재생 수행 여부. False 면 호출자는 즉시 후속(LLM 호출) 진행.
+    """
+    if os.environ.get("TTS_PRE_RESPONSE", "1") == "0":
+        return False
+    deterministic = os.environ.get("TTS_PRE_RESPONSE_DETERMINISTIC", "0") != "0"
+    try:
+        if deterministic:
+            text, cached = pick_pre_response_deterministic("default", index=0)
+        else:
+            text, cached = pick_pre_response_cached("default")
+        if cached is None or not cached.exists():
+            logger.warning(
+                f"선응답 캐시 누락 (text={text!r}) — fallback (선응답 skip). "
+                "`python -m tts.engine.generate_cache` 재실행 필요."
+            )
+            return False
+        # S14P31D101-324 Phase 5 측정: pre_response 재생 시작/종료 timestamp 분리
+        logger.info(f"pre_response: 재생 시작 (text={text!r})")
+        play_file(cached)
+        logger.info("pre_response: 재생 종료")
+        return True
+    except Exception as e:
+        logger.warning(f"선응답 실패 (무시): {e}")
+        return False
 
 
 class Coordinator:
@@ -82,6 +122,10 @@ class Coordinator:
         # LCD: STT 시작 → thinking 상태
         if self._lcd is not None:
             self._lcd.send_voice_event("start", "Listening...")
+
+        # S14P31D101-324: 선응답 재생 (LLM ~2.6s 무음 구간 흡수). TTS_PRE_RESPONSE=0 으로 비활성.
+        # 운영 동기 흐름 보존 — play_file 블로킹 0.3~0.5s 후 router.route 진입.
+        maybe_play_pre_response()
 
         try:
             result = self._router.route(text)
@@ -140,9 +184,13 @@ class Coordinator:
         if self._lcd is not None:
             self._lcd.send_voice_event("speaking", text[:40])
         try:
+            # S14P31D101-324 Phase 5 측정: 합성/재생 시작·종료 timestamp 분리
             tmp = Path(tempfile.mktemp(suffix=".mp3"))
+            logger.info("speak: 합성 시작")
             asyncio.run(synthesize_to_file(text, tmp))
+            logger.info("speak: 재생 시작")
             play_file(tmp)
+            logger.info("speak: 재생 종료")
             tmp.unlink(missing_ok=True)
         except Exception as e:
             logger.error(f"TTS 실패: {e}")

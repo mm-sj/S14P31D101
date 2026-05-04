@@ -12,6 +12,11 @@ ModeState만 업데이트).
 - LLM_HOST:  ollama 서버 호스트 (default: 192.168.100.230)
 - LLM_MODEL: ollama 모델 식별자 (default: qwen3:1.7b-q4_K_M)
 
+환경변수 (S14P31D101-319 / 323):
+- LLM_HALLUCINATION_FALLBACK: STT 환각 패턴 차단 토글 (default: 1)
+    - 1 → 환각 패턴 매칭 시 LLM 호출 우회 + speak_only fallback
+    - 0 → 환각 패턴 무시, 기존 LLM 호출 흐름 (시연 회귀 통로)
+
 핫픽스 롤백 예시:
     LLM_MODEL=qwen2.5:7b-instruct-q4_K_M python -m main
 """
@@ -19,6 +24,7 @@ ModeState만 업데이트).
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any, Iterable, Optional
 
@@ -34,9 +40,32 @@ from llm.validation import (
     validate_response_with_status,
 )
 
+logger = logging.getLogger("llm.reason")
+
 DEFAULT_HOST = os.getenv("LLM_HOST", "192.168.100.230")
 DEFAULT_PORT = 11434
 DEFAULT_MODEL = os.getenv("LLM_MODEL", "qwen3:1.7b-q4_K_M")
+
+# S14P31D101-319/323: STT 환각 패턴. 314 Phase 2A/2B + 324 Phase 5 outlier 관찰.
+# 정확 일치 매칭만 사용 (부분 일치는 정상 명령 false positive 위험. e.g. "고맙다는 말 전해줘")
+HALLUCINATION_PATTERNS: frozenset[str] = frozenset({
+    "고맙습니다",          # 314 Phase 2A edge_quiet (조용한 발화 환각)
+    "수고하셨습니다",       # 314 Phase 2B edge_quiet
+    "고 수고하셨습니다",    # 314 Phase 2B edge_quiet 변형
+    "감사합니다",          # 일반적 한국어 Whisper 환각 (예방적)
+    "수건 폰 책",         # 324 Phase 5 A trial 2 (hotwords amalgam)
+    "자비스",             # 324 Phase 5 C trial 3 (wake 키워드 자체 캡처)
+})
+
+# 환각 매칭 시 즉시 반환할 응답. FALLBACK_RESPONSE 와 같은 스키마, tts_text 만 다름.
+HALLUCINATION_FALLBACK_RESPONSE: dict[str, Any] = {
+    "action": "speak_only",
+    "target_object": None,
+    "arm": None,
+    "destination": None,
+    "tts_text": "잘 못 들었어요. 다시 말씀해주세요.",
+    "priority": 1,
+}
 
 __all__ = [
     "OllamaReasoner",
@@ -44,10 +73,27 @@ __all__ = [
     "DEFAULT_PORT",
     "DEFAULT_MODEL",
     "FALLBACK_RESPONSE",
+    "HALLUCINATION_PATTERNS",
+    "HALLUCINATION_FALLBACK_RESPONSE",
+    "is_hallucination",
     "VALID_ACTIONS",
     "VALID_ARMS",
     "VALID_MODE_DESTINATIONS",
 ]
+
+
+def is_hallucination(text: Optional[str]) -> bool:
+    """STT 환각 패턴 매칭 (S14P31D101-319/323).
+
+    - text=None / 공백만 → False (None 은 자율 트리거 의도, 공백은 coordinator 에서 이미 차단)
+    - text.strip() 후 정확 일치만 검사 (부분 일치는 정상 명령 false positive 위험)
+    """
+    if not text:
+        return False
+    stripped = text.strip()
+    if not stripped:
+        return False
+    return stripped in HALLUCINATION_PATTERNS
 
 
 class OllamaReasoner:
@@ -70,7 +116,7 @@ class OllamaReasoner:
         context: dict[str, Any],
         known_objects: Optional[Iterable[str]] = None,
         max_retries: int = 1,
-        think: Optional[bool] = None,
+        think: bool = False,
     ) -> dict[str, Any]:
         """command + context → action dict. command_text=None이면 자율 트리거.
 
@@ -78,9 +124,27 @@ class OllamaReasoner:
         `max_retries` 횟수만큼 동일 payload로 재요청한다 (S14P31D101-134).
         네트워크·HTTP 오류는 재시도하지 않고 즉시 FALLBACK.
 
-        think (S14P31D101-302): None이면 페이로드 미주입(운영 동작). False면 thinking
-        비활성(qwen3 같은 thinking-native 모델에서 format=json과 충돌 회피용).
+        think (S14P31D101-302/319): qwen3 thinking 활성 여부.
+            - False (default) → API 에 `think:false` 명시. qwen3 thinking-native 모델에서
+              num_predict 가 thinking 에 우선 소모되어 message.content 가 빈 문자열로
+              잘리는 raw='' retry 패턴 회피 (319 Phase 1-2 정량 검증, 5/5 PASS).
+            - True → 디버깅/검증 용도. 운영 진입 금지.
+        S14P31D101-319: 기존 Optional[bool]=None 기본값에서 bool=False 로 변경. 호출자
+        누락 시 raw='' retry 패턴 자동 회피 (Phase 1-2 발견 메모 §6.5).
+
+        S14P31D101-319/323: command_text 가 STT 환각 패턴 (HALLUCINATION_PATTERNS) 일
+        경우 LLM 호출을 우회하고 즉시 speak_only fallback 반환.
+        ENV `LLM_HALLUCINATION_FALLBACK=0` 으로 비활성화 가능 (시연 회귀 통로).
         """
+        # S14P31D101-319/323: STT 환각 차단. LLM 호출 자체를 우회 → 시연 6~7s 어색한 응답 회피.
+        if os.environ.get("LLM_HALLUCINATION_FALLBACK", "1") != "0":
+            if is_hallucination(command_text):
+                logger.info(
+                    f"[hallucination_blocked] STT 환각 패턴 차단: text={command_text!r} "
+                    "→ LLM 호출 우회, speak_only fallback 반환"
+                )
+                return dict(HALLUCINATION_FALLBACK_RESPONSE)
+
         command = {"source": "stt", "text": command_text} if command_text else None
         user_payload = json.dumps({"context": context, "command": command}, ensure_ascii=False)
 
@@ -93,9 +157,9 @@ class OllamaReasoner:
             "stream": False,
             "format": "json",
             "options": {"temperature": 0.1, "num_predict": 100},
+            "keep_alive": "5m",  # S14P31D101-315: KEEP_ALIVE=0 cold load(2.4s/호출) 회피. 시연 5분 이내 warm 유지.
+            "think": think,      # S14P31D101-319: 항상 명시 (qwen3 raw='' retry 회피).
         }
-        if think is not None:
-            payload["think"] = think
 
         last_obj: dict[str, Any] = dict(FALLBACK_RESPONSE)
         attempts = max_retries + 1
