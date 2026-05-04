@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import signal
 import subprocess
 import sys
@@ -33,6 +34,7 @@ from mode.state import MODE_STATE
 from network.ws_publisher import DEFAULT_URI as DEFAULT_WS_URI
 from network.ws_publisher import WSPublisher
 from pipeline.coordinator import Coordinator
+from preflight import warm_start
 from voice.detector import MultiWakeWordDetector
 from voice.stt_whisper import WhisperSTT, load_hotwords_from_env
 
@@ -119,8 +121,7 @@ def main() -> int:
     hotwords = load_hotwords_from_env()
     # S14P31D101-314: device=None → STT_DEVICE 환경변수 토글 (기본 "cpu", 321 spike 후 "cuda")
     # Phase 4 결정: beam_size=1 + vad_filter_internal=True 는 __init__ default 로 반영됨
-    import os as _os
-    _stt_device = _os.environ.get("STT_DEVICE", "cpu")
+    _stt_device = os.environ.get("STT_DEVICE", "cpu")
     log.info(f"WhisperSTT 로딩 (size={args.whisper_size}, device={_stt_device}+int8, "
              f"hotwords={'on(' + str(len(hotwords.split())) + ' words)' if hotwords else 'off'})")
     stt = WhisperSTT(
@@ -139,6 +140,13 @@ def main() -> int:
         model=args.ollama_model,
         system_prompt=SYSTEM_PROMPT_V3,
     )
+
+    # S14P31D101-324: STT/LLM/TTS cold-start 흡수. WARMSTART=0 으로 비활성화 가능.
+    warm_result = warm_start(
+        stt, reasoner,
+        enable=os.environ.get("WARMSTART", "1") != "0",
+    )
+    log.info(f"warm-start: {warm_result}")
 
     router = ModeRouter(reasoner=reasoner)
 
