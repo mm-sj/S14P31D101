@@ -99,6 +99,19 @@ async def post_command(cmd: RobotCommand, session: Session = Depends(get_session
     session.add(new_history)
     session.commit()
     
+    # save_mode 이면 백엔드 자체 캡처 로직 실행 후 조기 종료
+    if cmd.action == "save_mode" and cmd.target:
+        from app.api.objects import execute_capture_logic
+        try:
+            result_msg = execute_capture_logic(cmd.target, session)
+            logger.info(f"✅ 자율 캡처 완료: {result_msg}")
+            await broadcast(json.dumps({"type": "notification", "message": result_msg}))
+            return {"code": 0, "message": "save_mode executed", "data": {"task_id": task_id}}
+        except Exception as e:
+            logger.error(f"❌ 캡처 에러: {e}")
+            await broadcast(json.dumps({"type": "notification", "message": f"캡처 실패: {str(e)}"}))
+            return {"code": 500, "message": str(e), "data": None}
+    
     # 2. 2호기로 명령 전송 (WebSocket Bridge 사용)
     payload = {
         "type": "command",
@@ -128,6 +141,57 @@ async def post_command(cmd: RobotCommand, session: Session = Depends(get_session
             "task_id": task_id
         }
     }
+
+
+class ActionConfirmPayload(BaseModel):
+    taskId: str
+    decision: str  # 'confirm' | 'cancel'
+
+@router.post("/action-confirm")
+async def post_action_confirm(payload: ActionConfirmPayload, session: Session = Depends(get_session)):
+    """프론트엔드 작업 승인/취소 처리"""
+    import logging
+    from sqlmodel import select
+    logger = logging.getLogger("app.api.robot")
+    
+    statement = select(History).where(History.task_id == payload.taskId)
+    task = session.exec(statement).first()
+    
+    if not task:
+        logger.warning(f"⚠️ [API] 승인/취소 실패 - 태스크 없음: {payload.taskId}")
+        return {"code": 404, "message": "Task not found", "data": None}
+        
+    if payload.decision == "cancel":
+        logger.info(f"🚫 [API] 작업 취소됨: {payload.taskId}")
+        task.status = "cancelled"
+        session.commit()
+        return {"code": 0, "message": "Action cancelled", "data": None}
+        
+    logger.info(f"✅ [API] 작업 승인됨: {payload.taskId} -> 2호기로 명령 전송")
+    task.status = "running"
+    session.commit()
+    
+    # 승인된 명령을 2호기로 전송
+    command_payload = {
+        "type": "command",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "data": {
+            "task_id": task.task_id,
+            "action": task.action,
+            "target": task.target,
+            "arm": task.arm,
+            "params": {}
+        }
+    }
+    
+    success = await jetson_bridge.send_message(command_payload)
+    if not success:
+        task.status = "failed"
+        task.error_message = "Failed to send to Jetson"
+        session.commit()
+        return {"code": 4001, "message": "Jetson connection error", "data": None}
+        
+    return {"code": 0, "message": "Action confirmed and sent", "data": None}
 
 
 # ===== 긴급 정지 / 복귀 =====
