@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import time
 from contextlib import nullcontext
+from collections import deque
 from numbers import Number
 
 import torch
@@ -130,6 +131,7 @@ def apply_act_queue_fastpath_patch() -> None:
 
 _TIMING_COUNTERS: dict[str, int] = {}
 _ACTION_LOG_COUNTER = 0
+_ACTION_HISTORY: deque[dict[str, dict[str, float]]] = deque(maxlen=30)
 _MOTOR_ORDER = (
     "shoulder_pan",
     "shoulder_lift",
@@ -306,6 +308,43 @@ def _max_motor_load_temp(motor_status: dict[str, dict[str, float | str]]) -> tup
     return load_max, temp_max
 
 
+def _update_action_history(
+    target_by_motor: dict[str, float],
+    present_by_motor: dict[str, float],
+    sent_by_motor: dict[str, float],
+    delta_by_motor: dict[str, float],
+) -> None:
+    global _ACTION_HISTORY
+    window = int(os.environ.get("LEROBOT_ACTION_LOG_SPAN_WINDOW", "30"))
+    if window > 0 and _ACTION_HISTORY.maxlen != window:
+        entries = list(_ACTION_HISTORY)[-window:]
+        _ACTION_HISTORY = deque(entries, maxlen=window)
+    _ACTION_HISTORY.append(
+        {
+            "target": dict(target_by_motor),
+            "present": dict(present_by_motor),
+            "sent": dict(sent_by_motor),
+            "delta": dict(delta_by_motor),
+        }
+    )
+
+
+def _span_for(name: str) -> dict[str, float]:
+    spans: dict[str, float] = {}
+    if not _ACTION_HISTORY:
+        return spans
+    for motor in _MOTOR_ORDER:
+        values = [entry[name][motor] for entry in _ACTION_HISTORY if motor in entry[name]]
+        if values:
+            spans[motor] = max(values) - min(values)
+    return spans
+
+
+def _max_abs_span(name: str) -> float:
+    spans = _span_for(name)
+    return max((abs(value) for value in spans.values()), default=0.0)
+
+
 def _append_raw_action_log(
     step: int,
     values: list[float],
@@ -339,19 +378,46 @@ def _append_raw_action_log(
 
 def _print_snapshot(
     step: int,
+    target_by_motor: dict[str, float],
+    present_by_motor: dict[str, float],
+    sent_by_motor: dict[str, float],
     delta_by_motor: dict[str, float],
     clamp_by_motor: dict[str, float],
     motor_status: dict[str, dict[str, float | str]],
 ) -> None:
     print(f"[snap @ s={step}]", flush=True)
-    print("       delta   clamp", flush=True)
+    print("       target  present     sent    delta   clamp", flush=True)
     for motor in _MOTOR_ORDER:
         name = _MOTOR_SHORT.get(motor, motor)
+        target = target_by_motor.get(motor)
+        present = present_by_motor.get(motor)
+        sent = sent_by_motor.get(motor)
         delta = delta_by_motor.get(motor)
         clamp = clamp_by_motor.get(motor)
+        target_text = f"{target:+.2f}" if target is not None else "--"
+        present_text = f"{present:+.2f}" if present is not None else "--"
+        sent_text = f"{sent:+.2f}" if sent is not None else "--"
         delta_text = f"{delta:+.2f}" if delta is not None else "--"
         clamp_text = f"{clamp:+.2f}" if clamp is not None else "--"
-        print(f"  {name:>2} {delta_text:>7} {clamp_text:>7}", flush=True)
+        print(
+            f"  {name:>2} {target_text:>7} {present_text:>8} {sent_text:>8} {delta_text:>8} {clamp_text:>7}",
+            flush=True,
+        )
+
+    target_span = _span_for("target")
+    present_span = _span_for("present")
+    sent_span = _span_for("sent")
+    print(f"[span last {len(_ACTION_HISTORY)}]", flush=True)
+    print("       target  present     sent", flush=True)
+    for motor in _MOTOR_ORDER:
+        name = _MOTOR_SHORT.get(motor, motor)
+        target = target_span.get(motor)
+        present = present_span.get(motor)
+        sent = sent_span.get(motor)
+        target_text = f"{target:.2f}" if target is not None else "--"
+        present_text = f"{present:.2f}" if present is not None else "--"
+        sent_text = f"{sent:.2f}" if sent is not None else "--"
+        print(f"  {name:>2} {target_text:>7} {present_text:>8} {sent_text:>8}", flush=True)
 
 
 def _action_log(
@@ -374,9 +440,13 @@ def _action_log(
     action_items = _action_items(action)
     present_values: list[float] = []
     deltas: list[float] = []
+    target_by_motor: dict[str, float] = {}
+    present_by_motor: dict[str, float] = {}
     delta_by_motor: dict[str, float] = {}
     if present_pos and action_items:
         for key, target in action_items:
+            if key.endswith(".pos"):
+                target_by_motor[key.removesuffix(".pos")] = target
             present = present_pos.get(key)
             if present is None:
                 continue
@@ -384,11 +454,14 @@ def _action_log(
             delta = target - present
             deltas.append(delta)
             if key.endswith(".pos"):
-                delta_by_motor[key.removesuffix(".pos")] = delta
+                motor = key.removesuffix(".pos")
+                present_by_motor[motor] = present
+                delta_by_motor[motor] = delta
     max_abs_delta = max((abs(value) for value in deltas), default=0.0)
 
     sent_values: list[float] = []
     clamp_delta: list[float] = []
+    sent_by_motor: dict[str, float] = {}
     clamp_by_motor: dict[str, float] = {}
     if sent_action is not None:
         sent_values = _flatten_numbers(sent_action)
@@ -399,8 +472,12 @@ def _action_log(
                 if len(sent_items) == len(action_items):
                     for (key, _target), (_sent_key, _sent), clamp in zip(action_items, sent_items, clamp_delta):
                         if key.endswith(".pos"):
-                            clamp_by_motor[key.removesuffix(".pos")] = clamp
+                            motor = key.removesuffix(".pos")
+                            sent_by_motor[motor] = _sent
+                            clamp_by_motor[motor] = clamp
     max_abs_clamp = max((abs(value) for value in clamp_delta), default=0.0)
+
+    _update_action_history(target_by_motor, present_by_motor, sent_by_motor, delta_by_motor)
 
     motor_status = motor_status or {}
     _append_raw_action_log(
@@ -426,11 +503,22 @@ def _action_log(
             f"s={_ACTION_LOG_COUNTER}",
             f"dmax={max_abs_delta:.2f}",
             f"clamp={max_abs_clamp:.2f}",
+            f"tspan={_max_abs_span('target'):.2f}",
+            f"sspan={_max_abs_span('present'):.2f}",
+            f"sent_span={_max_abs_span('sent'):.2f}",
         ]
         print(" ".join(parts), flush=True)
 
     if should_snapshot:
-        _print_snapshot(_ACTION_LOG_COUNTER, delta_by_motor, clamp_by_motor, motor_status)
+        _print_snapshot(
+            _ACTION_LOG_COUNTER,
+            target_by_motor,
+            present_by_motor,
+            sent_by_motor,
+            delta_by_motor,
+            clamp_by_motor,
+            motor_status,
+        )
 
 
 if __name__ == "__main__":

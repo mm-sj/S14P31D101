@@ -3,8 +3,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-TELEOP_ENV="$ROOT_DIR/config/lerobot/teleop.env"
-RECORD_ENV="$ROOT_DIR/config/lerobot/record.env"
+TELEOP_ENV="${TELEOP_ENV:-$ROOT_DIR/config/lerobot/teleop.env}"
+RECORD_ENV="${RECORD_ENV:-$ROOT_DIR/config/lerobot/record.env}"
 LEADER_REST_POSE="$ROOT_DIR/config/lerobot/leader_rest_pose.json"
 FOLLOWER_REST_POSE="$ROOT_DIR/config/lerobot/follower_rest_pose.json"
 DEFAULT_CALIBRATION_DIR="$ROOT_DIR/calibration/lerobot/shared"
@@ -46,10 +46,33 @@ COMMAND_OVERRIDE_NAMES=(
   MANAGE_ZMQ_RELAYS
   ZMQ_WAIT_TIMEOUT_S
   RECORD_SESSION_MODE
+  DISPLAY_DATA
   AUX_CAMERA_ARM_ENABLE
   AUX_CAMERA_ARM_SIDE
   AUX_CAMERA_ARM_HOLD
   AUX_CAMERA_SETUP_WAIT_S
+  RECORD_CAMERA_BACKEND
+  RECORD_FRONT_SERIAL
+  RECORD_FRONT_WIDTH
+  RECORD_FRONT_HEIGHT
+  RECORD_FRONT_FPS
+  RECORD_FRONT_WARMUP_S
+  RECORD_FRONT_USE_DEPTH
+  RECORD_WRIST_LEFT_DEVICE
+  RECORD_WRIST_LEFT_WIDTH
+  RECORD_WRIST_LEFT_HEIGHT
+  RECORD_WRIST_LEFT_FPS
+  RECORD_WRIST_LEFT_WARMUP_S
+  RECORD_WRIST_LEFT_FOURCC
+  RECORD_WRIST_LEFT_BACKEND
+  RECORD_WRIST_RIGHT_DEVICE
+  RECORD_WRIST_RIGHT_WIDTH
+  RECORD_WRIST_RIGHT_HEIGHT
+  RECORD_WRIST_RIGHT_FPS
+  RECORD_WRIST_RIGHT_WARMUP_S
+  RECORD_WRIST_RIGHT_FOURCC
+  RECORD_WRIST_RIGHT_BACKEND
+  ROBOT_CAMERAS
 )
 declare -A COMMAND_OVERRIDES=()
 for name in "${COMMAND_OVERRIDE_NAMES[@]}"; do
@@ -73,6 +96,76 @@ done
 source "$ROOT_DIR/scripts/lerobot/lib/common_env.sh"
 # shellcheck disable=SC1091
 source "$ROOT_DIR/scripts/lerobot/lib/dataset_env.sh"
+
+resolve_record_realsense_serial() {
+  local serial="${1:-auto}"
+  if [[ -z "$serial" ]]; then
+    serial="auto"
+  fi
+  if [[ "$serial" != "auto" ]]; then
+    printf '%s' "$serial"
+    return 0
+  fi
+
+  uv run python - <<'PY'
+import sys
+import pyrealsense2 as rs
+
+ctx = rs.context()
+serials = [dev.get_info(rs.camera_info.serial_number) for dev in ctx.devices]
+if len(serials) != 1:
+    print(
+        f"[error] RECORD_FRONT_SERIAL=auto requires exactly one RealSense, found {len(serials)}: {serials}",
+        file=sys.stderr,
+    )
+    raise SystemExit(2)
+print(serials[0])
+PY
+}
+
+build_direct_record_cameras() {
+  local front_serial
+  front_serial="$(resolve_record_realsense_serial "${RECORD_FRONT_SERIAL:-${EVAL_FRONT_SERIAL:-auto}}")"
+  if [[ -z "$front_serial" ]]; then
+    echo "[error] RealSense serial을 확인하지 못했습니다. RECORD_FRONT_SERIAL 값을 직접 지정하세요." >&2
+    return 2
+  fi
+
+  RECORD_WRIST_LEFT_DEVICE="${RECORD_WRIST_LEFT_DEVICE:-${EVAL_WRIST_LEFT_DEVICE:-}}"
+  RECORD_WRIST_RIGHT_DEVICE="${RECORD_WRIST_RIGHT_DEVICE:-${EVAL_WRIST_RIGHT_DEVICE:-}}"
+  : "${RECORD_WRIST_LEFT_DEVICE:?RECORD_WRIST_LEFT_DEVICE is required for direct camera backend}"
+  : "${RECORD_WRIST_RIGHT_DEVICE:?RECORD_WRIST_RIGHT_DEVICE is required for direct camera backend}"
+
+  if [[ "$RECORD_WRIST_LEFT_DEVICE" == *"REPLACE_WITH"* || "$RECORD_WRIST_RIGHT_DEVICE" == *"REPLACE_WITH"* ]]; then
+    echo "[error] wrist camera device placeholder를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
+    echo "        RECORD_WRIST_LEFT_DEVICE=${RECORD_WRIST_LEFT_DEVICE}" >&2
+    echo "        RECORD_WRIST_RIGHT_DEVICE=${RECORD_WRIST_RIGHT_DEVICE}" >&2
+    return 2
+  fi
+
+  printf '{ front: {type: intelrealsense, serial_number_or_name: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, use_depth: %s}, wrist_left: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}, wrist_right: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}}' \
+    "$front_serial" \
+    "${RECORD_FRONT_WIDTH:-640}" "${RECORD_FRONT_HEIGHT:-480}" "${RECORD_FRONT_FPS:-30}" "${RECORD_FRONT_WARMUP_S:-3}" "${RECORD_FRONT_USE_DEPTH:-false}" \
+    "$RECORD_WRIST_LEFT_DEVICE" "${RECORD_WRIST_LEFT_WIDTH:-640}" "${RECORD_WRIST_LEFT_HEIGHT:-480}" "${RECORD_WRIST_LEFT_FPS:-30}" "${RECORD_WRIST_LEFT_WARMUP_S:-1}" "${RECORD_WRIST_LEFT_FOURCC:-MJPG}" "${RECORD_WRIST_LEFT_BACKEND:-200}" \
+    "$RECORD_WRIST_RIGHT_DEVICE" "${RECORD_WRIST_RIGHT_WIDTH:-640}" "${RECORD_WRIST_RIGHT_HEIGHT:-480}" "${RECORD_WRIST_RIGHT_FPS:-30}" "${RECORD_WRIST_RIGHT_WARMUP_S:-1}" "${RECORD_WRIST_RIGHT_FOURCC:-MJPG}" "${RECORD_WRIST_RIGHT_BACKEND:-200}"
+}
+
+select_record_robot_cameras() {
+  RECORD_CAMERA_BACKEND="${RECORD_CAMERA_BACKEND:-env}"
+  case "$RECORD_CAMERA_BACKEND" in
+    env|zmq)
+      ;;
+    direct)
+      ROBOT_CAMERAS="$(build_direct_record_cameras)"
+      ;;
+    *)
+      echo "[error] 알 수 없는 RECORD_CAMERA_BACKEND: $RECORD_CAMERA_BACKEND (env|zmq|direct)" >&2
+      return 2
+      ;;
+  esac
+  export RECORD_CAMERA_BACKEND ROBOT_CAMERAS
+}
+select_record_robot_cameras
 
 if [[ "${RECORD_SMOKE:-false}" == "true" ]]; then
   NUM_EPISODES="${SMOKE_NUM_EPISODES:-1}"
@@ -566,6 +659,13 @@ fi
 
 echo
 echo "=== Camera preflight ==="
+echo "[camera] record backend: ${RECORD_CAMERA_BACKEND:-env}"
+echo "[camera] display_data : ${DISPLAY_DATA:-false}"
+if [[ "${ROBOT_CAMERAS:-}" == *"type: zmq"* ]]; then
+  echo "[camera] robot cameras: ZMQ/relay"
+else
+  echo "[camera] robot cameras: direct/non-ZMQ"
+fi
 setup_aux_camera_arm
 wait_for_robot_cameras
 

@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
+import posixpath
 import shlex
 import shutil
 import subprocess
@@ -15,6 +17,7 @@ import time
 import tty
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 import av
 import cv2
@@ -232,8 +235,40 @@ def _read_terminal_key(prompt: str) -> str:
     return mapping.get(raw, raw.strip().lower())
 
 
-def _has_gui() -> bool:
+def _has_display_env() -> bool:
     return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def _has_gui() -> bool:
+    """Return True only when OpenCV GUI windows are likely to work.
+
+    Checking DISPLAY/WAYLAND_DISPLAY is not enough on Jupyter or SSH hosts:
+    OpenCV can abort the whole process if Qt cannot connect to the display.
+    Probe in a child process so auto mode can safely fall back to terminal.
+    """
+    if not _has_display_env():
+        return False
+    if os.environ.get("LEROBOT_REVIEW_SKIP_GUI_PROBE") == "1":
+        return True
+
+    code = (
+        "import cv2, numpy as np; "
+        "cv2.namedWindow('__lerobot_review_probe__', cv2.WINDOW_NORMAL); "
+        "cv2.imshow('__lerobot_review_probe__', np.zeros((8, 8, 3), dtype=np.uint8)); "
+        "cv2.waitKey(1); "
+        "cv2.destroyAllWindows()"
+    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=4,
+            check=False,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return False
+    return result.returncode == 0
 
 
 def _episode_data_path(root: Path, row: pd.Series) -> Path:
@@ -258,6 +293,116 @@ def _print_episode_summary(root: Path, row: pd.Series) -> None:
     print(f"  last_state:   {_format_vector(states[-1])}")
     print(f"  action_span:  {_format_vector(actions.max(axis=0) - actions.min(axis=0))}")
     print(f"  state_span:   {_format_vector(states.max(axis=0) - states.min(axis=0))}")
+
+
+def _html_video_src(html_path: Path, video_path: Path) -> str:
+    rel = os.path.relpath(video_path, start=html_path.parent)
+    rel = rel.replace(os.sep, "/")
+    return quote(posixpath.normpath(rel), safe="/.")
+
+
+def _write_episode_html(
+    root: Path,
+    row: pd.Series,
+    repo_id: str,
+    camera_keys: list[str],
+    html_path: Path,
+) -> None:
+    episode = int(row["episode_index"])
+    length = int(row["length"])
+    cards = []
+    for key in camera_keys:
+        label = key.removeprefix("observation.images.")
+        video_path = _video_path(root, row, key)
+        src = _html_video_src(html_path, video_path)
+        cards.append(
+            f"""
+            <section class="camera">
+              <h2>{html.escape(label)}</h2>
+              <video controls loop muted preload="metadata" src="{src}"></video>
+              <p>{html.escape(str(video_path))}</p>
+            </section>
+            """
+        )
+
+    html_path.parent.mkdir(parents=True, exist_ok=True)
+    html_path.write_text(
+        f"""<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>LeRobot review episode {episode}</title>
+  <style>
+    :root {{
+      color-scheme: dark;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #111;
+      color: #f4f4f4;
+    }}
+    body {{
+      margin: 0;
+      padding: 18px;
+    }}
+    header {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 18px;
+      align-items: baseline;
+      margin-bottom: 14px;
+    }}
+    h1 {{
+      margin: 0;
+      font-size: 20px;
+      font-weight: 650;
+    }}
+    .meta {{
+      color: #bbb;
+      font-size: 14px;
+    }}
+    .grid {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 12px;
+    }}
+    .camera {{
+      min-width: 0;
+      border: 1px solid #333;
+      border-radius: 6px;
+      padding: 10px;
+      background: #181818;
+    }}
+    h2 {{
+      margin: 0 0 8px;
+      font-size: 15px;
+      font-weight: 600;
+    }}
+    video {{
+      display: block;
+      width: 100%;
+      max-height: 58vh;
+      background: #000;
+    }}
+    p {{
+      margin: 8px 0 0;
+      color: #aaa;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>{html.escape(repo_id)} / episode {episode}</h1>
+    <div class="meta">frames={length}</div>
+  </header>
+  <main class="grid">
+    {''.join(cards)}
+  </main>
+</body>
+</html>
+""",
+        encoding="utf-8",
+    )
 
 
 def _sample_contact_sheet(
@@ -311,11 +456,13 @@ def review_episode_terminal(
     physical_replay_command: str,
     review_dir: Path,
     sample_count: int,
+    write_html: bool,
 ) -> str:
     episode = int(row["episode_index"])
     length = int(row["length"])
     review_dir.mkdir(parents=True, exist_ok=True)
     image_path = review_dir / f"episode_{episode:06d}.jpg"
+    html_path = review_dir / f"episode_{episode:06d}.html"
     image = _sample_contact_sheet(root, row, camera_keys, width_each, sample_count)
     status = "DELETE MARKED" if episode in marked_delete else "keep"
     image = _overlay_status(
@@ -329,11 +476,15 @@ def review_episode_terminal(
         paused=False,
     )
     cv2.imwrite(str(image_path), image)
+    if write_html:
+        _write_episode_html(root, row, repo_id, camera_keys, html_path)
 
     while True:
         print()
         print(f"[episode {episode} ({ordinal + 1}/{total})] frames={length} status={status}")
         print(f"  contact_sheet image: {image_path.resolve()}")
+        if write_html:
+            print(f"  video review html : {html_path.resolve()}")
         _print_episode_summary(root, row)
         command = _read_terminal_key(
             "command [→ next, ← prev, d delete, r/Space replay view, m LeRobot physical replay, q finish]: "
@@ -465,6 +616,11 @@ def main() -> None:
     parser.add_argument("--mode", choices=["auto", "gui", "terminal"], default="auto")
     parser.add_argument("--review-dir", default="outputs/dataset_review")
     parser.add_argument("--contact-samples", type=int, default=5)
+    parser.add_argument(
+        "--no-html",
+        action="store_true",
+        help="terminal mode에서 카메라 mp4를 나란히 보는 HTML 파일 생성을 끕니다",
+    )
     parser.add_argument("--physical-replay-command", default="")
     parser.add_argument("--new-repo-id", default=None, help="write filtered dataset to a new repo id instead of in-place")
     parser.add_argument("--no-apply", action="store_true", help="only print delete list; do not rewrite dataset")
@@ -488,6 +644,10 @@ def main() -> None:
     if use_terminal:
         print("[mode] terminal review mode")
         print(f"[mode] contact sheets will be written to: {review_dir}")
+        if not args.no_html:
+            print("[mode] side-by-side video HTML files will also be written there")
+    else:
+        print("[mode] gui review mode")
 
     idx = start_idx
     try:
@@ -505,6 +665,7 @@ def main() -> None:
                     physical_replay_command=args.physical_replay_command,
                     review_dir=review_dir,
                     sample_count=args.contact_samples,
+                    write_html=not args.no_html,
                 )
             else:
                 command = review_episode(

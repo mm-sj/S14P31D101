@@ -3,8 +3,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-RECORD_ENV="$ROOT_DIR/config/lerobot/record.env"
-TELEOP_ENV="$ROOT_DIR/config/lerobot/teleop.env"
+RECORD_ENV="${RECORD_ENV:-$ROOT_DIR/config/lerobot/record.env}"
+TELEOP_ENV="${TELEOP_ENV:-$ROOT_DIR/config/lerobot/teleop.env}"
 
 cd "$ROOT_DIR"
 
@@ -224,10 +224,16 @@ echo "==================================="
 echo
 echo "고정값은 record.env에서 읽고, 이번 수집 세션 정보만 입력합니다."
 echo "실패 episode는 저장하지 말고 record 중 폐기하세요."
-echo "기본값으로 record용 카메라 미리보기 창을 함께 띄웁니다."
+echo "기본값은 direct record + Rerun DISPLAY_DATA preview입니다."
+echo "21번 ZMQ preview wrapper는 legacy 재현이 필요할 때만 RECORD_WITH_PREVIEW=true로 사용합니다."
+echo "record profile: $RECORD_ENV"
 echo
 
-DATASET_REPO_ID="$(prompt_default "dataset repo id" "${SESSION_DATASET_REPO_ID:-${DATASET_REPO_ID:-ssafy-d101/desk_clear_buds_left_v1}}")"
+DEFAULT_DATASET_REPO_ID="${SESSION_DATASET_REPO_ID:-${DATASET_REPO_ID:-}}"
+if [[ -z "$DEFAULT_DATASET_REPO_ID" ]]; then
+  DEFAULT_DATASET_REPO_ID="${DATASET_PREFIX:-ssafy-d101/desk_clear_buds_keys_left_direct}_$(date +%Y%m%d_%H%M%S)"
+fi
+DATASET_REPO_ID="$(prompt_default "dataset repo id" "$DEFAULT_DATASET_REPO_ID")"
 require_value "dataset repo id" "$DATASET_REPO_ID"
 
 # TODO: remove this pen->buds fallback after desk_clear_buds_left_v1 pilot/bulk
@@ -344,7 +350,7 @@ export AUX_CAMERA_ARM_SIDE
 export AUX_CAMERA_ARM_HOLD
 export AUX_CAMERA_SETUP_WAIT_S
 export AUX_CAMERA_PARK_DURATION_S
-export START_PREVIEW="${START_PREVIEW:-true}"
+export START_PREVIEW="${START_PREVIEW:-false}"
 
 echo
 echo "==================================="
@@ -378,7 +384,8 @@ fi
 persist_record_defaults
 
 set +e
-if [[ "${RECORD_WITH_PREVIEW:-true}" == "true" ]]; then
+if [[ "${RECORD_WITH_PREVIEW:-false}" == "true" ]]; then
+  echo "[legacy] RECORD_WITH_PREVIEW=true: 21_record_with_preview.sh(ZMQ relay preview)를 사용합니다."
   "$ROOT_DIR/scripts/lerobot/21_record_with_preview.sh"
 else
   "$ROOT_DIR/scripts/lerobot/20_record_pen.sh"

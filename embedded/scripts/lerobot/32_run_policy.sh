@@ -214,6 +214,7 @@ COMMAND_OVERRIDE_NAMES=(
   AUX_CAMERA_ARM_SIDE
   AUX_CAMERA_ARM_HOLD
   AUX_CAMERA_SETUP_WAIT_S
+  AUX_CAMERA_POSE_PATH
   EVAL_LOG_DIR
   EVAL_DEBUG_TIMING
   EVAL_DEBUG_ACTIONS
@@ -524,10 +525,13 @@ setup_aux_camera_arm() {
     return 0
   fi
 
-  local pose_path="$ROOT_DIR/config/lerobot/follower_${aux_side}_camera_aux_pose.json"
+  local pose_path="${AUX_CAMERA_POSE_PATH:-$ROOT_DIR/config/lerobot/follower_${aux_side}_camera_aux_pose.json}"
+  if [[ "$pose_path" != /* ]]; then
+    pose_path="$ROOT_DIR/$pose_path"
+  fi
   if [[ ! -f "$pose_path" ]]; then
     echo "[aux_camera] camera_aux pose json 이 없습니다: $pose_path"
-    echo "             먼저 ./scripts/lerobot/17_capture_camera_aux_pose.sh --side $aux_side 를 실행하세요."
+    echo "             먼저 ./scripts/lerobot/17_capture_camera_aux_pose.sh --side $aux_side 를 실행하거나 AUX_CAMERA_POSE_PATH 를 확인하세요."
     return 1
   fi
 
