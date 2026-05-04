@@ -2,6 +2,15 @@
 
 이 문서는 SO-101 양팔 배치, 손목 카메라 이름, single-arm policy 학습 시 observation/action 구성을 정리합니다. 볼펜뿐 아니라 모든 LeRobot imitation learning task 의 공통 전제입니다.
 
+현재 프로젝트 기준:
+
+```text
+pen_v1:     오른팔 작업 기준. 필기구/펜류를 오른쪽에서 잡는 검증 자산.
+desk_clear: 왼팔 작업 기준. 버즈/키/잡다한 물건은 왼쪽 작업영역에 두고 왼팔로 정리.
+```
+
+따라서 `pen_v1` 문서나 env를 그대로 복사해 `desk_clear`에 쓰면 `ARM_SIDE`, dataset 이름, policy 이름이 오른팔 기준으로 섞일 수 있습니다. `desk_clear_*_left_*` 작업은 항상 왼팔 policy로 새 env를 만듭니다.
+
 ## 1. 물리 배치
 
 현재 SO-101 양팔은 책상을 가운데 두고 좌우 끝에 설치되어 있으며, 두 팔이 서로 마주보는 구조입니다. 책상 폭은 약 `1100mm` 입니다.
@@ -27,12 +36,14 @@
 - action/state: 오른쪽 follower 한 팔만 사용
 - camera: `front`, `wrist_right`, `wrist_left`
 - 왼팔: 움직이지 않고 항상 같은 rest pose 에 고정
+- 현재 용도: `pen_v1`, 필기구/펜류
 
 왼팔 policy 권장 구성:
 
 - action/state: 왼쪽 follower 한 팔만 사용
 - camera: `front`, `wrist_left`, `wrist_right`
 - 오른팔: 움직이지 않고 항상 같은 rest pose 에 고정
+- 현재 용도: `desk_clear_keys_left_*`, `desk_clear_buds_left_*`, 이후 desk clear 물체들
 
 ## 3. 반대편 손목 카메라를 쓰는 이유
 
@@ -57,10 +68,18 @@
 - 오른팔 데이터만 먼저 충분히 모읍니다.
 - `front + wrist_right + wrist_left` 를 observation 으로 사용합니다.
 - 왼팔은 관찰 카메라 거치대처럼 고정합니다.
+- 예: `ssafy-d101/pen_v1`, `ssafy-d101/pen_v1_act_v1`
 
-왼팔도 같은 task 를 수행해야 하는 경우:
+왼팔만 작업하는 task:
 
-- 왼팔 데이터도 별도로 수집합니다.
+- 왼팔 데이터만 먼저 충분히 모읍니다.
+- `front + wrist_left + wrist_right` 를 observation 으로 사용합니다.
+- 오른팔은 관찰 카메라 거치대처럼 고정합니다.
+- 예: `ssafy-d101/desk_clear_keys_left_v2`, `ssafy-d101/desk_clear_keys_left_v2_act_v1`
+
+반대쪽 팔도 같은 task 를 수행해야 하는 경우:
+
+- 반대쪽 팔 데이터도 별도로 수집합니다.
 - 오른팔 policy 데이터와 왼팔 policy 데이터는 action/state 기준이 다르므로 섞지 않습니다.
 
 상위 시스템이 상황에 따라 왼팔/오른팔을 선택해야 하는 경우:
