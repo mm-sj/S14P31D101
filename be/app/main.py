@@ -7,6 +7,7 @@ from app.api.history import router as history_router
 from app.api.vision import router as vision_router
 from app.api.brain import router as brain_router
 from app.api.posture import router as posture_router
+from app.api.test import router as test_router
 from app.api import ws as ws_module
 from app.core.database import create_db
 
@@ -20,6 +21,7 @@ app.include_router(history_router)
 app.include_router(vision_router)
 app.include_router(brain_router)
 app.include_router(posture_router)
+app.include_router(test_router)
 app.include_router(ws_module.router)
 
 # 브릿지 + heartbeat 백그라운드 태스크 등록

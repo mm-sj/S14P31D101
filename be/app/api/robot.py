@@ -11,8 +11,12 @@ from app.api.ws import broadcast
 from app.core.database import get_session
 from app.core.models import History
 from app.core import jetson_bridge
+from app.core.mock_generator import mock_gen
+import asyncio
 
 router = APIRouter(prefix="/api/robot", tags=["robot"])
+
+_current_mode = "idle"
 
 
 # ===== 상태 조회 =====
@@ -37,29 +41,6 @@ def get_state():
         "message": "ok",
         "data": state_manager.get_state()
     }
-
-
-# ===== 테스트용 API (FE 연동 확인용) =====
-
-@router.post("/test/trigger-pending")
-async def trigger_pending():
-    """웹소켓으로 가짜 action_pending 알림을 강제로 쏨 (FE 토스트 테스트용)"""
-    mock_alert = {
-        "type": "action_pending",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "data": {
-            "task_id": f"test_{uuid.uuid4().hex[:8]}",
-            "action": "push",
-            "target_object": "물병",
-            "reason": "테스트: 거북목 감지됨!",
-            "arm": "right",
-            "tts_text": "자세 교정을 위해 물병을 앞으로 밀겠습니다.",
-            "priority": 1,
-            "countdown_sec": 3
-        }
-    }
-    await broadcast(json.dumps(mock_alert))
-    return {"message": "Mock action_pending broadcasted"}
 
 
 # ===== 명령 =====
@@ -99,6 +80,14 @@ async def post_command(cmd: RobotCommand, session: Session = Depends(get_session
     session.add(new_history)
     session.commit()
     
+    # e_stop이면 긴급 정지 로직 즉시 실행
+    if cmd.action == "e_stop":
+        from app.api.e_stop import e_stop
+        await e_stop()
+        new_history.status = "completed"
+        session.commit()
+        return {"code": 0, "message": "e_stop executed", "data": {"task_id": task_id}}
+        
     # save_mode 이면 백엔드 자체 캡처 로직 실행 후 조기 종료
     if cmd.action == "save_mode" and cmd.target:
         from app.api.objects import execute_capture_logic
@@ -127,12 +116,47 @@ async def post_command(cmd: RobotCommand, session: Session = Depends(get_session
     
     success = await jetson_bridge.send_message(payload)
     
+    # 실제 장비 연결 실패 시 처리
     if not success:
-        new_history.status = "failed"
-        new_history.error_message = "Failed to send command to Jetson"
-        session.add(new_history)
-        session.commit()
-        return {"code": 4001, "message": "Jetson connection error", "data": None}
+        import os
+        mock_l_arm = os.getenv("MOCK_LEFT_ARM", "false").lower() == "true"
+        mock_r_arm = os.getenv("MOCK_RIGHT_ARM", "false").lower() == "true"
+        
+        # 시뮬레이션 모드라면 에러를 무시하고 진행
+        if mock_l_arm or mock_r_arm:
+            print("⚠️ [PostCommand] Jetson 미연결 상태이나 Mock 모드이므로 계속 진행합니다.")
+        else:
+            new_history.status = "failed"
+            new_history.error_message = "Failed to send command to Jetson"
+            session.add(new_history)
+            session.commit()
+            return {"code": 4001, "message": "Jetson connection error", "data": None}
+
+    # 프론트엔드에 action_pending 알림 전송 (팝업용)
+    pending_payload = {
+        "type": "action_pending",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "data": {
+            "taskId": task_id,
+            "action": cmd.action,
+            "targetObject": cmd.target,
+            "arm": cmd.arm or "auto",
+            "ttsText": cmd.params.description if cmd.params else f"{cmd.action} 실행 중..."
+        }
+    }
+    await broadcast(json.dumps(pending_payload, ensure_ascii=False))
+
+    # 모드 변경 명령인 경우 전역 모드 업데이트 및 프론트엔드에 mode_change 알림
+    if cmd.action == "mode_switch":
+        global _current_mode
+        _current_mode = cmd.target
+        await broadcast(json.dumps({
+            "type": "mode_change",
+            "data": {"mode": cmd.target}
+        }))
+
+    # 프론트엔드 연동 테스트를 위해 백그라운드에서 가짜 로봇 동작(task_status) 이벤트 발생
+    asyncio.create_task(mock_gen.trigger_mock_task(task_id, cmd.action, cmd.target))
 
     return {
         "code": 0,
@@ -263,9 +287,6 @@ def action_confirm(body: ActionConfirm):
 
 class ModeSwitch(BaseModel):
     mode: str  # "outing" | "focus" | "movie" | "game"
-
-
-_current_mode = "idle"
 
 
 @router.get("/mode")

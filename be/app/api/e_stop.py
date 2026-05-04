@@ -19,10 +19,14 @@ async def e_stop():
         "data": {"e_stopped": True, "reason": "Web UI Button"}
     })
     
-    # 3. 프론트엔드 시스템 로그로 알림 전송
+    # 3. 프론트엔드 시스템 로그로 알림 전송 및 e_stop 이벤트 브로드캐스트
     await jetson_bridge.broadcast_to_fe({
         "type": "notification",
         "message": "🚨 [백엔드] 긴급 정지(E-STOP)가 발동되었습니다! 🚨"
+    })
+    await jetson_bridge.broadcast_to_fe({
+        "type": "e_stop",
+        "data": {"eStopped": True}
     })
     
     return {"status": "stopped", "e_stop": True}
@@ -41,10 +45,14 @@ async def e_stop_resume():
         "data": {"e_stopped": False}
     })
     
-    # 3. 프론트엔드 시스템 로그로 알림 전송
+    # 3. 프론트엔드 시스템 로그로 알림 전송 및 e_stop 이벤트 브로드캐스트
     await jetson_bridge.broadcast_to_fe({
         "type": "notification",
         "message": "✅ [백엔드] 긴급 정지(E-STOP)가 해제되었습니다."
+    })
+    await jetson_bridge.broadcast_to_fe({
+        "type": "e_stop",
+        "data": {"eStopped": False}
     })
     
     return {"status": "resumed", "e_stop": False}
