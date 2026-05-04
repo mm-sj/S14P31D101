@@ -2,6 +2,7 @@ import asyncio
 import json
 import math
 import time
+import os
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
@@ -46,10 +47,17 @@ class MockGenerator:
             elapsed = time.time() - self.start_time
             ts = datetime.now(timezone.utc).isoformat()
 
-            # 1. 로봇 관절 시뮬레이션 (좌/우 개별 판단)
+            # 1. 로봇 관절 시뮬레이션 (좌/우 개별 판단하되, 합쳐서 전송)
             if mock_l_arm or mock_r_arm:
                 angle = math.sin(elapsed * 2) * 30.0
-                mock_joints = {}
+                
+                # 기존 상태를 가져와서 덮어씌움 (FE의 깐깐한 요구사항 충족)
+                current_joints = current_state.get("joint_state", {})
+                mock_joints = {
+                    "left": current_joints.get("left", {"angles": [0]*6, "gripper": 0}),
+                    "right": current_joints.get("right", {"angles": [0]*6, "gripper": 0})
+                }
+                
                 if mock_l_arm:
                     mock_joints["left"] = {"angles": [angle, -10.0, 20.0, 0.0, 10.0, angle/2], "gripper": 0.5}
                 if mock_r_arm:
