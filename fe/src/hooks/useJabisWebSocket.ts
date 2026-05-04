@@ -130,7 +130,12 @@ export function useJabisWebSocket() {
           // ⚠ Jetson 이 직접 보내는 e_stop 만 도달. BE REST 호출 시엔 미브로드캐스트.
           case 'e_stop': {
             const d = msg.data as EStopData | null;
-            if (typeof d?.eStopped === 'boolean') setEStopped(d.eStopped);
+            if (typeof d?.eStopped === 'boolean') {
+              setEStopped(d.eStopped);
+              if (d.eStopped) {
+                useActionStore.getState().clearPendingActions();
+              }
+            }
             break;
           }
 

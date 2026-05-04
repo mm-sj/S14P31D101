@@ -2,6 +2,8 @@ import json
 import logging
 import time
 import asyncio
+import os
+from pathlib import Path
 from typing import List, Optional
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
@@ -53,6 +55,7 @@ class ConnectionManager:
                 logger.error(f"Error broadcasting message: {e}")
 
 manager = ConnectionManager()
+ESTOP_FILE = Path(__file__).parent.parent.parent / ".estop"
 
 async def watchdog_loop():
     """백그라운드에서 1초마다 실행되는 생명 감시견(Watchdog) 로직"""
@@ -65,8 +68,9 @@ async def watchdog_loop():
             # 1호기에게서 10초 이상 응답이 없다면 페일세이프(안전장치) 발동!
             if current_time - last_hb > 10.0:
                 logger.critical("🚨 [안전망 발동! E-STOP] 10초 타임아웃! 통신 단절 의심! 서보 모터 토크를 즉시 강제 OFF 합니다! 🚨")
-                # TODO: 추후 여기에 실제 로봇 모터 토크 차단(Hardware GPIO/Serial) 함수 삽입 
-                
+                # 파일 기반 페일세이프 발동
+                ESTOP_FILE.touch() 
+                logger.warning(f"Failsafe file created: {ESTOP_FILE}")
                 manager.last_heartbeats.pop(ws, None) # 경고창 도배 방지
                 
                 try:
@@ -165,11 +169,21 @@ async def websocket_endpoint(websocket: WebSocket):
                 elif msg_type == "e_stop":
                     reason = json_data.get("data", {}).get("reason", "Unknown voice trigger")
                     logger.critical(f"🚨 [E-STOP 수신됨] 이유: {reason} 🚨")
-                    logger.critical("🚨 서보 모터 토크 강제 OFF 트리거 작동! (TODO: 여길 ROS2 발행부로 교체) 🚨")
+                    
+                    # 파일 기반 페일세이프 발동
+                    ESTOP_FILE.touch()
+                    logger.warning(f"Failsafe file created by command: {ESTOP_FILE}")
+                    
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": "Successfully broadcasted E-STOP"}
                 elif msg_type == "e_stop_resume":
                     logger.info("E-Stop 해제 수신 → 전체 broadcast")
+                    
+                    # 파일 기반 페일세이프 해제
+                    if ESTOP_FILE.exists():
+                        ESTOP_FILE.unlink()
+                        logger.warning(f"Failsafe file removed: {ESTOP_FILE}")
+                        
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": "Successfully broadcasted e_stop_resume"}
                 elif msg_type == "perception":
@@ -180,6 +194,20 @@ async def websocket_endpoint(websocket: WebSocket):
                     # 로봇 태스크 상태(executing/complete/failed) → 모든 클라이언트에 broadcast
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": "Successfully broadcasted task_status"}
+                elif msg_type == "command":
+                    # 백엔드로부터 받은 실제 로봇 동작 명령
+                    task_id = json_data.get("data", {}).get("task_id", "unknown")
+                    action = json_data.get("data", {}).get("action", "unknown")
+                    target = json_data.get("data", {}).get("target", "unknown")
+                    
+                    logger.info(f"🦾 [Robot Command] Task: {task_id} | Action: {action} | Target: {target}")
+                    
+                    # TODO: 여기서 실제 로봇 제어 루프(ACT/LeRobot)를 실행하는 함수 호출
+                    # 예: await robot_executor.run(task_id, action, target, ...)
+                    
+                    # 명령 수신 확인을 위해 전체 broadcast (웹 대시보드 상태 갱신용)
+                    await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
+                    response = {"type": "ack", "task_id": task_id, "message": "Command received and scheduled"}
                 elif msg_type == "stt_command":
                     response = {"type": "ack", "message": "Successfully got stt_command data!"}
                 else:

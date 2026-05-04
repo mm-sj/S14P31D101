@@ -26,6 +26,11 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
+# [START] BE Integration: 추가된 라이브러리
+import os
+import httpx
+# [END] BE Integration
+
 from lcd.serial_bridge import SerialBridge
 from llm.reason import OllamaReasoner
 from mode.router import ModeRouter
@@ -92,6 +97,11 @@ class Coordinator:
             f"action={result.action} mode={result.mode} changed={result.mode_changed}"
         )
 
+        # [START] BE Integration: 판단 결과(Action)를 백엔드로 비동기 전송
+        if result.action not in ("speak_only", "unknown"):
+            asyncio.create_task(self._relay_action_to_backend(result))
+        # [END] BE Integration
+
         if result.tts_text:
             self._speak(result.tts_text)
         else:
@@ -141,6 +151,36 @@ class Coordinator:
             # LCD: TTS 종료
             if self._lcd is not None:
                 self._lcd.send_voice_event("end")
+
+    # [소연 수정 START] BE Integration: 액션 릴레이 함수 추가
+    # BE로 판단된 액션 전송
+    async def _relay_action_to_backend(self, result) -> None:
+        """판단된 액션을 백엔드 API로 전송 (비동기)"""
+        backend_host = os.getenv("BACKEND_HOST", "192.168.100.230")
+        url = f"http://{backend_host}:8000/api/robot/command"
+        
+        payload = {
+            "action": result.action,
+            "target": result.match.target or "unknown",
+            "params": {
+                "description": f"Voice command: {result.tts_text}"
+            }
+        }
+        
+        # 만약 mode_switch라면 목적지 추가
+        if result.action == "mode_switch" and result.mode:
+            payload["params"]["destination"] = result.mode
+
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.post(url, json=payload)
+                if resp.status_code == 200:
+                    logger.info(f"✅ 백엔드로 액션 전송 성공: {result.action}")
+                else:
+                    logger.error(f"❌ 백엔드 전송 실패 ({resp.status_code}): {resp.text}")
+        except Exception as e:
+            logger.error(f"❌ 백엔드 통신 오류: {e}")
+    # [소연 수정 END] BE Integration
 
     def _on_mode_change_lcd(self, old: str, new: str, source: str) -> None:
         """ModeState 변경 → LCD display_update 전달."""

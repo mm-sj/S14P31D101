@@ -38,6 +38,7 @@ interface ActionStoreState {
   removePendingAction: (taskId: string) => void;
   addLog: (entry: Omit<LogEntry, 'id' | 'timestamp'>) => void;
   clearLogs: () => void;
+  clearPendingActions: () => void;
 }
 
 /** 로그 최대 보관 개수 */
@@ -72,4 +73,5 @@ export const useActionStore = create<ActionStoreState>()((set) => ({
     }),
 
   clearLogs: () => set({ logs: [] }),
+  clearPendingActions: () => set({ pendingActions: [] }),
 }));
