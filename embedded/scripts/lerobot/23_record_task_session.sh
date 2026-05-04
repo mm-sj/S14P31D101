@@ -23,14 +23,16 @@ RECORD_SESSION_MODE_OVERRIDE="${RECORD_SESSION_MODE:-}"
 RESET_TIME_S_OVERRIDE="${RESET_TIME_S:-}"
 
 # CLI/env로 들어온 값을 보존했다가 *.env source 후 다시 덮어씌웁니다.
-# 우선순위: env > record.env/teleop.env > 스크립트 default
+# 우선순위: env > record.env > teleop.env > 스크립트 default
+# teleop.env는 하드웨어 기본값, record.env는 record profile이므로 record.env가
+# DISPLAY_DATA/ROBOT_CAMERAS 같은 record 운영값을 덮어쓸 수 있어야 합니다.
 # shellcheck disable=SC1090
 set -a
-source "$RECORD_ENV"
 if [[ -f "$TELEOP_ENV" ]]; then
   # shellcheck disable=SC1090
   source "$TELEOP_ENV"
 fi
+source "$RECORD_ENV"
 set +a
 
 [[ -n "$DATASET_REPO_ID_OVERRIDE" ]] && DATASET_REPO_ID="$DATASET_REPO_ID_OVERRIDE"
@@ -350,6 +352,29 @@ export AUX_CAMERA_ARM_SIDE
 export AUX_CAMERA_ARM_HOLD
 export AUX_CAMERA_SETUP_WAIT_S
 export AUX_CAMERA_PARK_DURATION_S
+export RECORD_CAMERA_BACKEND
+export RECORD_WITH_PREVIEW
+export DISPLAY_DATA
+export RECORD_FRONT_SERIAL
+export RECORD_FRONT_WIDTH
+export RECORD_FRONT_HEIGHT
+export RECORD_FRONT_FPS
+export RECORD_FRONT_WARMUP_S
+export RECORD_FRONT_USE_DEPTH
+export RECORD_WRIST_LEFT_DEVICE
+export RECORD_WRIST_LEFT_WIDTH
+export RECORD_WRIST_LEFT_HEIGHT
+export RECORD_WRIST_LEFT_FPS
+export RECORD_WRIST_LEFT_WARMUP_S
+export RECORD_WRIST_LEFT_FOURCC
+export RECORD_WRIST_LEFT_BACKEND
+export RECORD_WRIST_RIGHT_DEVICE
+export RECORD_WRIST_RIGHT_WIDTH
+export RECORD_WRIST_RIGHT_HEIGHT
+export RECORD_WRIST_RIGHT_FPS
+export RECORD_WRIST_RIGHT_WARMUP_S
+export RECORD_WRIST_RIGHT_FOURCC
+export RECORD_WRIST_RIGHT_BACKEND
 export START_PREVIEW="${START_PREVIEW:-false}"
 
 echo
