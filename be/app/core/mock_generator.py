@@ -81,13 +81,36 @@ class MockGenerator:
 
             # 2. 비전/자세 시뮬레이션 (탑/프론트)
             if (mock_top or mock_front) and loop_count % 4 == 0:
-                mock_perception = []
-                if mock_top: mock_perception.append({"label": "coffee_bean", "x": 0.1, "z": 0.4, "camera": "top"})
-                if mock_front: mock_perception.append({"label": "water_bottle", "x": 0.0, "z": 0.7, "camera": "front"})
+                mock_objects = []
+                if mock_top: 
+                    mock_objects.append({
+                        "object_id": "obj_001",
+                        "name": "coffee",
+                        "confidence": 0.95,
+                        "position3d": {"x": 0.1, "y": 0.0, "z": 0.4},
+                        "is_displaced": False,
+                        "bbox": [150, 120, 250, 220],
+                        "camera": "top"
+                    })
+                if mock_front: 
+                    mock_objects.append({
+                        "object_id": "obj_002",
+                        "name": "water_bottle",
+                        "confidence": 0.88,
+                        "position3d": {"x": 0.0, "y": 0.0, "z": 0.7},
+                        "is_displaced": True,
+                        "bbox": [320, 180, 420, 380],
+                        "camera": "front"
+                    })
                 
-                state_manager.update_state({"perception": mock_perception})
+                perception_payload = {
+                    "type": "perception",
+                    "timestamp": ts,
+                    "objects": mock_objects
+                }
+                state_manager.update_state({"perception": mock_objects})
                 if self.broadcast_func:
-                    await self.broadcast_func(json.dumps({"type": "perception", "timestamp": ts, "data": mock_perception}))
+                    await self.broadcast_func(json.dumps(perception_payload))
 
             await asyncio.sleep(0.05)
 
