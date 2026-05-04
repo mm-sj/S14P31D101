@@ -20,6 +20,7 @@ ARM_SIDE_OVERRIDE="${ARM_SIDE:-}"
 NUM_EPISODES_OVERRIDE="${NUM_EPISODES:-}"
 DATASET_ROOT_OVERRIDE="${DATASET_ROOT:-}"
 RECORD_SESSION_MODE_OVERRIDE="${RECORD_SESSION_MODE:-}"
+RESET_TIME_S_OVERRIDE="${RESET_TIME_S:-}"
 
 # CLI/env로 들어온 값을 보존했다가 *.env source 후 다시 덮어씌웁니다.
 # 우선순위: env > record.env/teleop.env > 스크립트 default
@@ -38,6 +39,7 @@ set +a
 [[ -n "$NUM_EPISODES_OVERRIDE" ]] && NUM_EPISODES="$NUM_EPISODES_OVERRIDE"
 [[ -n "$DATASET_ROOT_OVERRIDE" ]] && DATASET_ROOT="$DATASET_ROOT_OVERRIDE"
 [[ -n "$RECORD_SESSION_MODE_OVERRIDE" ]] && RECORD_SESSION_MODE="$RECORD_SESSION_MODE_OVERRIDE"
+[[ -n "$RESET_TIME_S_OVERRIDE" ]] && RESET_TIME_S="$RESET_TIME_S_OVERRIDE"
 
 prompt_default() {
   local prompt="$1"
@@ -137,6 +139,8 @@ local keys=(
     SESSION_ZONE
     OBJECT_START_PATTERN
     NUM_EPISODES
+    RECORD_SESSION_MODE
+    RESET_TIME_S
   )
 
   tmp="${file}.$$"
@@ -196,6 +200,10 @@ append_session_note() {
     printf -- '- object_start_pattern: `%s`\n' "$OBJECT_START_PATTERN"
     printf -- '- requested_episodes: %s\n' "$NUM_EPISODES"
     printf -- '- record_mode: `%s`\n' "${RECORD_SESSION_MODE:-loop}"
+    printf -- '- reset_time_s: %s\n' "${RESET_TIME_S:-unknown}"
+    printf -- '- auto_rest_moves: %s\n' "${AUTO_REST_MOVES:-unknown}"
+    printf -- '- rest_max_following_error_deg: %s\n' "${REST_MAX_FOLLOWING_ERROR_DEG:-unknown}"
+    printf -- '- aux_camera_arm_hold: %s\n' "${AUX_CAMERA_ARM_HOLD:-unknown}"
     printf -- '- resume: %s\n' "${RESUME:-false}"
     printf -- '- calibration_dir: `%s`\n' "${HF_LEROBOT_CALIBRATION:-$ROOT_DIR/calibration/lerobot/shared}"
     printf -- '- follower_rest_pose: `config/lerobot/follower_%s_rest_pose.json`\n' "$ARM_SIDE"
@@ -260,7 +268,7 @@ if ! [[ "$NUM_EPISODES" =~ ^[0-9]+$ ]] || (( NUM_EPISODES < 1 )); then
   exit 2
 fi
 
-RECORD_SESSION_MODE="$(prompt_choice "record mode" "${RECORD_SESSION_MODE:-loop}" loop batch)"
+RECORD_SESSION_MODE="$(prompt_choice "record mode" "${RECORD_SESSION_MODE:-batch}" batch loop)"
 case "$RECORD_SESSION_MODE" in
   loop|batch) ;;
   *)
@@ -268,6 +276,19 @@ case "$RECORD_SESSION_MODE" in
     exit 2
     ;;
 esac
+
+if [[ "$RECORD_SESSION_MODE" == "batch" ]]; then
+  RESET_TIME_S="$(prompt_choice "episode 사이 정비 시간(기록 안 함, 초)" "${RESET_TIME_S:-5}" 3 5 8 12 custom)"
+else
+  RESET_TIME_S="$(prompt_choice "episode 사이 정비 시간(초)" "${RESET_TIME_S:-8}" 5 8 12 custom)"
+fi
+if [[ "$RESET_TIME_S" == "custom" ]]; then
+  RESET_TIME_S="$(prompt_default "custom 정비 시간(초)" "5")"
+fi
+if ! [[ "$RESET_TIME_S" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+  echo "[error] RESET_TIME_S는 숫자여야 합니다: $RESET_TIME_S"
+  exit 2
+fi
 
 OBJECT_START_PATTERN="$(prompt_choice "object start pattern" "${OBJECT_START_PATTERN:-5_grid}" 5_grid safe_random extended_random mixed custom)"
 if [[ "$OBJECT_START_PATTERN" == "custom" ]]; then
@@ -314,6 +335,15 @@ export SESSION_NAME
 export SESSION_NOTES
 export RESUME
 export RECORD_SESSION_MODE
+export RESET_TIME_S
+export AUTO_REST_MOVES
+export REST_MAX_START_DELTA_DEG
+export REST_MAX_FOLLOWING_ERROR_DEG
+export AUX_CAMERA_ARM_ENABLE
+export AUX_CAMERA_ARM_SIDE
+export AUX_CAMERA_ARM_HOLD
+export AUX_CAMERA_SETUP_WAIT_S
+export AUX_CAMERA_PARK_DURATION_S
 export START_PREVIEW="${START_PREVIEW:-true}"
 
 echo
@@ -326,7 +356,10 @@ echo "arm_side      : $ARM_SIDE"
 echo "zone          : $SESSION_ZONE"
 echo "episodes      : $NUM_EPISODES"
 echo "record mode   : $RECORD_SESSION_MODE"
+echo "reset window  : ${RESET_TIME_S}s"
 echo "aux camera arm: ${AUX_CAMERA_ARM_ENABLE:-false} (${AUX_CAMERA_ARM_SIDE:-opposite})"
+echo "aux hold      : ${AUX_CAMERA_ARM_HOLD:-unknown}"
+echo "rest safety   : follow_error<=${REST_MAX_FOLLOWING_ERROR_DEG:-unknown}deg"
 echo "start pattern : $OBJECT_START_PATTERN"
 echo "session name  : $SESSION_NAME"
 echo "resume        : $RESUME"

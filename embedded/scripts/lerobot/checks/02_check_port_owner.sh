@@ -50,7 +50,8 @@ show_owner() {
 
   echo "[$device]"
   if command -v lsof >/dev/null 2>&1; then
-    lsof "$device" || true
+    # -w: 다른 사용자의 FUSE FS(xdg-document-portal 등) stat 실패 경고 억제.
+    lsof -w "$device" || true
   elif command -v fuser >/dev/null 2>&1; then
     fuser -v "$device" || true
   else

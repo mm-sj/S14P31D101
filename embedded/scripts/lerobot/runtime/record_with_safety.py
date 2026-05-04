@@ -2,10 +2,441 @@
 
 from __future__ import annotations
 
+import os
+import time
+from contextlib import nullcontext
+from numbers import Number
+
+import torch
+
 from gripper_safety import apply_gripper_safety_patch
-from lerobot.scripts.lerobot_record import main
+from lerobot.datasets.lerobot_dataset import LeRobotDataset
+from lerobot.robots.so_follower.so_follower import SOFollower
+from lerobot.scripts import lerobot_record
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() not in {"0", "false", "no", "n", "off", ""}
+
+
+def apply_keep_torque_on_disconnect_patch() -> None:
+    """Prevent torque from being disabled when the robot disconnects.
+
+    By default, LeRobot's SOFollower.disconnect() calls
+    bus.disconnect(disable_torque=True), which causes the arm to drop
+    suddenly.  This patch overrides the config so that torque remains
+    enabled on disconnect, keeping the arm safely in place.
+
+    Controlled by SO101_KEEP_TORQUE_ON_DISCONNECT (default: true).
+    """
+    if not _env_flag("SO101_KEEP_TORQUE_ON_DISCONNECT", True):
+        return
+
+    original_connect = SOFollower.connect
+
+    def patched_connect(self, calibrate: bool = True):
+        # Set BEFORE connect so it's effective even if connect() crashes
+        self.config.disable_torque_on_disconnect = False
+        original_connect(self, calibrate=calibrate)
+
+    SOFollower.connect = patched_connect
+
+
+def apply_goal_sync_on_enable_torque_patch() -> None:
+    """Sync Goal_Position = Present_Position before enabling torque.
+
+    When torque is re-enabled (e.g. after configure()), the motor snaps to
+    its last Goal_Position which may differ from the current position,
+    causing the arm to jerk violently ("벌떡").  This patch reads the
+    current position and writes it as Goal before enabling torque.
+    """
+    from lerobot.motors.feetech import FeetechMotorsBus
+
+    original_enable = FeetechMotorsBus.enable_torque
+
+    def patched_enable_torque(self, motors=None, num_retry=0):
+        try:
+            motor_list = self._get_motors_list(motors)
+            present = self.sync_read("Present_Position", motor_list, normalize=False)
+            self.sync_write("Goal_Position", present, normalize=False)
+        except Exception:
+            pass  # best effort
+        return original_enable(self, motors, num_retry=num_retry)
+
+    FeetechMotorsBus.enable_torque = patched_enable_torque
+
+
+def apply_act_queue_fastpath_patch() -> None:
+    """Skip image preprocessing while ACT still has queued actions.
+
+    LeRobot's generic predict_action path prepares camera observations before
+    calling policy.select_action(). ACT only needs a new observation when its
+    action queue is empty, so the default path wastes a full 3-camera image
+    preprocessing pass for the other n_action_steps - 1 control ticks.
+    """
+
+    if not _env_flag("LEROBOT_ACT_QUEUE_FASTPATH", True):
+        return
+
+    original_predict_action = lerobot_record.predict_action
+
+    def patched_predict_action(
+        observation,
+        policy,
+        device,
+        preprocessor,
+        postprocessor,
+        use_amp,
+        task=None,
+        robot_type=None,
+    ):
+        start_t = time.perf_counter()
+        config = getattr(policy, "config", None)
+        action_queue = getattr(policy, "_action_queue", None)
+        temporal_ensemble_coeff = getattr(config, "temporal_ensemble_coeff", None)
+        is_act_queue_policy = (
+            getattr(config, "type", None) == "act"
+            and action_queue is not None
+            and getattr(config, "n_action_steps", 1) > 1
+        )
+        if is_act_queue_policy and len(action_queue) > 0 and temporal_ensemble_coeff is None:
+            with (
+                torch.inference_mode(),
+                torch.autocast(device_type=device.type) if device.type == "cuda" and use_amp else nullcontext(),
+            ):
+                action = policy.select_action({})
+                action = postprocessor(action)
+            _timing_log("predict_action.queue", start_t)
+            return action
+
+        result = original_predict_action(
+            observation=observation,
+            policy=policy,
+            device=device,
+            preprocessor=preprocessor,
+            postprocessor=postprocessor,
+            use_amp=use_amp,
+            task=task,
+            robot_type=robot_type,
+        )
+        _timing_log("predict_action.full", start_t)
+        return result
+
+    lerobot_record.predict_action = patched_predict_action
+
+
+_TIMING_COUNTERS: dict[str, int] = {}
+_ACTION_LOG_COUNTER = 0
+_MOTOR_ORDER = (
+    "shoulder_pan",
+    "shoulder_lift",
+    "elbow_flex",
+    "wrist_flex",
+    "wrist_roll",
+    "gripper",
+)
+_MOTOR_SHORT = {
+    "shoulder_pan": "sp",
+    "shoulder_lift": "sl",
+    "elbow_flex": "ef",
+    "wrist_flex": "wf",
+    "wrist_roll": "wr",
+    "gripper": "gr",
+}
+
+
+def _timing_enabled() -> bool:
+    return _env_flag("LEROBOT_RECORD_TIMING", False)
+
+
+def _timing_log(name: str, start_t: float) -> None:
+    if not _timing_enabled():
+        return
+    dt_ms = (time.perf_counter() - start_t) * 1000
+    every = int(os.environ.get("LEROBOT_RECORD_TIMING_EVERY", "10"))
+    threshold_ms = float(os.environ.get("LEROBOT_RECORD_TIMING_THRESHOLD_MS", "20"))
+    count = _TIMING_COUNTERS.get(name, 0) + 1
+    _TIMING_COUNTERS[name] = count
+    if count == 1 or count % every == 0 or dt_ms >= threshold_ms:
+        print(f"[timing] {name}: {dt_ms:.1f}ms", flush=True)
+
+
+def apply_record_timing_patch() -> None:
+    if not _timing_enabled() and not _env_flag("LEROBOT_ACTION_LOG", False):
+        return
+
+    original_get_observation = SOFollower.get_observation
+    original_send_action = SOFollower.send_action
+    original_add_frame = LeRobotDataset.add_frame
+
+    def timed_get_observation(self):
+        start_t = time.perf_counter()
+        result = original_get_observation(self)
+        _timing_log("robot.get_observation", start_t)
+        return result
+
+    def timed_send_action(self, action):
+        start_t = time.perf_counter()
+        present_pos = _present_positions_for_action(self, action)
+        motor_status = _motor_status_for_action_log(self)
+        result = original_send_action(self, action)
+        _action_log(action, present_pos, result, motor_status)
+        _timing_log("robot.send_action", start_t)
+        return result
+
+    def timed_add_frame(self, frame):
+        start_t = time.perf_counter()
+        result = original_add_frame(self, frame)
+        _timing_log("dataset.add_frame", start_t)
+        return result
+
+    SOFollower.get_observation = timed_get_observation
+    SOFollower.send_action = timed_send_action
+    LeRobotDataset.add_frame = timed_add_frame
+
+
+def _flatten_numbers(value) -> list[float]:
+    if isinstance(value, torch.Tensor):
+        return value.detach().float().cpu().reshape(-1).tolist()
+    if isinstance(value, Number):
+        return [float(value)]
+    if isinstance(value, dict):
+        out: list[float] = []
+        for item in value.values():
+            out.extend(_flatten_numbers(item))
+        return out
+    if isinstance(value, (list, tuple)):
+        out: list[float] = []
+        for item in value:
+            out.extend(_flatten_numbers(item))
+        return out
+    return []
+
+
+def _scalar_float(value) -> float | None:
+    if isinstance(value, torch.Tensor):
+        flat = value.detach().float().cpu().reshape(-1)
+        if flat.numel() != 1:
+            return None
+        return float(flat.item())
+    if isinstance(value, Number):
+        return float(value)
+    return None
+
+
+def _action_items(action) -> list[tuple[str, float]]:
+    if isinstance(action, dict):
+        items = []
+        for key, value in action.items():
+            scalar = _scalar_float(value)
+            if scalar is not None:
+                items.append((str(key), scalar))
+        return items
+    return [(f"action[{idx}]", value) for idx, value in enumerate(_flatten_numbers(action))]
+
+
+def _present_positions_for_action(robot, action) -> dict[str, float]:
+    if not _env_flag("LEROBOT_ACTION_LOG", False):
+        return {}
+    if not isinstance(action, dict):
+        return {}
+    try:
+        wanted = {key.removesuffix(".pos") for key in action if str(key).endswith(".pos")}
+        present = robot.bus.sync_read("Present_Position")
+        return {
+            f"{motor}.pos": float(value)
+            for motor, value in present.items()
+            if motor in wanted
+        }
+    except Exception as exc:
+        print(f"[action][warn] failed to read present position for diff: {type(exc).__name__}: {exc}", flush=True)
+        return {}
+
+
+def _motor_status_for_action_log(robot) -> dict[str, dict[str, float | str]]:
+    if not _env_flag("LEROBOT_ACTION_LOG", False):
+        return {}
+    try:
+        motors = [motor for motor in _MOTOR_ORDER if motor in robot.bus.motors]
+        loads = robot.bus.sync_read("Present_Load", motors, normalize=False, num_retry=1)
+        temps = robot.bus.sync_read("Present_Temperature", motors, normalize=False, num_retry=1)
+    except Exception as exc:
+        print(f"[motor][warn] failed to read load/temp: {type(exc).__name__}: {exc}", flush=True)
+        return {}
+
+    status: dict[str, dict[str, float | str]] = {}
+    for motor in motors:
+        raw_load = int(loads[motor])
+        direction = "-" if raw_load < 0 else "+"
+        status[motor] = {
+            "load_pct": abs(raw_load) / 10.0,
+            "load_dir": direction,
+            "temperature_c": float(temps[motor]),
+        }
+    return status
+
+
+def _fmt_list(values: list[float], limit: int = 12) -> str:
+    shown = ", ".join(f"{v:.2f}" for v in values[:limit])
+    if len(values) > limit:
+        shown += ", ..."
+    return f"[{shown}]"
+
+
+def _fmt_raw_motor_status(motor_status: dict[str, dict[str, float | str]]) -> tuple[str, str]:
+    load_parts = []
+    temp_parts = []
+    for motor in _MOTOR_ORDER:
+        status = motor_status.get(motor)
+        if not status:
+            continue
+        load_parts.append(f"{motor}={status['load_pct']:.1f}%{status['load_dir']}")
+        temp_parts.append(f"{motor}={status['temperature_c']:.0f}C")
+    return ",".join(load_parts), ",".join(temp_parts)
+
+
+def _max_motor_load_temp(motor_status: dict[str, dict[str, float | str]]) -> tuple[float | None, float | None]:
+    if not motor_status:
+        return None, None
+    load_max = max(float(status["load_pct"]) for status in motor_status.values())
+    temp_max = max(float(status["temperature_c"]) for status in motor_status.values())
+    return load_max, temp_max
+
+
+def _append_raw_action_log(
+    step: int,
+    values: list[float],
+    present_values: list[float],
+    deltas: list[float],
+    sent_values: list[float],
+    clamp_delta: list[float],
+    motor_status: dict[str, dict[str, float | str]],
+) -> None:
+    raw_path = os.environ.get("LEROBOT_ACTION_RAW_LOG_FILE", "").strip()
+    if not raw_path:
+        return
+
+    loads, temps = _fmt_raw_motor_status(motor_status)
+    line = (
+        f"step={step} "
+        f"target={_fmt_list(values, limit=999)} "
+        f"present={_fmt_list(present_values, limit=999)} "
+        f"delta={_fmt_list(deltas, limit=999)} "
+        f"sent={_fmt_list(sent_values, limit=999)} "
+        f"clamp={_fmt_list(clamp_delta, limit=999)} "
+        f"load={loads} "
+        f"temp={temps}\n"
+    )
+    try:
+        with open(raw_path, "a", encoding="utf-8") as file:
+            file.write(line)
+    except Exception as exc:
+        print(f"[action][warn] failed to write raw action log: {type(exc).__name__}: {exc}", flush=True)
+
+
+def _print_snapshot(
+    step: int,
+    delta_by_motor: dict[str, float],
+    clamp_by_motor: dict[str, float],
+    motor_status: dict[str, dict[str, float | str]],
+) -> None:
+    print(f"[snap @ s={step}]", flush=True)
+    print("       delta   clamp", flush=True)
+    for motor in _MOTOR_ORDER:
+        name = _MOTOR_SHORT.get(motor, motor)
+        delta = delta_by_motor.get(motor)
+        clamp = clamp_by_motor.get(motor)
+        delta_text = f"{delta:+.2f}" if delta is not None else "--"
+        clamp_text = f"{clamp:+.2f}" if clamp is not None else "--"
+        print(f"  {name:>2} {delta_text:>7} {clamp_text:>7}", flush=True)
+
+
+def _action_log(
+    action,
+    present_pos: dict[str, float] | None = None,
+    sent_action=None,
+    motor_status: dict[str, dict[str, float | str]] | None = None,
+) -> None:
+    if not _env_flag("LEROBOT_ACTION_LOG", False):
+        return
+
+    global _ACTION_LOG_COUNTER
+    _ACTION_LOG_COUNTER += 1
+    values = _flatten_numbers(action)
+    if not values:
+        print(f"[action] step={_ACTION_LOG_COUNTER} type={type(action).__name__} values=(unprintable)", flush=True)
+        return
+
+    present_pos = present_pos or {}
+    action_items = _action_items(action)
+    present_values: list[float] = []
+    deltas: list[float] = []
+    delta_by_motor: dict[str, float] = {}
+    if present_pos and action_items:
+        for key, target in action_items:
+            present = present_pos.get(key)
+            if present is None:
+                continue
+            present_values.append(present)
+            delta = target - present
+            deltas.append(delta)
+            if key.endswith(".pos"):
+                delta_by_motor[key.removesuffix(".pos")] = delta
+    max_abs_delta = max((abs(value) for value in deltas), default=0.0)
+
+    sent_values: list[float] = []
+    clamp_delta: list[float] = []
+    clamp_by_motor: dict[str, float] = {}
+    if sent_action is not None:
+        sent_values = _flatten_numbers(sent_action)
+        if sent_values:
+            if len(sent_values) == len(values):
+                clamp_delta = [sent - target for sent, target in zip(sent_values, values)]
+                sent_items = _action_items(sent_action)
+                if len(sent_items) == len(action_items):
+                    for (key, _target), (_sent_key, _sent), clamp in zip(action_items, sent_items, clamp_delta):
+                        if key.endswith(".pos"):
+                            clamp_by_motor[key.removesuffix(".pos")] = clamp
+    max_abs_clamp = max((abs(value) for value in clamp_delta), default=0.0)
+
+    motor_status = motor_status or {}
+    _append_raw_action_log(
+        _ACTION_LOG_COUNTER,
+        values,
+        present_values,
+        deltas,
+        sent_values,
+        clamp_delta,
+        motor_status,
+    )
+
+    every = int(os.environ.get("LEROBOT_ACTION_LOG_EVERY", "10"))
+    snapshot_every = int(os.environ.get("LEROBOT_ACTION_LOG_SNAPSHOT_EVERY", "30"))
+    should_heartbeat = _ACTION_LOG_COUNTER == 1 or (every > 0 and _ACTION_LOG_COUNTER % every == 0)
+    should_snapshot = snapshot_every > 0 and (
+        _ACTION_LOG_COUNTER == 1 or _ACTION_LOG_COUNTER % snapshot_every == 0
+    )
+
+    if should_heartbeat:
+        parts = [
+            "[rt]",
+            f"s={_ACTION_LOG_COUNTER}",
+            f"dmax={max_abs_delta:.2f}",
+            f"clamp={max_abs_clamp:.2f}",
+        ]
+        print(" ".join(parts), flush=True)
+
+    if should_snapshot:
+        _print_snapshot(_ACTION_LOG_COUNTER, delta_by_motor, clamp_by_motor, motor_status)
 
 
 if __name__ == "__main__":
+    apply_keep_torque_on_disconnect_patch()
+    apply_goal_sync_on_enable_torque_patch()
     apply_gripper_safety_patch()
-    main()
+    apply_act_queue_fastpath_patch()
+    apply_record_timing_patch()
+    lerobot_record.main()

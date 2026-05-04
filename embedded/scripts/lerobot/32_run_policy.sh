@@ -4,13 +4,149 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ROBOT_ENV="$ROOT_DIR/config/lerobot/robot.env"
-EVAL_ENV="$ROOT_DIR/config/lerobot/eval.env"
+EVAL_ENV="${EVAL_ENV:-}"
 LEADER_REST_POSE="$ROOT_DIR/config/lerobot/leader_rest_pose.json"
 FOLLOWER_REST_POSE="$ROOT_DIR/config/lerobot/follower_rest_pose.json"
 DEFAULT_CALIBRATION_DIR="$ROOT_DIR/calibration/lerobot/shared"
 SELECTED_SIDE=""
 
 cd "$ROOT_DIR"
+
+# === Profile selection helpers ===
+list_eval_profiles() {
+  local f
+  for f in "$ROOT_DIR/config/lerobot"/eval*.env; do
+    [[ -f "$f" ]] || continue
+    printf '%s\n' "$f"
+  done
+}
+
+profile_description() {
+  local file="$1"
+  grep -m1 -E '^# ' "$file" 2>/dev/null | sed 's/^# //'
+}
+
+resolve_profile_arg() {
+  local arg="$1"
+  local candidate
+  for candidate in \
+    "$arg" \
+    "$ROOT_DIR/$arg" \
+    "$ROOT_DIR/config/lerobot/eval_${arg}.env" \
+    "$ROOT_DIR/config/lerobot/eval${arg}.env"; do
+    if [[ -f "$candidate" ]]; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+interactive_pick_profile() {
+  local -a profiles=()
+  mapfile -t profiles < <(list_eval_profiles)
+  if [[ "${#profiles[@]}" -eq 0 ]]; then
+    echo "[error] config/lerobot/ 에 eval*.env 파일이 없습니다." >&2
+    return 2
+  fi
+
+  echo "사용 가능한 policy profile:" >&2
+  local i name desc
+  for ((i=0; i<${#profiles[@]}; i++)); do
+    name="$(basename "${profiles[$i]}")"
+    desc="$(profile_description "${profiles[$i]}")"
+    if [[ -n "$desc" ]]; then
+      printf '  %d) %-28s  %s\n' "$((i+1))" "$name" "$desc" >&2
+    else
+      printf '  %d) %s\n' "$((i+1))" "$name" >&2
+    fi
+  done
+
+  local choice
+  if ! read -r -p "선택 [1-${#profiles[@]}] (기본 1): " choice; then
+    echo >&2
+    echo "[abort] profile 선택을 취소했습니다." >&2
+    return 130
+  fi
+  choice="${choice:-1}"
+  if ! [[ "$choice" =~ ^[0-9]+$ ]] || (( choice < 1 || choice > ${#profiles[@]} )); then
+    echo "[error] 잘못된 선택: $choice" >&2
+    return 2
+  fi
+  printf '%s' "${profiles[$((choice-1))]}"
+}
+
+print_usage() {
+  cat <<EOF
+사용법:
+  $(basename "$0") [PROFILE]
+  $(basename "$0") --list
+  EVAL_ENV=config/lerobot/<file>.env $(basename "$0")
+
+PROFILE:
+  eval 설정 파일의 단축명 또는 경로.
+  단축명은 config/lerobot/eval_<PROFILE>.env 로 매핑됩니다.
+  예) keys_left  -> config/lerobot/eval_keys_left.env
+       buds_left -> config/lerobot/eval_buds_left.env
+
+옵션:
+  -l, --list   사용 가능한 profile 파일 목록 출력 후 종료
+  -h, --help   이 도움말 출력 후 종료
+
+PROFILE 도 EVAL_ENV 도 없으면 인터랙티브 메뉴가 열립니다.
+EOF
+}
+
+# === Argument parsing ===
+PROFILE_ARG=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -l|--list)
+      list_eval_profiles
+      exit 0
+      ;;
+    -h|--help)
+      print_usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      echo "[error] 알 수 없는 옵션: $1" >&2
+      print_usage >&2
+      exit 2
+      ;;
+    *)
+      if [[ -n "$PROFILE_ARG" ]]; then
+        echo "[error] PROFILE 인자는 하나만 지정할 수 있습니다: '$PROFILE_ARG' vs '$1'" >&2
+        exit 2
+      fi
+      PROFILE_ARG="$1"
+      shift
+      ;;
+  esac
+done
+
+# === Resolve EVAL_ENV ===
+# 우선순위: 1) PROFILE 인자  2) EVAL_ENV 환경변수  3) 인터랙티브 메뉴(TTY)  4) 기본 eval.env
+if [[ -n "$PROFILE_ARG" ]]; then
+  if ! EVAL_ENV="$(resolve_profile_arg "$PROFILE_ARG")"; then
+    echo "[error] '$PROFILE_ARG' 에 해당하는 eval env 파일을 찾을 수 없습니다." >&2
+    echo "        $(basename "$0") --list 로 사용 가능한 profile 을 확인하세요." >&2
+    exit 2
+  fi
+elif [[ -z "$EVAL_ENV" ]]; then
+  if [[ -t 0 ]]; then
+    EVAL_ENV="$(interactive_pick_profile)" || exit $?
+    [[ -n "$EVAL_ENV" ]] || exit 2
+  else
+    EVAL_ENV="$ROOT_DIR/config/lerobot/eval.env"
+  fi
+fi
+export EVAL_ENV
+echo "[eval] EVAL_ENV=$EVAL_ENV"
 
 if ! command -v uv >/dev/null 2>&1; then
   echo "uv command not found."
@@ -28,6 +164,8 @@ fi
 if [[ ! -f "$EVAL_ENV" ]]; then
   echo "eval 설정 파일이 없습니다: $EVAL_ENV"
   echo "  cp config/lerobot/eval.env.example config/lerobot/eval.env"
+  echo "  또는: ./scripts/lerobot/32_run_policy.sh keys_left"
+  echo "  목록: ./scripts/lerobot/32_run_policy.sh --list"
   exit 1
 fi
 
@@ -76,6 +214,11 @@ COMMAND_OVERRIDE_NAMES=(
   AUX_CAMERA_ARM_SIDE
   AUX_CAMERA_ARM_HOLD
   AUX_CAMERA_SETUP_WAIT_S
+  EVAL_LOG_DIR
+  EVAL_DEBUG_TIMING
+  EVAL_DEBUG_ACTIONS
+  EVAL_ACTION_LOG_EVERY
+  EVAL_ACTION_LOG_SNAPSHOT_EVERY
 )
 declare -A COMMAND_OVERRIDES=()
 for name in "${COMMAND_OVERRIDE_NAMES[@]}"; do
@@ -193,6 +336,40 @@ select_robot_cameras() {
   export EVAL_CAMERA_BACKEND ROBOT_CAMERAS MANAGE_ZMQ_RELAYS
 }
 select_robot_cameras
+
+validate_direct_camera_devices() {
+  if [[ "${EVAL_CAMERA_BACKEND:-direct}" != "direct" ]]; then
+    return 0
+  fi
+
+  local ok=true
+  local label device
+  for label in wrist_left wrist_right; do
+    case "$label" in
+      wrist_left) device="${EVAL_WRIST_LEFT_DEVICE:-}" ;;
+      wrist_right) device="${EVAL_WRIST_RIGHT_DEVICE:-}" ;;
+    esac
+    if [[ -z "$device" ]]; then
+      echo "[camera][error] ${label} device가 비어 있습니다." >&2
+      ok=false
+      continue
+    fi
+    if [[ ! -e "$device" ]]; then
+      echo "[camera][error] ${label} device가 존재하지 않습니다: $device" >&2
+      ok=false
+      continue
+    fi
+    echo "[camera] ${label}: $device -> $(readlink -f "$device" 2>/dev/null || printf '%s' "$device")"
+  done
+
+  if [[ "$ok" != "true" ]]; then
+    echo "[camera][hint] 현재 사용 가능한 by-path:" >&2
+    ls -l /dev/v4l/by-path 2>/dev/null >&2 || echo "  /dev/v4l/by-path 를 찾을 수 없습니다." >&2
+    echo "[camera][hint] 카메라가 바뀌었으면 아래로 다시 식별하세요:" >&2
+    echo "  ./scripts/lerobot/diagnostics/identify_wrist_cameras.py" >&2
+    return 2
+  fi
+}
 
 # eval 전용 dataset 이름 생성 (record helper 와 분리하여 자체 prefix 사용)
 generate_eval_dataset_repo_id() {
@@ -438,13 +615,73 @@ wait_for_robot_cameras() {
   done < <(zmq_camera_keys)
 }
 
+print_policy_preflight() {
+  uv run python - "$POLICY_REPO_ID" <<'PY'
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from huggingface_hub import snapshot_download
+
+policy_path = sys.argv[1]
+print(f"[policy] repo: {policy_path}")
+cache_path = None
+
+try:
+    cache_path = Path(snapshot_download(repo_id=policy_path, repo_type="model", local_files_only=True))
+    print(f"[policy] cache: {cache_path}")
+    for name in ("config.json", "preprocessor_config.json", "model.safetensors", "model.pt"):
+        path = cache_path / name
+        if path.exists():
+            size_mb = path.stat().st_size / 1024 / 1024
+            print(f"[policy] file: {name} ({size_mb:.1f} MiB)")
+except Exception as exc:
+    print(f"[policy][warn] local cache lookup failed: {type(exc).__name__}: {exc}")
+    print("[policy][warn] LeRobot may download the model during startup if network/auth is available.")
+
+try:
+    config_path = cache_path / "config.json" if cache_path is not None else None
+    if config_path is None or not config_path.exists():
+        raise FileNotFoundError("config.json not found in local cache")
+    cfg = json.loads(config_path.read_text())
+except Exception as exc:
+    print(f"[policy][warn] raw config read failed: {type(exc).__name__}: {exc}")
+    raise SystemExit(0)
+
+print(f"[policy] type: {cfg.get('type')}")
+print(f"[policy] device: {cfg.get('device')}")
+for attr in ("chunk_size", "n_action_steps", "n_obs_steps", "temporal_ensemble_coeff"):
+    if attr in cfg:
+        print(f"[policy] {attr}: {cfg.get(attr)}")
+
+input_features = cfg.get("input_features")
+output_features = cfg.get("output_features")
+if input_features is not None:
+    print("[policy] input_features:")
+    for key, value in input_features.items():
+        print(f"  - {key}: {value}")
+if output_features is not None:
+    print("[policy] output_features:")
+    for key, value in output_features.items():
+        print(f"  - {key}: {value}")
+
+try:
+    print(f"[policy] config json keys: {sorted(cfg)[:12]}")
+except Exception:
+    pass
+PY
+}
+
 : "${EPISODE_REMINDER_INTERVAL_S:=5}"
 : "${EPISODE_WARN_AFTER_S:=20}"
 
 CMD_PID=""
 TIMER_PID=""
-LOG_DIR=""
 LOG_PIPE=""
+LOG_TMP_DIR=""
+RUN_LOG_FILE=""
 
 episode_timer() {
   local start_ts=$SECONDS
@@ -477,10 +714,10 @@ stop_timer() {
 }
 
 cleanup_logs() {
-  if [[ -n "$LOG_DIR" ]] && [[ -d "$LOG_DIR" ]]; then
-    rm -rf "$LOG_DIR"
+  if [[ -n "$LOG_TMP_DIR" ]] && [[ -d "$LOG_TMP_DIR" ]]; then
+    rm -rf "$LOG_TMP_DIR"
   fi
-  LOG_DIR=""
+  LOG_TMP_DIR=""
   LOG_PIPE=""
 }
 
@@ -521,6 +758,15 @@ trap on_exit EXIT
 trap abort_now INT TERM
 
 PUSH_TO_HUB="${PUSH_EVAL_TO_HUB:-false}"
+EVAL_LOG_DIR="${EVAL_LOG_DIR:-$ROOT_DIR/outputs/policy_eval_logs}"
+mkdir -p "$EVAL_LOG_DIR"
+RUN_LOG_FILE="$EVAL_LOG_DIR/$(date +%Y%m%d_%H%M%S)_${eval_dataset_name}.log"
+RUN_RAW_LOG_FILE="${RUN_LOG_FILE%.log}.raw.log"
+export LEROBOT_RECORD_TIMING="${EVAL_DEBUG_TIMING:-${LEROBOT_RECORD_TIMING:-false}}"
+export LEROBOT_ACTION_LOG="${EVAL_DEBUG_ACTIONS:-${LEROBOT_ACTION_LOG:-false}}"
+export LEROBOT_ACTION_LOG_EVERY="${EVAL_ACTION_LOG_EVERY:-${LEROBOT_ACTION_LOG_EVERY:-10}}"
+export LEROBOT_ACTION_LOG_SNAPSHOT_EVERY="${EVAL_ACTION_LOG_SNAPSHOT_EVERY:-${LEROBOT_ACTION_LOG_SNAPSHOT_EVERY:-30}}"
+export LEROBOT_ACTION_RAW_LOG_FILE="$RUN_RAW_LOG_FILE"
 
 BASE_CMD=(
   uv
@@ -560,7 +806,41 @@ if [[ -n "${DISPLAY_DATA:-}" ]]; then
 fi
 
 echo
+echo "=== Eval preflight ==="
+echo "[log] run log: $RUN_LOG_FILE"
+{
+  echo "# policy eval log"
+  echo "timestamp=$(date -Is)"
+  echo "eval_env=$EVAL_ENV"
+  echo "policy_repo_id=$POLICY_REPO_ID"
+  echo "robot_side=${SELECTED_SIDE:-}"
+  echo "camera_backend=$EVAL_CAMERA_BACKEND"
+  echo "eval_dataset_repo_id=$EVAL_DATASET_REPO_ID"
+  echo "fps=$FPS"
+  echo "episode_time_s=$EPISODE_TIME_S"
+  echo "debug_timing=$LEROBOT_RECORD_TIMING"
+  echo "debug_actions=$LEROBOT_ACTION_LOG"
+  echo "action_log_every=$LEROBOT_ACTION_LOG_EVERY"
+  echo "action_log_snapshot_every=$LEROBOT_ACTION_LOG_SNAPSHOT_EVERY"
+  echo "raw_action_log=$RUN_RAW_LOG_FILE"
+  echo
+} >"$RUN_LOG_FILE"
+{
+  echo "# full per-step action/motor log"
+  echo "timestamp=$(date -Is)"
+  echo "policy_repo_id=$POLICY_REPO_ID"
+  echo "eval_dataset_repo_id=$EVAL_DATASET_REPO_ID"
+  echo
+} >"$RUN_RAW_LOG_FILE"
+exec > >(tee -a "$RUN_LOG_FILE") 2>&1
+
+echo
+echo "=== Policy preflight ==="
+print_policy_preflight
+
+echo
 echo "=== Camera preflight ==="
+validate_direct_camera_devices
 setup_aux_camera_arm
 wait_for_robot_cameras
 
@@ -597,8 +877,8 @@ for ((i=1; i<=NUM_EPISODES; i++)); do
   printf ' %q' "${CMD[@]}"
   printf '\n'
   set +e
-  LOG_DIR="$(mktemp -d)"
-  LOG_PIPE="$LOG_DIR/run.pipe"
+  LOG_TMP_DIR="$(mktemp -d)"
+  LOG_PIPE="$LOG_TMP_DIR/run.pipe"
   mkfifo "$LOG_PIPE"
   "${CMD[@]}" >"$LOG_PIPE" 2>&1 &
   CMD_PID=$!
@@ -625,6 +905,7 @@ for ((i=1; i<=NUM_EPISODES; i++)); do
   set -e
   if [[ $cmd_status -ne 0 ]]; then
     echo "[warn] policy 실행 종료 코드 != 0, 루프 중단"
+    echo "[log] full log: $RUN_LOG_FILE"
     break
   fi
 
@@ -640,3 +921,4 @@ if [[ "$AUTO_REST_MOVES" == "true" ]]; then
 else
   echo "[safe] AUTO_REST_MOVES=false 이므로 종료 시 final park 를 실행하지 않습니다."
 fi
+echo "[log] full log: $RUN_LOG_FILE"

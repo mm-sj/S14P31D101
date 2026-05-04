@@ -1,81 +1,48 @@
 # 15. Hugging Face 업로드 / 다운로드 가이드
 
-이 문서는 일반 Hugging Face Hub 파일 업로드/다운로드와 LeRobot dataset/policy 업로드/다운로드를 구분합니다.
+이 문서는 LeRobot dataset과 policy를 Hugging Face Hub에 올리고 GPU 서버에서 쓰는 방법만 정리합니다.
 
-## 1. 용어
-
-Hugging Face repo는 세 종류가 있습니다.
+중요한 원칙:
 
 ```text
-dataset: 학습 데이터
+dataset 업로드: 로봇 PC에서 LeRobotDataset(...).push_to_hub()
+dataset 다운로드: GPU 서버에서 DATASET_REPO_ID를 env에 적으면 자동 캐시
+policy 업로드: 학습 env의 POLICY_PUSH_TO_HUB=true 또는 scripts/40_upload_policy.sh
+```
+
+LeRobot dataset은 일반 파일 묶음이 아닙니다. `data/`, `videos/`, `meta/`가 서로 맞아야 하고, `meta/info.json`의 LeRobot schema tag도 맞아야 합니다. 그래서 dataset은 일반 파일 업로드 방식보다 `LeRobotDataset.push_to_hub()`를 사용합니다.
+
+## 1. Repo 종류
+
+Hugging Face repo는 종류가 나뉩니다.
+
+```text
+dataset: record한 학습 데이터
 model:   학습된 policy/checkpoint
 space:   앱/데모
 ```
 
-LeRobot dataset은 일반 파일 묶음이 아니라 아래 구조를 가진 dataset repo입니다.
+우리 작업에서 자주 쓰는 이름 예시:
 
 ```text
-meta/info.json
-meta/stats.json
-meta/tasks.parquet
-data/...
-videos/...
+dataset repo: ssafy-d101/desk_clear_keys_left_v2
+policy repo:  ssafy-d101/desk_clear_keys_left_v2_act_v1
 ```
 
-LeRobot `0.4.4`는 dataset schema revision/tag로 `v3.0`을 사용합니다. 이 `v3.0`은 우리 데이터셋 버전이 아니라 LeRobot dataset 포맷 버전입니다.
+`desk_clear_keys_left_v2`는 원본 record dataset이고, `desk_clear_keys_left_v2_act_v1`는 그 dataset으로 학습한 ACT policy입니다. 둘을 같은 이름으로 섞지 않습니다.
 
-## 2. 로그인
+팔 기준도 이름에 남깁니다.
 
-로컬 `embedded` 프로젝트 환경에서는 아래를 기본으로 씁니다.
-
-```bash
-cd /home/gunho/project/em/embedded
-
-uv run huggingface-cli whoami
-uv run huggingface-cli login --token <HF_TOKEN>
+```text
+pen_v1:               오른팔 기준 기존 검증 자산
+desk_clear_*_left_*:  왼팔 기준 실제 데스크 정리 작업
 ```
 
-GPU 서버에서는 conda 환경 안에서 실행합니다.
+## 2. Dataset 업로드
 
-```bash
-cd training/lerobot_gpu
-conda activate lerobot
+record를 끝낸 뒤 로봇 PC에서 실행합니다.
 
-huggingface-cli whoami
-huggingface-cli login --token <HF_TOKEN>
-```
-
-`hf`는 newer CLI 이름이고, `huggingface-cli`는 호환되는 기존 이름입니다. 환경에 따라 둘 중 하나만 있을 수 있습니다.
-
-## 3. 일반 HF 업로드 / 다운로드
-
-일반 파일이나 폴더는 `huggingface-cli upload`로 올릴 수 있습니다.
-
-```bash
-huggingface-cli upload \
-  ssafy-d101/<repo_name> \
-  <local_path> \
-  . \
-  --repo-type=dataset \
-  --private
-```
-
-다운로드는 아래처럼 합니다.
-
-```bash
-huggingface-cli download \
-  ssafy-d101/<repo_name> \
-  --repo-type=dataset \
-  --local-dir <local_dir>
-```
-
-단, LeRobot dataset은 일반 업로드보다 다음 섹션의 `push_to_hub()`를 우선합니다.
-
-## 4. LeRobot Dataset 업로드
-
-권장 방식은 LeRobot의 `push_to_hub()`입니다. 이 경로는 파일 업로드뿐 아니라 LeRobot dataset schema tag(`v3.0`)도 함께 만듭니다.
-
-예: keys dataset 업로드
+예: keys v2 dataset 업로드
 
 ```bash
 cd /home/gunho/project/em/embedded
@@ -83,139 +50,319 @@ cd /home/gunho/project/em/embedded
 uv run python - <<'PY'
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
-repo_id = "ssafy-d101/desk_clear_keys_left_v1"
-root = "/home/gunho/.cache/huggingface/lerobot/ssafy-d101/desk_clear_keys_left_v1"
+repo_id = "ssafy-d101/desk_clear_keys_left_v2"
+root = "/home/gunho/.cache/huggingface/lerobot/ssafy-d101/desk_clear_keys_left_v2"
 
 ds = LeRobotDataset(repo_id=repo_id, root=root)
 ds.push_to_hub(private=True)
-print("uploaded with LeRobot push_to_hub")
+print("uploaded with LeRobot push_to_hub:", repo_id)
 PY
 ```
 
-업로드가 자주 끊기거나 데이터가 크면:
+예: keys v3 dataset 업로드
 
 ```bash
+cd /home/gunho/project/em/embedded
+
 uv run python - <<'PY'
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
-repo_id = "ssafy-d101/desk_clear_keys_left_v1"
-root = "/home/gunho/.cache/huggingface/lerobot/ssafy-d101/desk_clear_keys_left_v1"
+repo_id = "ssafy-d101/desk_clear_keys_left_v3"
+root = "/home/gunho/.cache/huggingface/lerobot/ssafy-d101/desk_clear_keys_left_v3"
+
+ds = LeRobotDataset(repo_id=repo_id, root=root)
+ds.push_to_hub(private=True)
+print("uploaded with LeRobot push_to_hub:", repo_id)
+PY
+```
+
+업로드가 중간에 자주 끊기면 `upload_large_folder=True`를 붙입니다.
+
+```bash
+cd /home/gunho/project/em/embedded
+
+uv run python - <<'PY'
+from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+repo_id = "ssafy-d101/desk_clear_keys_left_v2"
+root = "/home/gunho/.cache/huggingface/lerobot/ssafy-d101/desk_clear_keys_left_v2"
 
 ds = LeRobotDataset(repo_id=repo_id, root=root)
 ds.push_to_hub(private=True, upload_large_folder=True)
-print("uploaded with LeRobot push_to_hub")
+print("uploaded with LeRobot push_to_hub:", repo_id)
 PY
 ```
 
-일반 `huggingface-cli upload`로 LeRobot dataset을 올렸다면 `v3.0` tag가 자동으로 안 붙을 수 있습니다. 그때는 아래를 한 번 실행합니다.
+주의:
 
-```bash
-uv run python - <<'PY'
-from pathlib import Path
-import json
-from huggingface_hub import HfApi
+- 방금 record한 dataset 이름과 `repo_id`, `root`의 마지막 경로가 같아야 합니다.
+- `desk_clear_keys_left_v2`를 record했는데 `desk_clear_keys_left_v1`을 push하면 v1이 다시 올라갑니다.
+- 5 episode인데 업로드 파일이 20개 넘게 보여도 정상일 수 있습니다. 예를 들어 5 episode, 카메라 3대면 `data parquet 5개 + video 15개 + meta 파일들`이 올라갑니다.
 
-repo_id = "ssafy-d101/desk_clear_keys_left_v1"
-root = Path.home() / ".cache/huggingface/lerobot" / repo_id
-tag = json.loads((root / "meta/info.json").read_text())["codebase_version"]
+## 3. GPU 서버에서 Dataset 사용
 
-HfApi().create_tag(repo_id=repo_id, tag=tag, repo_type="dataset", exist_ok=True)
-print(f"tag {tag} ok")
-PY
+GPU 서버에서 dataset을 직접 내려받는 명령을 따로 실행하지 않습니다. `DATASET_REPO_ID`를 env 파일에 적고 `10_inspect_dataset.sh`나 `30_train.sh`를 실행하면 LeRobot/HF cache로 자동 로드됩니다.
+
+캐시 위치:
+
+```text
+~/.cache/huggingface/lerobot/ssafy-d101/desk_clear_keys_left_v2
 ```
 
-## 5. GPU 서버에서 LeRobot Dataset 받기
-
-대부분 직접 다운로드하지 않습니다. `DATASET_REPO_ID`만 env에 적으면 `lerobot-train` 또는 inspect 스크립트가 HF에서 자동으로 받습니다.
-
-예: `configs/keys_v1_smoke.env`
+GPU 서버 기본 준비:
 
 ```bash
-DATASET_REPO_ID=ssafy-d101/desk_clear_keys_left_v1
+cd /home/j-k14d101/S14P31D101/embedded/training/lerobot_gpu
+
+source setup_env.sh
+conda activate lerobot
+bash scripts/00_check_env.sh
+```
+
+`lerobot-train: command not found`가 나오면 conda env가 활성화되지 않았거나 `setup_env.sh`가 끝까지 안 된 상태입니다. 위 3줄부터 다시 확인합니다.
+
+## 4. Inspect Env 예시
+
+`10_inspect_dataset.sh`는 학습이 아닙니다. HF dataset을 열 수 있는지, camera key와 shape가 맞는지 확인합니다.
+
+예: `configs/keys_v2_inspect.env`
+
+```bash
+DATASET_REPO_ID=ssafy-d101/desk_clear_keys_left_v2
 DATASET_ROOT=
 EXPECTED_CAMERA_KEYS="front wrist_left wrist_right"
 ```
 
-검사:
+실행:
 
 ```bash
-cd training/lerobot_gpu
+cd /home/j-k14d101/S14P31D101/embedded/training/lerobot_gpu
 conda activate lerobot
 
-bash scripts/10_inspect_dataset.sh configs/keys_v1_smoke.env
+bash scripts/10_inspect_dataset.sh configs/keys_v2_inspect.env
 ```
 
-학습:
+성공하면 대략 아래처럼 camera check가 OK로 나와야 합니다.
 
-```bash
-bash scripts/30_train.sh configs/keys_v1_smoke.env
-bash scripts/30_train.sh configs/keys_v1_train.env
+```text
+[expected camera check]
+  expected: ['front', 'wrist_left', 'wrist_right']
+  actual  : ['front', 'wrist_left', 'wrist_right']
+  OK
+
+OK
 ```
 
-직접 다운로드해야 할 때만:
+## 5. Smoke Train Env 예시
+
+smoke train은 진짜 학습을 짧게 돌려서 데이터 로딩, GPU, loss 계산, checkpoint 저장이 되는지 보는 용도입니다. 좋은 모델을 만들기 위한 설정이 아닙니다.
+
+예: `configs/keys_v2_smoke.env`
 
 ```bash
-mkdir -p ~/.cache/huggingface/lerobot/ssafy-d101/desk_clear_keys_left_v1
+CUDA_VISIBLE_DEVICES_VALUE=0
 
-huggingface-cli download \
-  ssafy-d101/desk_clear_keys_left_v1 \
-  --repo-type=dataset \
-  --local-dir ~/.cache/huggingface/lerobot/ssafy-d101/desk_clear_keys_left_v1
-```
+DATASET_REPO_ID=ssafy-d101/desk_clear_keys_left_v2
+DATASET_ROOT=
+EXPECTED_CAMERA_KEYS="front wrist_left wrist_right"
 
-## 6. Policy 업로드
+POLICY_TYPE=act
+TRAIN_DEVICE=cuda
 
-학습 env에서 아래를 켜면 train 종료 시 policy를 HF model repo로 올립니다.
+TRAIN_OUTPUT_DIR=outputs/keys_v2_smoke
+TRAIN_JOB_NAME=desk_clear_keys_left_v2_act_smoke
+TRAIN_STEPS=1000
+TRAIN_BATCH_SIZE=1
+TRAIN_NUM_WORKERS=0
+TRAIN_SAVE_FREQ=500
+TRAIN_LOG_FREQ=20
+TRAIN_EVAL_FREQ=500
+TRAIN_RESUME=false
+SAVE_CHECKPOINT=true
 
-```bash
-POLICY_PUSH_TO_HUB=true
-POLICY_REPO_ID=ssafy-d101/desk_clear_keys_left_v1_act_v1
+POLICY_REPO_ID=
 POLICY_PRIVATE=true
+POLICY_PUSH_TO_HUB=false
+
+WANDB_MODE=disabled
+WANDB_PROJECT=team_em_lerobot
+WANDB_ENTITY=
+
+ACT_DIM_MODEL=512
+ACT_N_HEADS=8
+ACT_DIM_FEEDFORWARD=2048
+ACT_N_ENCODER_LAYERS=4
+ACT_N_DECODER_LAYERS=1
+ACT_CHUNK_SIZE=50
+ACT_N_ACTION_STEPS=50
+ACT_N_OBS_STEPS=1
+TRAIN_LR=0.0001
 ```
 
-수동 업로드는 GPU bundle 스크립트를 씁니다.
+실행:
 
 ```bash
-cd training/lerobot_gpu
+cd /home/j-k14d101/S14P31D101/embedded/training/lerobot_gpu
+conda activate lerobot
 
-bash scripts/40_upload_policy.sh \
-  configs/keys_v1_train.env \
-  outputs/keys_v1_train/desk_clear_keys_left_v1_act_v1
+bash scripts/30_train.sh configs/keys_v2_smoke.env
 ```
 
-## 7. 자주 나는 에러
+## 6. Full Train Env 예시
+
+smoke가 통과하면 full train을 실행합니다.
+
+예: `configs/keys_v2_train.env`
+
+```bash
+CUDA_VISIBLE_DEVICES_VALUE=0
+
+DATASET_REPO_ID=ssafy-d101/desk_clear_keys_left_v2
+DATASET_ROOT=
+EXPECTED_CAMERA_KEYS="front wrist_left wrist_right"
+
+POLICY_TYPE=act
+TRAIN_DEVICE=cuda
+
+TRAIN_OUTPUT_DIR=outputs/keys_v2_train
+TRAIN_JOB_NAME=desk_clear_keys_left_v2_act_v1
+TRAIN_STEPS=10000
+TRAIN_BATCH_SIZE=4
+TRAIN_NUM_WORKERS=8
+TRAIN_SAVE_FREQ=1000
+TRAIN_LOG_FREQ=100
+TRAIN_EVAL_FREQ=5000
+TRAIN_RESUME=false
+SAVE_CHECKPOINT=true
+
+POLICY_REPO_ID=ssafy-d101/desk_clear_keys_left_v2_act_v1
+POLICY_PRIVATE=true
+POLICY_PUSH_TO_HUB=true
+
+WANDB_MODE=disabled
+WANDB_PROJECT=team_em_lerobot
+WANDB_ENTITY=
+
+ACT_DIM_MODEL=512
+ACT_N_HEADS=8
+ACT_DIM_FEEDFORWARD=2048
+ACT_N_ENCODER_LAYERS=4
+ACT_N_DECODER_LAYERS=1
+ACT_CHUNK_SIZE=50
+ACT_N_ACTION_STEPS=50
+ACT_N_OBS_STEPS=1
+TRAIN_LR=0.0001
+```
+
+실행:
+
+```bash
+cd /home/j-k14d101/S14P31D101/embedded/training/lerobot_gpu
+conda activate lerobot
+
+bash scripts/30_train.sh configs/keys_v2_train.env
+```
+
+학습이 끊겼고 checkpoint가 남아 있으면 resume 전용 스크립트를 씁니다.
+
+```bash
+bash scripts/31_resume_train.sh configs/keys_v2_train.env
+```
+
+## 7. Policy 업로드
+
+full train env에서 아래처럼 설정하면 학습 종료 시 policy repo로 자동 push됩니다.
+
+```bash
+POLICY_REPO_ID=ssafy-d101/desk_clear_keys_left_v2_act_v1
+POLICY_PRIVATE=true
+POLICY_PUSH_TO_HUB=true
+```
+
+이미 학습은 끝났지만 자동 push를 못 했을 때만 40번을 씁니다. 40번은 dataset 업로드용이 아니라 policy 업로드용입니다.
+
+```bash
+cd /home/j-k14d101/S14P31D101/embedded/training/lerobot_gpu
+conda activate lerobot
+
+bash scripts/40_upload_policy.sh configs/keys_v2_train.env
+```
+
+기본 local path는 env의 아래 두 값을 합친 경로입니다.
+
+```text
+${TRAIN_OUTPUT_DIR}/${TRAIN_JOB_NAME}
+```
+
+다른 경로를 올려야 하면 두 번째 인자로 직접 줍니다.
+
+```bash
+bash scripts/40_upload_policy.sh \
+  configs/keys_v2_train.env \
+  outputs/keys_v2_train/desk_clear_keys_left_v2_act_v1
+```
+
+## 8. 캐시 확인과 갱신
+
+GPU 서버에서 이미 같은 `DATASET_REPO_ID`를 열어본 적이 있으면 cache가 남아 있을 수 있습니다.
+
+확인:
+
+```bash
+ls ~/.cache/huggingface/lerobot/ssafy-d101/
+ls ~/.cache/huggingface/lerobot/ssafy-d101/desk_clear_keys_left_v2/meta/
+```
+
+inspect가 계속 예전 데이터처럼 보이면 우선 repo id가 맞는지 확인합니다.
+
+```bash
+rg -n "DATASET_REPO_ID|TRAIN_OUTPUT_DIR|TRAIN_JOB_NAME|POLICY_REPO_ID" configs/keys_v2_train.env
+```
+
+정말 cache를 새로 받고 싶으면 기존 cache를 바로 지우기보다 이름을 바꿔 백업합니다.
+
+```bash
+mv ~/.cache/huggingface/lerobot/ssafy-d101/desk_clear_keys_left_v2 \
+   ~/.cache/huggingface/lerobot/ssafy-d101/desk_clear_keys_left_v2_old_$(date +%Y%m%d_%H%M%S)
+
+bash scripts/10_inspect_dataset.sh configs/keys_v2_inspect.env
+```
+
+## 9. 자주 나는 에러
 
 `RevisionNotFoundError: Your dataset must be tagged with a codebase version`
 
 ```text
-원인: HF dataset repo에 LeRobot schema tag(v3.0)가 없음
-해결: LeRobot push_to_hub()로 다시 올리거나 create_tag 실행
+원인: dataset repo가 LeRobot schema tag를 갖고 있지 않음
+해결: 로봇 PC에서 LeRobotDataset(...).push_to_hub(private=True)로 다시 업로드
 ```
 
 `FileExistsError: Output directory ... already exists and resume is False`
 
 ```text
 원인: GPU 서버의 TRAIN_OUTPUT_DIR 폴더가 이미 있음
-해결: resume 하거나 TRAIN_OUTPUT_DIR을 새 이름으로 바꿈
-주의: checkpoint 폴더를 바로 삭제하지 말 것
+해결 1: 새 실험이면 TRAIN_OUTPUT_DIR/ TRAIN_JOB_NAME을 새 이름으로 변경
+해결 2: 이어서 학습이면 scripts/31_resume_train.sh 사용
+주의: checkpoint가 필요한 폴더를 바로 삭제하지 말 것
 ```
 
-`Failed to spawn: hf`
+`lerobot-train: command not found`
 
 ```text
-원인: 현재 환경에 hf CLI가 없음
-해결: huggingface-cli를 쓰거나, embedded 폴더에서 uv run huggingface-cli 사용
+원인: conda env가 활성화되지 않았거나 setup_env.sh가 끝까지 안 됨
+해결: source setup_env.sh, conda activate lerobot, bash scripts/00_check_env.sh 순서로 확인
 ```
 
-## 8. 권장 순서
+## 10. 권장 순서
 
 로컬 record 이후:
 
 ```text
-1. ./scripts/lerobot/22_inspect_dataset.sh
-2. LeRobotDataset(...).push_to_hub(private=True)
-3. GPU 서버에서 scripts/10_inspect_dataset.sh
-4. smoke train
-5. full train
+1. 로봇 PC에서 dataset review/inspect
+2. 로봇 PC에서 LeRobotDataset(...).push_to_hub(private=True)
+3. GPU 서버에서 scripts/10_inspect_dataset.sh <inspect-env>
+4. GPU 서버에서 scripts/30_train.sh <smoke-env>
+5. GPU 서버에서 scripts/30_train.sh <train-env>
+6. 학습 종료 후 policy repo 확인
+7. 로봇 PC에서 eval env를 policy repo id에 맞춰 실행
 ```
-

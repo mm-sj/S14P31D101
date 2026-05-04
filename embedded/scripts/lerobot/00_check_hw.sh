@@ -436,8 +436,9 @@ run_release_torque() {
   echo "==============================="
   echo "  마무리: 전체 토크 해제"
   echo "==============================="
-  read -r -p "체크 종료 전에 모든 arm 토크를 해제할까요? [Y/n]: " release_answer
-  if [[ "$release_answer" == "n" || "$release_answer" == "N" ]]; then
+  echo "[info] 서보 모터는 위치 유지에 에너지를 거의 쓰지 않습니다. 토크 유지를 권장합니다."
+  read -r -p "모든 arm 토크를 해제할까요? [y/N]: " release_answer
+  if [[ "$release_answer" != "y" && "$release_answer" != "Y" ]]; then
     RESULTS+=("SKIP 전체 토크 해제")
     echo
     return 0
@@ -612,7 +613,7 @@ run_optional_gripper_flip() {
 
   read -r -p "방향 반전 후 teleop 다시 확인할까요? [y/N]: " answer
   if [[ "$answer" == "y" || "$answer" == "Y" ]]; then
-    if "$ROOT_DIR/scripts/lerobot/checks/06_check_teleop.sh"; then
+    if TELEOP_CHECK_RELEASE_TORQUE_ON_EXIT=false "$ROOT_DIR/scripts/lerobot/checks/06_check_teleop.sh"; then
       RESULTS+=("OK   teleop 재확인")
     else
       RESULTS+=("FAIL teleop 재확인")
@@ -672,7 +673,7 @@ echo "  06 teleop 추종 확인"
 echo "==============================="
 read -r -p "하드웨어 기본 점검 후 teleop 추종까지 바로 확인할까요? [y/N]: " run_teleop_check
 if [[ "$run_teleop_check" == "y" || "$run_teleop_check" == "Y" ]]; then
-  if "$ROOT_DIR/scripts/lerobot/checks/06_check_teleop.sh"; then
+  if TELEOP_CHECK_RELEASE_TORQUE_ON_EXIT=false "$ROOT_DIR/scripts/lerobot/checks/06_check_teleop.sh"; then
     RESULTS+=("OK   06 teleop 추종 확인")
   else
     RESULTS+=("FAIL 06 teleop 추종 확인")

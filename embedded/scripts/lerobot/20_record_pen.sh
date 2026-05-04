@@ -298,28 +298,39 @@ setup_aux_camera_arm() {
     return 1
   fi
 
-  echo "[aux_camera] ${aux_side} follower를 camera_aux 자세로 이동합니다."
-  AUX_CAMERA_SIDE="$aux_side"
   local -a aux_cmd=(
     uv run python scripts/lerobot/calibration/internal/goto_follower_pose.py
     --pose "$pose_path"
   )
+
+  echo "[aux_camera] ${aux_side} follower를 camera_aux 자세로 이동합니다."
+  AUX_CAMERA_SIDE="$aux_side"
   if [[ "${AUX_CAMERA_ARM_HOLD:-true}" == "true" ]]; then
     aux_cmd+=(--hold)
-  fi
-
-  (
-    export_side_runtime_env "$aux_side"
-    "${aux_cmd[@]}"
-  ) &
-  AUX_CAMERA_PID=$!
-  sleep "${AUX_CAMERA_SETUP_WAIT_S:-4}"
-  if ! kill -0 "$AUX_CAMERA_PID" 2>/dev/null; then
-    echo "[aux_camera] camera_aux 이동 프로세스가 바로 종료되었습니다."
-    wait "$AUX_CAMERA_PID" 2>/dev/null || true
+    (
+      export_side_runtime_env "$aux_side"
+      "${aux_cmd[@]}"
+    ) &
+    AUX_CAMERA_PID=$!
+    sleep "${AUX_CAMERA_SETUP_WAIT_S:-4}"
+    if ! kill -0 "$AUX_CAMERA_PID" 2>/dev/null; then
+      echo "[aux_camera] camera_aux 이동 프로세스가 바로 종료되었습니다."
+      wait "$AUX_CAMERA_PID" 2>/dev/null || true
+      AUX_CAMERA_PID=""
+      AUX_CAMERA_SIDE=""
+      return 1
+    fi
+  else
+    echo "[aux_camera] hold 비활성: torque는 유지하고 follower port를 해제합니다."
+    aux_cmd+=(--keep-torque-on-exit)
+    (
+      export_side_runtime_env "$aux_side"
+      "${aux_cmd[@]}"
+    ) || {
+      AUX_CAMERA_SIDE=""
+      return 1
+    }
     AUX_CAMERA_PID=""
-    AUX_CAMERA_SIDE=""
-    return 1
   fi
 }
 
@@ -363,7 +374,8 @@ ensure_zmq_stream() {
   fi
 
   echo "[info] ${camera_key} relay를 자동 시작합니다..."
-  RELAY_LOG_DIR="${RELAY_LOG_DIR:-$(mktemp -d)}"
+  RELAY_LOG_DIR="${RELAY_LOG_DIR:-$ROOT_DIR/outputs/relay_logs/$(date +%Y%m%d_%H%M%S)}"
+  mkdir -p "$RELAY_LOG_DIR"
   relay_log="$RELAY_LOG_DIR/${camera_key}.relay.log"
   "$ROOT_DIR/scripts/lerobot/relay/run_zmq_relay.sh" "$camera_key" >"$relay_log" 2>&1 &
   relay_pid=$!
