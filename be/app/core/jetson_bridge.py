@@ -57,6 +57,11 @@ async def _relay(message: str):
     except Exception as e:
         logger.warning(f"[bridge] relay 실패: {e}")
 
+async def broadcast_to_fe(message: dict):
+    """백엔드의 특정 모듈에서 프론트엔드로 직접 메시지를 푸시할 때 사용"""
+    if _broadcast_fn:
+        await _broadcast_fn(json.dumps(message, ensure_ascii=False))
+
 
 async def send_message(message: dict):
     """2호기 로봇 서버로 메시지 전송 (명령 등)"""
@@ -99,6 +104,15 @@ async def run_bridge():
                         if msg_type == "perception":
                             LATEST_PERCEPTION = msg
                             
+                        # 음성(또는 다른 경로)으로 발생한 긴급 정지를 감지하여 알림 전송
+                        elif msg_type == "e_stop":
+                            reason = msg.get("data", {}).get("reason", "알 수 없는 원인")
+                            # 웹 UI에서 누른 것은 API에서 이미 알림을 보냈으므로 중복 전송 방지
+                            if reason != "Web UI Button":
+                                state_manager.update_state({"e_stopped": True, "mode": "idle"})
+                                noti = {"type": "notification", "message": f"🚨 [음성 감지] 긴급 정지 발동! ({reason}) 🚨"}
+                                await _relay(json.dumps(noti))
+                                
                         # stt_command 타입이면 자율 파이프라인 가동 (다이렉트 캡처)
                         elif msg_type == "stt_command":
                             # 1. 텍스트 추출 (형태는 {"type": "stt_command", "data": {"text": "..."}} 또는 msg["text"] 형태 가정)
@@ -109,6 +123,12 @@ async def run_bridge():
                                 brain = get_brain()
                                 req = ReasonRequest(context={}, command=Command(source="stt", text=text))
                                 res = await brain.reason(req)
+                                
+                                # FE 시스템 로그로 AI 판단 결과 전송
+                                ai_msg = f"🧠 AI 판단 결과: action='{res.action}'"
+                                if res.destination:
+                                    ai_msg += f", target='{res.destination}'"
+                                await _relay(json.dumps({"type": "notification", "message": ai_msg}, ensure_ascii=False))
                                 
                                 # 3. 판단 결과가 save_mode이면 다이렉트 캡처 실행
                                 if res.action == "save_mode" and res.destination:
