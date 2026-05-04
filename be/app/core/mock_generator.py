@@ -47,9 +47,20 @@ class MockGenerator:
             elapsed = time.time() - self.start_time
             ts = datetime.now(timezone.utc).isoformat()
 
-            # 1. 로봇 관절 시뮬레이션 (좌/우 개별 판단하되, 합쳐서 전송)
+            # 1. 로봇 관절 시뮬레이션 (10초 동작, 2초 휴식)
             if mock_l_arm or mock_r_arm:
-                angle = math.sin(elapsed * 2) * 30.0
+                # 총 12초 주기 (10초 동작 + 2초 멈춤)
+                cycle_length = 12.0
+                move_duration = 10.0
+                
+                num_cycles = int(elapsed // cycle_length)
+                cycle_time = elapsed % cycle_length
+                
+                # 움직이는 시간(active_time)만 누적해야 위치가 순간이동(튀는 현상)하지 않음
+                active_time = (num_cycles * move_duration) + min(cycle_time, move_duration)
+                
+                # 부드러운 사인파 움직임 적용
+                angle = math.sin(active_time * 2) * 30.0
                 
                 # 기존 상태를 가져와서 덮어씌움 (FE의 깐깐한 요구사항 충족)
                 current_joints = current_state.get("joint_state", {})
