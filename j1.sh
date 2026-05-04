@@ -1,0 +1,3 @@
+#!/bin/bash
+echo 🤖 Starting Jetson 1 (Vision + Voice)...
+uv run python run_master.py --node j1 --backend-ip 192.168.100.230

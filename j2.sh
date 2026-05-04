@@ -1,0 +1,3 @@
+#!/bin/bash
+echo 🦾 Starting Jetson 2 (Backend + Robot Server + Frontend)...
+uv run python run_master.py --node j2
