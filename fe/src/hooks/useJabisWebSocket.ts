@@ -134,6 +134,9 @@ export function useJabisWebSocket() {
               setEStopped(d.eStopped);
               if (d.eStopped) {
                 useActionStore.getState().clearPendingActions();
+                addLog({ level: 'error', message: '[E-STOP] 긴급 정지 발동 — 대기 작업 전체 취소' });
+              } else {
+                addLog({ level: 'info', message: '[E-STOP] 긴급 정지 해제' });
               }
             }
             break;
