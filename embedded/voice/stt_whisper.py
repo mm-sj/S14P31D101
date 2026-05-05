@@ -21,8 +21,11 @@ S14P31D101-314 (2026-05-04 결정) — 운영 default 변경:
         edge_quiet 제외 평균 CER 16.4%로 동일하나 회귀 위험으로 beam=1 채택.
     - vad_filter_internal : False → True
         Whisper 내장 Silero VAD. 일반 발화에서 무음 구간 차단 안전 default.
-        edge_quiet (조용한 발화) 환각 차단 효과는 부재 — 시연 운영 가이드로
-        조용한 발화 회피 (tasks/stt_s1_phase4_decision.md §4.3 참조).
+    - S14P31D101-326 (2026-05-05) — edge_quiet 환각 차단 (옵션 C):
+        transcribe 후처리에서 HALLUCINATION_PATTERNS 부분 매칭 + 구두점 strip.
+        환각 변종(고고맙습니다, 고, 수고하셨습니다.)을 substring으로 흡수.
+        ENV STT_HALLUCINATION_FILTER=0으로 비활성화 가능.
+        319 LLM fallback과 영역 분리 (319 정확 일치 / 326 STT 단 부분 매칭).
     - device : 환경변수 STT_DEVICE 토글
         "cpu" (기본) — Phase 4 2차 합격선 (P95 warm 4.9s, mean CER edge_quiet
             제외 16.4%) 채택. Jetson aarch64 ctranslate2 PyPI wheel은 CUDA 미빌드.
@@ -40,10 +43,27 @@ from typing import Optional
 
 import numpy as np
 
+from llm.reason import HALLUCINATION_PATTERNS
+
 SAMPLE_RATE = 16000
 
 # VAD: test_asr_mic.py / stt.py의 노이즈 게이트와 동일 임계값
 VAD_RMS_THRESHOLD = 0.005
+
+# S14P31D101-326: STT 출력 환각 PATTERNS 마스킹 토글. default=1 (활성).
+STT_HALLUCINATION_FILTER = os.environ.get("STT_HALLUCINATION_FILTER", "1") != "0"
+
+
+def _is_partial_hallucination(text: str) -> bool:
+    """326 옵션 C: PATTERNS 부분 매칭 + 구두점/공백 strip.
+
+    환각 변종(고고맙습니다, 고, 수고하셨습니다.)을 substring 으로 흡수.
+    319는 LLM 단 정확 일치, 326은 STT 단 부분 매칭. 영역 분리.
+    """
+    if not text:
+        return False
+    stripped = text.strip(" ,.!?。")
+    return any(p in stripped for p in HALLUCINATION_PATTERNS)
 
 # S14P31D101-310: 도메인 어휘 default 파일. 환경변수 STT_HOTWORDS 미설정 시 자동 로드.
 DEFAULT_HOTWORDS_FILE = Path(__file__).parent / "hotwords_310_whisper.txt"
@@ -224,6 +244,9 @@ class WhisperSTT:
                 text = " ".join(seg.text.strip() for seg in segments).strip()
             except Exception as e:
                 print(f"[WhisperSTT] 전사 실패: {e}")
+                text = ""
+            if STT_HALLUCINATION_FILTER and _is_partial_hallucination(text):
+                print(f"[WhisperSTT][326] partial hallucination filtered: {text!r}")
                 text = ""
             on_text(text)
 
