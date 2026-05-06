@@ -44,6 +44,7 @@ from vision.vision_camera import RealsenseCamera, draw_detections, np
 from vision.vision_detector import YoloDetector
 from network.client import JabisClient
 from vision.posture.trigger_policy import TriggerPolicy, AlertEvent
+from vision.posture.dismiss_ipc import DismissWatcher
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("VisionPipeline")
@@ -152,6 +153,7 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
     logger.info("D405 PostureEngine 시작 (캘리브레이션 중...)")
 
     policy = TriggerPolicy()
+    dismiss_watcher = DismissWatcher()
 
     def _loop():
         try:
@@ -166,6 +168,11 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
                     with posture_lock:
                         posture_store[0] = _build_posture_for_ws(result)
                         posture_store[1] = _build_posture_for_be(result)
+
+                    # dismiss 요청 체크 (coordinator "괜찮아" 등 발화)
+                    if dismiss_watcher.check(now):
+                        policy.dismiss(now)
+                        logger.info("자세 알림 1시간 비활성화 (dismiss 요청 감지)")
 
                     # 트리거 정책 업데이트 — 30분 누적 시 AlertEvent 반환
                     event = policy.update(result.main_status, now)
