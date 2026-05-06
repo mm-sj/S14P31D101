@@ -103,6 +103,15 @@ async def run_bridge():
                         if msg_type == "perception":
                             LATEST_PERCEPTION = msg
                             
+                        # 모드 변경 → FE에 mode_change 브로드캐스트
+                        elif msg_type == "status":
+                            new_mode = msg.get("mode")
+                            if new_mode:
+                                await _relay(json.dumps({
+                                    "type": "mode_change",
+                                    "data": {"mode": new_mode}
+                                }))
+
                         # 음성(또는 다른 경로)으로 발생한 긴급 정지를 감지하여 알림 전송
                         elif msg_type == "e_stop":
                             reason = msg.get("data", {}).get("reason", "알 수 없는 원인")
