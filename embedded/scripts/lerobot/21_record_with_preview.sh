@@ -6,6 +6,12 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TELEOP_ENV="$ROOT_DIR/config/lerobot/teleop.env"
 cd "$ROOT_DIR"
 
+cat <<'EOF'
+[legacy] 21_record_with_preview.sh는 ZMQ relay preview용 legacy wrapper입니다.
+[legacy] direct/raw record 표준 workflow에서는 사용하지 않습니다.
+[legacy] 기본 record는 DISPLAY_DATA=true 상태로 ./scripts/lerobot/20_record_pen.sh를 실행하세요.
+EOF
+
 if [[ ! -f "$TELEOP_ENV" ]]; then
   echo "teleop 설정 파일이 없습니다: $TELEOP_ENV"
   echo "  cp config/lerobot/teleop.env.example config/lerobot/teleop.env"

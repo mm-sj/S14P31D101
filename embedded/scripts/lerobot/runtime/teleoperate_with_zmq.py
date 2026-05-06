@@ -28,6 +28,28 @@ from gripper_safety import apply_gripper_safety_patch
 apply_gripper_safety_patch()
 
 
+def _apply_keep_torque_on_disconnect_patch() -> None:
+    """Prevent torque from being disabled when the robot disconnects.
+
+    Controlled by SO101_KEEP_TORQUE_ON_DISCONNECT (default: true).
+    """
+    raw = os.environ.get("SO101_KEEP_TORQUE_ON_DISCONNECT")
+    if raw is not None and raw.strip().lower() in {"0", "false", "no", "n", "off", ""}:
+        return
+
+    original_connect = SOFollower.connect
+
+    def patched_connect(self, calibrate: bool = True):
+        # Set BEFORE connect so it's effective even if connect() crashes
+        self.config.disable_torque_on_disconnect = False
+        original_connect(self, calibrate=calibrate)
+
+    SOFollower.connect = patched_connect
+
+
+_apply_keep_torque_on_disconnect_patch()
+
+
 # Feetech 버스에서 "Incorrect status packet!" 같은 일시적 CRC/노이즈 에러가 나면
 # LeRobot 기본값(num_retry=0)에서는 첫 실패에 바로 teleop loop 가 죽습니다.
 # SO_FEETECH_DEFAULT_SYNC_RETRY 로 기본 재시도 횟수를 올려 transient 오류를 흡수합니다.
@@ -78,6 +100,43 @@ def _patch_feetech_sync_read_retry():
 
 
 _patch_feetech_sync_read_retry()
+
+
+def _patch_feetech_torque_retry():
+    """Apply default retry AND Goal sync to enable_torque/disable_torque.
+
+    Two problems are fixed:
+    1. The Lock register write uses num_retry=0 by default — a single CRC
+       noise error kills the process.
+    2. When torque is re-enabled, the motor snaps to its last Goal_Position
+       which may differ from the current position (arm jerks/"벌떡").
+       We sync Goal_Position = Present_Position before enabling torque.
+    """
+    original_enable = FeetechMotorsBus.enable_torque
+    original_disable = FeetechMotorsBus.disable_torque
+
+    def patched_enable_torque(self, motors=None, num_retry=_SYNC_RETRY_SENTINEL):
+        if num_retry is _SYNC_RETRY_SENTINEL:
+            num_retry = _DEFAULT_SYNC_RETRY
+        # Sync Goal = Present BEFORE enabling torque to prevent snap
+        try:
+            motor_list = self._get_motors_list(motors)
+            present = self.sync_read("Present_Position", motor_list, normalize=False)
+            self.sync_write("Goal_Position", present, normalize=False)
+        except Exception:
+            pass  # best effort — don't block enable if sync fails
+        return original_enable(self, motors, num_retry=num_retry)
+
+    def patched_disable_torque(self, motors=None, num_retry=_SYNC_RETRY_SENTINEL):
+        if num_retry is _SYNC_RETRY_SENTINEL:
+            num_retry = _DEFAULT_SYNC_RETRY
+        return original_disable(self, motors, num_retry=num_retry)
+
+    FeetechMotorsBus.enable_torque = patched_enable_torque
+    FeetechMotorsBus.disable_torque = patched_disable_torque
+
+
+_patch_feetech_torque_retry()
 
 
 def _patch_safe_goal_position_warning_rate_limit():

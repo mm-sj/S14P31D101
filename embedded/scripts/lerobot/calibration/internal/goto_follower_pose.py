@@ -11,12 +11,13 @@ import sys
 import time
 from pathlib import Path
 
-from lerobot.robots.so_follower import SOFollower
-from lerobot.robots.so_follower.config_so_follower import SOFollowerRobotConfig
-
 
 ROOT_DIR = Path(__file__).resolve().parents[4]
 DEFAULT_CALIBRATION_DIR = ROOT_DIR / "calibration" / "lerobot" / "shared"
+os.environ.setdefault("HF_LEROBOT_CALIBRATION", str(DEFAULT_CALIBRATION_DIR))
+
+from lerobot.robots.so_follower import SOFollower
+from lerobot.robots.so_follower.config_so_follower import SOFollowerRobotConfig
 MOTOR_ID_HINTS = {
     1: "shoulder_pan",
     2: "shoulder_lift",
@@ -75,6 +76,11 @@ def main() -> int:
     parser.add_argument("--duration-s", type=float, default=None)
     parser.add_argument("--hold", action="store_true", help="이동 후 torque on 상태로 프로세스를 유지")
     parser.add_argument("--hold-refresh-s", type=float, default=1.0)
+    parser.add_argument(
+        "--keep-torque-on-exit",
+        action="store_true",
+        help="종료 시 torque를 끄지 않고 포트만 해제합니다.",
+    )
     args = parser.parse_args()
 
     robot_port = os.environ.get("ROBOT_PORT")
@@ -88,8 +94,6 @@ def main() -> int:
         print(f"pose json 이 없습니다: {pose_path}", file=sys.stderr)
         return 2
 
-    os.environ.setdefault("HF_LEROBOT_CALIBRATION", str(DEFAULT_CALIBRATION_DIR))
-
     data = json.loads(pose_path.read_text())
     target = {k: float(v) for k, v in data["pose"].items()}
     move_duration_s = float(args.duration_s if args.duration_s is not None else data.get("move_duration_s", 3.0))
@@ -97,6 +101,8 @@ def main() -> int:
 
     print(f"[goto_follower_pose] connecting follower({robot_id}) @ {robot_port}")
     follower = SOFollower(SOFollowerRobotConfig(port=robot_port, id=robot_id))
+    if args.keep_torque_on_exit:
+        follower.config.disable_torque_on_disconnect = False
     stop_requested = False
 
     def _request_stop(_signum, _frame):
@@ -144,10 +150,24 @@ def main() -> int:
                 follower.bus.sync_write("Goal_Position", _strip_suffix(target))
                 time.sleep(max(0.1, args.hold_refresh_s))
     finally:
+        # 모터 RAM의 Goal_Position 이 직전 명령 값으로 남으면, 다음 connect 시
+        # configure() 가 torque 를 다시 켜는 순간 모터가 그 값으로 점프한다.
+        # (docs/bug/lerobot/001_aux_camera_arm_snap_back.md)
+        # 정상 종료 경로에서는 항상 Goal=Present 로 동기화한다.
+        # 기본값은 토크를 끄지만, 보조 카메라 팔처럼 자세는 유지하고 포트만
+        # 풀어야 하는 경우에는 --keep-torque-on-exit 로 토크를 유지한다.
         try:
-            follower.bus.disable_torque()
+            present = follower.bus.sync_read("Present_Position")
+            follower.bus.sync_write("Goal_Position", present)
         except Exception as e:
-            print(f"[goto_follower_pose] torque off 실패: {e}", file=sys.stderr)
+            print(f"[goto_follower_pose] Goal=Present 동기화 실패: {e}", file=sys.stderr)
+        if args.keep_torque_on_exit:
+            print("[goto_follower_pose] torque 유지, port 해제")
+        else:
+            try:
+                follower.bus.disable_torque()
+            except Exception as e:
+                print(f"[goto_follower_pose] torque off 실패: {e}", file=sys.stderr)
         follower.disconnect()
 
     return 0
