@@ -246,6 +246,10 @@ def main() -> int:
     parser.add_argument("--fourcc", default="MJPG")
     args = parser.parse_args()
 
+    if not args.no_preview and not os.environ.get("DISPLAY"):
+        print("[warn] DISPLAY 환경변수가 없습니다 — SSH 환경이므로 프리뷰 없이 진행합니다.")
+        args.no_preview = True
+
     candidates = discover_candidates()
     if len(candidates) < 2:
         print("[error] UVC 손목카메라 후보가 2대 미만입니다.")
