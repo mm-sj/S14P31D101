@@ -103,10 +103,11 @@ async def run_bridge():
                         if msg_type == "perception":
                             LATEST_PERCEPTION = msg
                             
-                        # 모드 변경 → FE에 mode_change 브로드캐스트
+                        # 모드 변경 → state_manager 업데이트 + FE에 mode_change 브로드캐스트
                         elif msg_type == "status":
                             new_mode = msg.get("mode")
                             if new_mode:
+                                state_manager.update_state({"mode": new_mode})
                                 await _relay(json.dumps({
                                     "type": "mode_change",
                                     "data": {"mode": new_mode}
