@@ -271,7 +271,7 @@ Environment="OLLAMA_FLASH_ATTENTION=1"
 - GUI 종료 (`sudo systemctl stop gdm3`)
 - `scripts/run_acceptance_server.py` 기동 (127.0.0.1:9000, `coexist=False` 기본 모드)
 - ActGpuProxy 600MB CUDA 상주, arbiter pause 시 `gc.collect + synchronize×2 + empty_cache`로 해제
-- torch: `2.10.0+cu126` (pytorch.org/whl/cu126), `.venv/bin/python` 직접 실행 (⚠️ `uv run`은 pyproject 기준으로 CPU 빌드로 되돌림 — `feedback_uv_run_torch.md` 참조)
+- torch: `2.10.0+cu126` (pytorch.org/whl/cu126). 측정 당시 `uv run`이 매 호출마다 CPU 빌드로 회귀하여 `.venv/bin/python` 직접 실행으로 우회 (S14P31D101-328에서 영구 해결: `[tool.uv.sources]`에 cu126 인덱스 등록).
 
 ### 완료조건 실측 (모두 PASS)
 
@@ -319,4 +319,4 @@ Environment="OLLAMA_FLASH_ATTENTION=1"
 1. **03 §4 시분할 설계는 Jetson 8GB에서 필수적**. 차수 3에서 ACT+Ollama 동시 상주 불가가 실측 확정됨.
 2. **pause=empty_cache 단독은 불충분**. GPU caching allocator 특성상 `gc.collect`+`synchronize` 병행이 필요. 차수 1→4에서 Δ 274→17 (94% 개선).
 3. **PyTorch 공식 `+cu126` wheel은 Jetson Orin(compute 8.7)에서 kernel 미지원**. `torch.empty`(메모리 할당)는 성공하나 `torch.sum` 같은 kernel 호출은 `cudaErrorNoKernelImageForDevice`. 136은 프록시가 kernel 호출 없이도 GPU 점유 재현 가능하므로 문제 없음. 실 ACT 브링업 시 Jetson 전용 wheel(JP v61 등)로 교체 필요 — 별도 티켓.
-4. **`uv run`은 pyproject.toml 기반 자동 sync**로 매 실행마다 CPU torch를 복구. 실측 내내 `.venv/bin/python` 직접 실행으로 우회. 영구 해결은 `pyproject.toml`의 `[tool.uv.sources]`에 cu126 인덱스 추가 필요 — 별도 티켓.
+4. **`uv run`은 pyproject.toml 기반 자동 sync**로 매 실행마다 CPU torch를 복구. 실측 내내 `.venv/bin/python` 직접 실행으로 우회. **영구 해결: S14P31D101-328 — `pyproject.toml`의 `[tool.uv.sources]`에 cu126 인덱스 등록 + torch/torchvision 직접 deps 명시. 이후 `uv run`/`uv sync` 모두 cu126 유지.**
