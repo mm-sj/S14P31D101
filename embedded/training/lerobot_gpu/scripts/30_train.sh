@@ -74,6 +74,9 @@ fi
 if [[ -n "${POLICY_PRIVATE:-}" ]]; then
   CMD+=("--policy.private=${POLICY_PRIVATE}")
 fi
+if [[ -n "${POLICY_INPUT_FEATURES:-}" ]]; then
+  CMD+=("--policy.input_features=${POLICY_INPUT_FEATURES}")
+fi
 if [[ -n "${WANDB_ENTITY:-}" ]]; then
   CMD+=("--wandb.entity=${WANDB_ENTITY}")
 fi
