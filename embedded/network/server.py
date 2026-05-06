@@ -208,6 +208,10 @@ async def websocket_endpoint(websocket: WebSocket):
                     # 명령 수신 확인을 위해 전체 broadcast (웹 대시보드 상태 갱신용)
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "task_id": task_id, "message": "Command received and scheduled"}
+                elif msg_type == "status":
+                    # 1호기 모드 변경 → 모든 클라이언트(jetson_bridge 포함)에 broadcast
+                    await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
+                    response = {"type": "ack", "message": "Successfully broadcasted status"}
                 elif msg_type == "stt_command":
                     response = {"type": "ack", "message": "Successfully got stt_command data!"}
                 else:

@@ -14,6 +14,7 @@ BE가 2호기 WebSocket 서버에 클라이언트로 접속하여
     - action_pending    : 3초 유예 알림
     - perception        : YOLO 감지 결과 (1호기 → 2호기 경유)
     - e_stop            : 긴급 정지 이벤트 (1호기 KWS → 2호기 경유)
+    - status            : 모드 변경 이벤트 (1호기 MODE_STATE → 2호기 경유)
 """
 
 import asyncio
@@ -24,10 +25,6 @@ import websockets
 from websockets.exceptions import ConnectionClosed
 from app.core.state_manager import state_manager
 from app.core.config import settings
-from sqlmodel import Session
-from app.core.database import engine
-from app.core.models import History
-from app.api.objects import execute_capture_logic
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +100,18 @@ async def run_bridge():
                         if msg_type == "perception":
                             LATEST_PERCEPTION = msg
                             
+                        # 모드 변경 → state_manager 업데이트 + FE에 mode_change 브로드캐스트
+                        # raw를 그대로 relay하지 않음 — FE는 "status" 타입을 처리하지 않으므로 변환 메시지만 전송
+                        elif msg_type == "status":
+                            new_mode = msg.get("mode")
+                            if new_mode:
+                                state_manager.update_state({"mode": new_mode})
+                                await _relay(json.dumps({
+                                    "type": "mode_change",
+                                    "data": {"mode": new_mode}
+                                }))
+                            continue
+
                         # 음성(또는 다른 경로)으로 발생한 긴급 정지를 감지하여 알림 전송
                         elif msg_type == "e_stop":
                             reason = msg.get("data", {}).get("reason", "알 수 없는 원인")
@@ -111,11 +120,11 @@ async def run_bridge():
                                 state_manager.update_state({"e_stopped": True, "mode": "idle"})
                                 noti = {"type": "notification", "message": f"🚨 [음성 감지] 긴급 정지 발동! ({reason}) 🚨"}
                                 await _relay(json.dumps(noti))
-                                
-                        # 1호기가 이제 직접 LLM을 돌려 API(/api/robot/command)를 호출하므로, 
+
+                        # 1호기가 이제 직접 LLM을 돌려 API(/api/robot/command)를 호출하므로,
                         # 여기서 stt_command를 인터셉트해서 brain.reason을 중복 호출하던 코드는 삭제됨.
-                                        
-                        await _relay(raw)   # 원본 JSON 문자열 그대로 FE로 전달 (FE에서 로그용으로 사용 가능)
+
+                        await _relay(raw)   # 원본 JSON 문자열 그대로 FE로 전달
                     except json.JSONDecodeError:
                         logger.warning(f"[bridge] JSON 파싱 실패: {raw[:80]}")
 
