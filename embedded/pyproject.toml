@@ -28,6 +28,11 @@ dependencies = [
     "uvicorn>=0.44.0",
     "sherpa-onnx>=1.12.0",
     "faster-whisper>=1.2.1",
+    # S14P31D101-328: torch/torchvision은 transitive(lerobot/ultralytics)에서도 들어오지만,
+    # `[tool.uv.sources]` 매핑은 직접 deps에만 적용되므로 여기서 명시.
+    # 버전 범위는 lerobot v0.4.4 제약(torch <2.11, torchvision <0.26)과 정합.
+    "torch>=2.2.1,<2.11.0",
+    "torchvision>=0.21.0,<0.26.0",
 ]
 
 # S14P31D101-314: STT 측정 도구 (tasks/stt_s1_*.py) 전용 의존성.
@@ -43,6 +48,22 @@ dev = [
 
 [tool.uv]
 exclude-dependencies = ["opencv-python-headless"]
+
+# S14P31D101-328: torch cu126 인덱스 영구 등록.
+# 136 핵심 발견 #4 follow-up — `uv run`/`uv sync` 시마다 PyPI default 인덱스의 CPU torch로
+# 회귀하던 문제를 sources 매핑으로 영구 차단. ACT 트랙 진입 전 환경 일원화 목적.
+# 주의 (136 핵심 발견 #3): cu126 wheel은 SBSA 타겟이라 Jetson Orin(compute 8.7) kernel 호출 시
+# `cudaErrorNoKernelImageForDevice` 발생 가능. 메모리 할당/`cuda.is_available()` 수준은 OK.
+# 실 ACT 모델 추론은 Jetson 전용 wheel(JP v61 등) 별도 트랙에서 처리.
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu126" }
+torchvision = { index = "pytorch-cu126" }
+torchaudio = { index = "pytorch-cu126" }
 
 [tool.setuptools.packages.find]
 where = ["."]
