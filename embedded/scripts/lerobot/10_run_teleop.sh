@@ -22,6 +22,10 @@ if [[ ! -f "$ENV_FILE" ]]; then
   exit 1
 fi
 
+# host.local.env 를 robot.env/teleop.env 보다 먼저 적재 (source-time fallback 평가용).
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/lib/host_local_env.sh"
+
 # robot.env 의 EVAL_FRONT_*/EVAL_WRIST_*_DEVICE 변수는 카메라 자동 빌드에 사용합니다.
 # teleop.env 가 같은 이름을 정의하면 그 값이 우선하도록 robot.env 를 먼저 source 합니다.
 if [[ -f "$ROBOT_ENV" ]]; then

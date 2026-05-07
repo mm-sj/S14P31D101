@@ -79,6 +79,10 @@ for name in "${COMMAND_OVERRIDE_NAMES[@]}"; do
   fi
 done
 
+# host.local.env 를 teleop/record env 보다 먼저 적재 (source-time fallback 평가용).
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/lib/host_local_env.sh"
+
 # shellcheck disable=SC1090
 set -a
 source "$TELEOP_ENV"

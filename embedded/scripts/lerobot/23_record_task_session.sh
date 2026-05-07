@@ -26,6 +26,10 @@ RESET_TIME_S_OVERRIDE="${RESET_TIME_S:-}"
 # 우선순위: env > record.env > teleop.env > 스크립트 default
 # teleop.env는 하드웨어 기본값, record.env는 record profile이므로 record.env가
 # DISPLAY_DATA/ROBOT_CAMERAS 같은 record 운영값을 덮어쓸 수 있어야 합니다.
+# host.local.env 를 teleop/record env 보다 먼저 적재 (source-time fallback 평가용).
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/lib/host_local_env.sh"
+
 # shellcheck disable=SC1090
 set -a
 if [[ -f "$TELEOP_ENV" ]]; then
@@ -236,6 +240,12 @@ if [[ -z "$DEFAULT_DATASET_REPO_ID" ]]; then
 fi
 DATASET_REPO_ID="$(prompt_default "dataset repo id" "$DEFAULT_DATASET_REPO_ID")"
 require_value "dataset repo id" "$DATASET_REPO_ID"
+if [[ "$DATASET_REPO_ID" != */* ]]; then
+  echo "[error] dataset repo id 는 <author>/<name> 형식이어야 합니다 (HF Hub 호환)." >&2
+  echo "        입력값: $DATASET_REPO_ID" >&2
+  echo "        예: ssafy-d101/${DATASET_REPO_ID}" >&2
+  exit 2
+fi
 
 # TODO: remove this pen->buds fallback after desk_clear_buds_left_v1 pilot/bulk
 # collection has moved out of the old pen record.env default.

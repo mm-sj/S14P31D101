@@ -9,3 +9,6 @@ wandb/
 training/lerobot_gpu/wandb/
 !scripts/lerobot/lib/
 !scripts/lerobot/lib/dataset_env.sh
+
+# host-local hardware bindings — 머신마다 다른 device path. .example 만 tracked.
+config/lerobot/host.local.env

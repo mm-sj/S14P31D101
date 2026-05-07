@@ -68,6 +68,18 @@ cp config/lerobot/teleop.env.example config/lerobot/teleop.env
 `teleop.env.example` 에 적힌 포트 값은 예시일 뿐입니다.
 반드시 `00_check_hw.sh` 로 실제 포트를 확인한 뒤 수정하세요.
 
+### wrist 카메라 by-path (호스트별, 2026-05-07~)
+
+wrist 카메라 USB by-path 는 머신마다 다르므로 별도 git-ignored 파일에 모은다 (`config/lerobot/host.local.env`). 노트북·Jetson 등 환경 옮길 때마다 이 파일 한 곳만 갱신하면 record/eval/teleop 가 자동으로 새 by-path 를 따른다.
+
+```bash
+cp config/lerobot/host.local.env.example config/lerobot/host.local.env
+# host.local.env 안의 HOST_WRIST_LEFT_DEVICE / HOST_WRIST_RIGHT_DEVICE 두 줄을
+# 본인 머신 by-path 로 채운다 (00_check_hw.sh 의 wrist 영상 식별 결과 사용).
+```
+
+자세한 절차/배경은 [docs/21_LeRobot_host_local_env.md](./21_LeRobot_host_local_env.md) 참조.
+
 ## 3. calibration 재사용
 
 `./scripts/lerobot/10_run_teleop.sh` 는 기본적으로 `embedded/calibration/lerobot/shared` 를 `HF_LEROBOT_CALIBRATION` 경로로 사용합니다.
