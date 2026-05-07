@@ -78,6 +78,7 @@ ROS2 Humble 설치가 끝났습니다.
   python3 --version   # 권장: 3.10
   source /opt/ros/humble/setup.bash
   ./scripts/check_ros2.sh
+  cp config/lerobot/teleop.env.example config/lerobot/teleop.env
   ./scripts/lerobot/00_check_hw.sh
 
 설치 기준:

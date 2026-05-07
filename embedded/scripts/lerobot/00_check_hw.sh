@@ -193,7 +193,8 @@ show_runtime_mapping() {
 confirm_runtime_mapping() {
   local answer
   show_runtime_mapping
-  echo "이후 재캘리브레이션/teleop 단계는 위 teleop.env 매핑을 사용합니다."
+  echo "이후 teleop 단계는 위 teleop.env 매핑을 사용합니다."
+  echo "재캘리브레이션이 필요하면 40_calibrate_side.sh 를 별도로 실행하세요."
   echo "04 단계에서 새로 식별했더라도 teleop.env 저장을 건너뛰었다면 옛값이 그대로 쓰입니다."
   read -r -p "이 매핑으로 계속 진행할까요? [y/N]: " answer
   [[ "$answer" == "y" || "$answer" == "Y" ]]
