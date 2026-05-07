@@ -85,7 +85,12 @@ def main():
                 r_cmd = "python network/server.py"
                 # TODO: server.py에서 개별 팔 비활성화 인자를 지원하면 여기서 전달
                 processes.append(run_process("Robot-Server", r_cmd, cwd="embedded", env=common_env))
-            
+
+            # 손목 카메라 sender (BE MJPEG /api/vision/upload/arm-{left,right})
+            if args.left_wrist_cam == "on" or args.right_wrist_cam == "on":
+                w_cmd = f"python scripts/wrist_to_server.py --be-url http://{args.backend_ip}:8000"
+                processes.append(run_process("Wrist-Sender", w_cmd, cwd="embedded", env=common_env))
+
             fe_env = {**common_env, "VITE_LOCAL": "true"}
             processes.append(run_process("Frontend", "npm run dev", cwd="fe", env=fe_env, use_uv=False))
 

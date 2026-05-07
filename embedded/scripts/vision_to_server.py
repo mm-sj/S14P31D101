@@ -36,7 +36,6 @@ import logging
 # S14P31D101-307: BACKEND_HOST 환경변수로 default override 가능
 _BACKEND_HOST = os.getenv("BACKEND_HOST", "192.168.100.230")
 import threading
-import queue
 from datetime import datetime, timezone
 import requests
 import cv2
@@ -51,75 +50,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(level
 logger = logging.getLogger("VisionPipeline")
 
 
-# ── BE frame upload (비동기 worker 분리) ──
-# 카메라 캡처 루프가 BE 응답을 기다리지 않도록, drop-latest 큐(maxsize=1) +
-# 데몬 worker thread 1개로 분리. BE 다운/지연시에도 캡처/YOLO/자세 분석은 무영향.
-_frame_upload_queue: queue.Queue | None = None
-
-
-def _upload_frame_to_be(be_url: str, camera_id: str, jpeg_bytes: bytes) -> None:
-    """BE POST /api/vision/upload/{camera_id}. 실패는 debug 만, raise 안 함."""
-    try:
-        resp = requests.post(
-            f"{be_url}/api/vision/upload/{camera_id}",
-            files={"file": (f"{camera_id}.jpg", jpeg_bytes, "image/jpeg")},
-            timeout=0.5,
-        )
-        if resp.status_code != 200:
-            logger.debug("BE frame upload 실패 (%s): status=%d", camera_id, resp.status_code)
-    except Exception as e:
-        logger.debug("BE frame upload 에러 (%s): %s", camera_id, e)
-
-
-def _frame_upload_worker_loop(be_url: str, q: queue.Queue) -> None:
-    """큐에서 (camera_id, jpeg) 받아 BE에 POST. 데몬 스레드 본체."""
-    while True:
-        camera_id, jpeg_bytes = q.get()
-        _upload_frame_to_be(be_url, camera_id, jpeg_bytes)
-
-
-def _start_frame_upload_worker(be_url: str) -> queue.Queue | None:
-    """전역 frame upload worker thread를 한 번만 시작. be_url 비어있으면 None."""
-    global _frame_upload_queue
-    if not be_url:
-        return None
-    if _frame_upload_queue is not None:
-        return _frame_upload_queue
-    q: queue.Queue = queue.Queue(maxsize=1)
-    threading.Thread(
-        target=_frame_upload_worker_loop,
-        args=(be_url, q),
-        daemon=True,
-        name="frame-upload-worker",
-    ).start()
-    _frame_upload_queue = q
-    logger.info("Frame upload worker thread 시작 (be_url=%s)", be_url)
-    return q
-
-
-def _enqueue_frame(q: queue.Queue | None, camera_id: str, frame_bgr) -> None:
-    """frame_bgr를 JPEG(quality=80)로 인코딩해 큐에 put. 가득차면 옛 거 버리고 최신만 유지."""
-    if q is None or frame_bgr is None:
-        return
-    try:
-        ok, jpeg = cv2.imencode(".jpg", frame_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
-    except Exception as e:
-        logger.debug("JPEG 인코딩 실패 (%s): %s", camera_id, e)
-        return
-    if not ok:
-        return
-    item = (camera_id, jpeg.tobytes())
-    try:
-        q.put_nowait(item)
-    except queue.Full:
-        try:
-            q.get_nowait()
-        except queue.Empty:
-            pass
-        try:
-            q.put_nowait(item)
-        except queue.Full:
-            pass
+# BE frame upload — 공통 헬퍼 사용 (vision/be_uploader.py)
+from vision.be_uploader import start_upload_worker, enqueue_frame
+_frame_upload_queue = None  # main() 에서 start_upload_worker(be_url) 결과 보관
 
 
 def _build_posture_for_ws(result) -> dict:
@@ -296,7 +229,7 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
 
                 # Front 영상 업로드 (PostureEngine 가동 여부와 무관)
                 if now - last_upload_time >= upload_interval:
-                    _enqueue_frame(_frame_upload_queue, "front", getattr(frame, "color", None))
+                    enqueue_frame(_frame_upload_queue, "front", getattr(frame, "color", None))
                     last_upload_time = now
 
                 if engine is None:
@@ -355,7 +288,8 @@ def main():
         logger.warning("--be-url 미설정: BE posture push 비활성화. FE 실시간 그래프 미동작.")
 
     # 0. BE frame upload worker 시작 (be_url 비어있으면 no-op)
-    _start_frame_upload_worker(be_url)
+    global _frame_upload_queue
+    _frame_upload_queue = start_upload_worker(be_url)
 
     # 1. 네트워크 클라이언트 시작
     logger.info(f"서버({args.server}) 연결 준비 중...")
@@ -416,7 +350,7 @@ def main():
                     client.send_perception(objects_data)
                     logger.info(f"객체 전송 완료 (객체 수: {len(objects_data)})")
                 # Top 영상 업로드 (객체 감지 여부와 무관)
-                _enqueue_frame(_frame_upload_queue, "top", color_image)
+                enqueue_frame(_frame_upload_queue, "top", color_image)
                 last_send_time = current_time
 
             # 자세 데이터 주기 전송 (posture_interval마다, 객체 감지 여부와 무관)
