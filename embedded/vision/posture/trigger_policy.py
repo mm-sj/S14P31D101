@@ -60,6 +60,14 @@ _MESSAGES           = _cfg["messages"] or {
 }
 
 
+DROWSY_WARN_SEC = 10.0   # 눈 감김 지속 → 경고
+DROWSY_FIRE_SEC = 10.0   # 경고 후 추가 누적 → tap 트리거
+_DROWSY_MESSAGES = {
+    "warn": "졸리시면 잠깐 스트레칭 해보세요!",
+    "fire": "졸음이 감지되었어요. 책상을 두드릴게요!",
+}
+
+
 @dataclass
 class AlertEvent:
     level: int          # 1=음성만, 2=물병밀기, 3=반복
@@ -89,10 +97,22 @@ class TriggerPolicy:
         self._last_alert_time: float = 0.0
         self._dismissed_until: float = 0.0
 
+        # ── 졸음 감지 상태 ─────────────────────────────────────────────
+        self._drowsy_closed_sec: float = 0.0       # 눈 감김 누적 시간
+        self._drowsy_last_closed_time: Optional[float] = None
+        self._drowsy_warned: bool = False           # 경고 상태 진입 여부
+
     # ── 외부 인터페이스 ───────────────────────────────────────────────────
 
-    def update(self, main_status: str, now: float) -> Optional[AlertEvent]:
-        """매 프레임(또는 주기) 호출. 알림 발동 조건이 되면 AlertEvent 반환."""
+    def update(self, main_status: str, now: float, *, is_eyes_closed: bool = False) -> Optional[AlertEvent]:
+        """매 프레임(또는 주기) 호출. 알림 발동 조건이 되면 AlertEvent 반환.
+
+        졸음 감지가 자세 알림보다 우선: drowsy 이벤트가 있으면 즉시 반환.
+        """
+        drowsy_event = self._update_drowsy(is_eyes_closed, now)
+        if drowsy_event is not None:
+            return drowsy_event
+
         if main_status in BAD_STATUSES:
             return self._on_bad(now)
         else:
@@ -106,6 +126,40 @@ class TriggerPolicy:
     def reset(self) -> None:
         """테스트·수동 리셋용."""
         self.__init__()
+
+    # ── 졸음 감지 ──────────────────────────────────────────────────────
+
+    def _update_drowsy(self, is_eyes_closed: bool, now: float) -> Optional[AlertEvent]:
+        """눈 감김 누적 → 10초 경고 → 추가 10초 tap 트리거."""
+        if is_eyes_closed:
+            if self._drowsy_last_closed_time is not None:
+                elapsed = now - self._drowsy_last_closed_time
+                if elapsed < MAX_GAP_SEC:
+                    self._drowsy_closed_sec += elapsed
+            self._drowsy_last_closed_time = now
+
+            if not self._drowsy_warned and self._drowsy_closed_sec >= DROWSY_WARN_SEC:
+                self._drowsy_warned = True
+                return AlertEvent(
+                    level=1,
+                    reason="drowsy",
+                    message=_DROWSY_MESSAGES["warn"],
+                )
+
+            if self._drowsy_warned and self._drowsy_closed_sec >= DROWSY_WARN_SEC + DROWSY_FIRE_SEC:
+                self._drowsy_closed_sec = 0.0
+                self._drowsy_warned = False
+                return AlertEvent(
+                    level=2,
+                    reason="drowsy",
+                    message=_DROWSY_MESSAGES["fire"],
+                )
+        else:
+            self._drowsy_closed_sec = 0.0
+            self._drowsy_last_closed_time = None
+            self._drowsy_warned = False
+
+        return None
 
     # ── 내부 상태 전이 ────────────────────────────────────────────────────
 

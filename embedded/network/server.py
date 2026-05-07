@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from gpu.arbiter import GpuArbiter
 from gpu.monitor import GpuMonitor
+from gpu.policy_runner import run_policy
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -209,6 +210,30 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Jabis Jetson 2 API", version="1.0.0", lifespan=lifespan)
 
+
+async def _execute_policy(task_id: str, action: str, target: str, arm: Optional[str]) -> None:
+    """command 수신 후 LeRobot policy를 백그라운드 실행하고 결과를 broadcast."""
+    # 실행 시작 알림
+    await manager.broadcast(json.dumps({
+        "type": "task_status",
+        "data": {"task_id": task_id, "status": "executing", "action": action},
+    }, ensure_ascii=False))
+
+    result = await run_policy(action=action, target=target, arm=arm, task_id=task_id)
+
+    # 완료/실패 알림
+    status = "complete" if result["success"] else "failed"
+    await manager.broadcast(json.dumps({
+        "type": "task_status",
+        "data": {
+            "task_id": task_id,
+            "status": status,
+            "action": action,
+            "policy_name": result["policy_name"],
+            "message": result["message"],
+        },
+    }, ensure_ascii=False))
+
 @app.get("/health")
 def health_check():
     return {"status": "ok", "message": "Jetson 2 Server is running"}
@@ -312,21 +337,22 @@ async def websocket_endpoint(websocket: WebSocket):
                     task_id = json_data.get("data", {}).get("task_id", "unknown")
                     action  = json_data.get("data", {}).get("action",  "unknown")
                     target  = json_data.get("data", {}).get("target",  "unknown")
+                    arm     = json_data.get("data", {}).get("arm")
 
-                    logger.info(f"🦾 [Robot Command] Task: {task_id} | Action: {action} | Target: {target}")
+                    logger.info(f"🦾 [Robot Command] Task: {task_id} | Action: {action} | Target: {target} | Arm: {arm}")
 
                     # 명령 수신을 대시보드에 즉시 알림
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "task_id": task_id, "message": "Command received and scheduled"}
 
                     # ── mode_switch: MODE_STEPS 딕셔너리에서 해당 모드 시퀀스 실행 ──
-                    # 새 모드 추가 시 이 코드는 건드릴 필요 없습니다.
-                    # 파일 상단 MODE_STEPS 딕셔너리에 모드와 steps 만 추가하세요.
                     if action == "mode_switch" and target in MODE_STEPS:
                         asyncio.create_task(run_mode_sequence(target, task_id))
                     elif action == "mode_switch":
                         logger.info(f"ℹ️  [{target}] MODE_STEPS 에 미정의 — 로봇 동작 없음")
-                    # ─────────────────────────────────────────────────────────────
+                    else:
+                        # 일반 액션 (tap, pick_and_place 등) → LeRobot policy 실행
+                        asyncio.create_task(_execute_policy(task_id, action, target, arm))
                 elif msg_type == "stt_command":
                     response = {"type": "ack", "message": "Successfully got stt_command data!"}
                 else:
