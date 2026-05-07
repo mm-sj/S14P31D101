@@ -3,6 +3,7 @@ import logging
 import time
 import asyncio
 import os
+import subprocess
 from pathlib import Path
 from typing import List, Optional
 from contextlib import asynccontextmanager
@@ -15,6 +16,118 @@ from gpu.monitor import GpuMonitor
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("Jabis2_Server")
+
+# embedded/ 루트 경로 (network/server.py 기준 두 단계 위)
+EMBEDDED_ROOT = Path(__file__).parent.parent
+
+# =============================================================
+# 🦾 모드별 순차 Policy 정의
+#
+# ⬇️  ACT 모델을 바꾸거나 새 모드를 추가할 때는 여기만 수정하세요 ⬇️
+#
+# 구조: { "모드명": [ ("단계 이름", "eval profile"), ... ] }
+#
+# profile 이름은 config/lerobot/eval_<profile>.env 파일에서 "eval_" 을 뺀 값입니다.
+# 해당 .env 파일의 POLICY_REPO_ID 가 실제 ACT 모델을 가리킵니다.
+#   예) "buds_left"      → config/lerobot/eval_buds_left.env
+#       "buds_left_clean"→ config/lerobot/eval_buds_left_clean.env  (버전 교체 시 이쪽으로 변경)
+#       "keys_left_v2"   → config/lerobot/eval_keys_left_v2.env
+#
+MODE_STEPS: dict[str, list[tuple[str, str]]] = {
+    # ── 외출 모드 ───────────────────────────────────────────────
+    # ACT 모델 변경: 아래 profile 이름을 새 eval_*.env 파일명으로 바꾸세요.
+    "outing": [
+        ("버즈 트레이에 놓기", "buds_left"),   # → config/lerobot/eval_buds_left.env
+        ("차키 트레이에 놓기", "keys_left"),   # → config/lerobot/eval_keys_left.env
+    ],
+
+    # ── 집중 모드 ───────────────────────────────────────────────
+    # ACT 모델 변경: 학습 완료 후 아래 profile 이름을 채우세요. 지금은 steps 없음 = 로봇 정지 상태.
+    # "focus": [
+    #     ("단계 이름", "eval profile"),
+    # ],
+
+    # ── 영화 모드 ───────────────────────────────────────────────
+    # "movie": [
+    #     ("단계 이름", "eval profile"),
+    # ],
+
+    # ── 게임 모드 ───────────────────────────────────────────────
+    # "game": [
+    #     ("단계 이름", "eval profile"),
+    # ],
+}
+# ⬆️  ACT 모델을 바꾸거나 새 모드를 추가할 때는 여기만 수정하세요 ⬆️
+# =============================================================
+
+
+async def _run_policy_step(profile: str, step_name: str, task_id: str) -> bool:
+    """32_run_policy.sh <profile> 을 비동기로 실행하고 성공 여부를 반환."""
+    logger.info(f"🦾 [{step_name}] profile={profile} 시작")
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "bash",
+            str(EMBEDDED_ROOT / "scripts" / "lerobot" / "32_run_policy.sh"),
+            profile,
+            cwd=str(EMBEDDED_ROOT),
+            env={
+                **os.environ,
+                # 안전 확인 대화 없이 자동 시작 (서버가 비대화형이므로 필수)
+                "EVAL_ASSUME_YES": "true",
+            },
+        )
+        await proc.wait()
+        if proc.returncode == 0:
+            logger.info(f"✅ [{step_name}] 완료")
+            return True
+        else:
+            logger.error(f"❌ [{step_name}] policy 실패 (returncode={proc.returncode})")
+            return False
+    except Exception as exc:
+        logger.error(f"❌ [{step_name}] 예외 발생: {exc}")
+        return False
+
+
+async def run_mode_sequence(mode: str, task_id: str) -> None:
+    """MODE_STEPS[mode] 에 정의된 policy 를 순서대로 실행.
+
+    모드에 steps 가 없거나 정의되지 않은 경우 로봇은 움직이지 않고 즉시 complete 를 반환합니다.
+    """
+    steps = MODE_STEPS.get(mode, [])
+    logger.info(f"🚀 [{mode}] task={task_id} 시퀀스 시작 (steps={len(steps)})")
+
+    if not steps:
+        # 해당 모드에 policy 가 없으면 즉시 완료 처리
+        logger.info(f"ℹ️  [{mode}] 정의된 steps 없음 → 로봇 동작 없이 complete")
+        await manager.broadcast(json.dumps({
+            "type": "task_status",
+            "data": {"task_id": task_id, "status": "complete", "target": f"{mode} 전환 완료"}
+        }, ensure_ascii=False))
+        return
+
+    for step_name, profile in steps:
+        # 각 단계 시작을 대시보드에 알림
+        await manager.broadcast(json.dumps({
+            "type": "task_status",
+            "data": {"task_id": task_id, "status": "executing", "target": step_name}
+        }, ensure_ascii=False))
+
+        success = await _run_policy_step(profile, step_name, task_id)
+        if not success:
+            # 한 단계라도 실패하면 즉시 중단
+            await manager.broadcast(json.dumps({
+                "type": "task_status",
+                "data": {"task_id": task_id, "status": "failed", "target": step_name}
+            }, ensure_ascii=False))
+            logger.error(f"🛑 [{mode}] task={task_id} — [{step_name}] 실패로 시퀀스 중단")
+            return
+
+    # 모든 단계 완료
+    await manager.broadcast(json.dumps({
+        "type": "task_status",
+        "data": {"task_id": task_id, "status": "complete", "target": f"{mode} 정리 완료"}
+    }, ensure_ascii=False))
+    logger.info(f"✅ [{mode}] task={task_id} 전체 시퀀스 완료 → idle")
 
 # S14P31D101-136: GPU 시분할 싱글턴 (lifespan에서 start/stop).
 # 실 ACT 브링업 후 `gpu_arbiter.set_act_runtime(act)` 로 주입하면 acquire("ollama")
@@ -197,21 +310,23 @@ async def websocket_endpoint(websocket: WebSocket):
                 elif msg_type == "command":
                     # 백엔드로부터 받은 실제 로봇 동작 명령
                     task_id = json_data.get("data", {}).get("task_id", "unknown")
-                    action = json_data.get("data", {}).get("action", "unknown")
-                    target = json_data.get("data", {}).get("target", "unknown")
-                    
+                    action  = json_data.get("data", {}).get("action",  "unknown")
+                    target  = json_data.get("data", {}).get("target",  "unknown")
+
                     logger.info(f"🦾 [Robot Command] Task: {task_id} | Action: {action} | Target: {target}")
-                    
-                    # TODO: 여기서 실제 로봇 제어 루프(ACT/LeRobot)를 실행하는 함수 호출
-                    # 예: await robot_executor.run(task_id, action, target, ...)
-                    
-                    # 명령 수신 확인을 위해 전체 broadcast (웹 대시보드 상태 갱신용)
+
+                    # 명령 수신을 대시보드에 즉시 알림
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "task_id": task_id, "message": "Command received and scheduled"}
-                elif msg_type == "status":
-                    # 1호기 모드 변경 → 모든 클라이언트(jetson_bridge 포함)에 broadcast
-                    await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
-                    response = {"type": "ack", "message": "Successfully broadcasted status"}
+
+                    # ── mode_switch: MODE_STEPS 딕셔너리에서 해당 모드 시퀀스 실행 ──
+                    # 새 모드 추가 시 이 코드는 건드릴 필요 없습니다.
+                    # 파일 상단 MODE_STEPS 딕셔너리에 모드와 steps 만 추가하세요.
+                    if action == "mode_switch" and target in MODE_STEPS:
+                        asyncio.create_task(run_mode_sequence(target, task_id))
+                    elif action == "mode_switch":
+                        logger.info(f"ℹ️  [{target}] MODE_STEPS 에 미정의 — 로봇 동작 없음")
+                    # ─────────────────────────────────────────────────────────────
                 elif msg_type == "stt_command":
                     response = {"type": "ack", "message": "Successfully got stt_command data!"}
                 else:
