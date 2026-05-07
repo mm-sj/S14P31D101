@@ -77,6 +77,9 @@ fi
 if [[ -n "${POLICY_INPUT_FEATURES:-}" ]]; then
   CMD+=("--policy.input_features=${POLICY_INPUT_FEATURES}")
 fi
+if [[ "${WANDB_MODE}" != "disabled" ]]; then
+  CMD+=("--wandb.enable=true")
+fi
 if [[ -n "${WANDB_ENTITY:-}" ]]; then
   CMD+=("--wandb.entity=${WANDB_ENTITY}")
 fi
