@@ -12,7 +12,6 @@ fi
 export CAMERA_MODE=front_wrist_left
 export AUX_CAMERA_ARM_ENABLE=false
 export AUX_CAMERA_ARM_HOLD=false
-export MANAGE_ZMQ_RELAYS=false
 export EVAL_CAMERA_BACKEND=direct
 export ROBOT_CAMERAS_DIRECT=
 

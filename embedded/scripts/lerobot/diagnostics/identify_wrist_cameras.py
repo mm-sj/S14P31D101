@@ -155,33 +155,26 @@ def read_choice(prompt: str) -> str:
 
 
 def render_env_block(left_device: str, right_device: str, width: int, height: int, fps: int, fourcc: str) -> str:
+    robot_cameras = (
+        "ROBOT_CAMERAS='{ "
+        'front: {type: intelrealsense, serial_number_or_name: "auto", '
+        'width: 640, height: 480, fps: 15, warmup_s: 5, use_depth: false}, '
+        f'wrist_left: {{type: opencv, index_or_path: "{left_device}", '
+        f'width: {width}, height: {height}, fps: {fps}, warmup_s: 1, '
+        f'fourcc: "{fourcc}", backend: 200}}, '
+        f'wrist_right: {{type: opencv, index_or_path: "{right_device}", '
+        f'width: {width}, height: {height}, fps: {fps}, warmup_s: 1, '
+        f'fourcc: "{fourcc}", backend: 200}} '
+        "}'"
+    )
     return "\n".join(
         [
             "",
             ENV_BLOCK_START,
             "# UVC 손목카메라는 같은 serial(SN0001)로 잡힐 수 있어 record 전에 사람이 확인합니다.",
-            'ZMQ_CAMERA_KEYS="front wrist_left wrist_right"',
-            "ZMQ_WRIST_LEFT_KIND=opencv",
-            "ZMQ_WRIST_LEFT_CAMERA_NAME=wrist_left",
-            "ZMQ_WRIST_LEFT_PORT=5556",
-            f"ZMQ_WRIST_LEFT_DEVICE={left_device}",
-            f"ZMQ_WRIST_LEFT_WIDTH={width}",
-            f"ZMQ_WRIST_LEFT_HEIGHT={height}",
-            f"ZMQ_WRIST_LEFT_FPS={fps}",
-            "ZMQ_WRIST_LEFT_JPEG_QUALITY=80",
-            "ZMQ_WRIST_LEFT_BACKEND=200",
-            f"ZMQ_WRIST_LEFT_FOURCC={fourcc}",
-            "ZMQ_WRIST_RIGHT_KIND=opencv",
-            "ZMQ_WRIST_RIGHT_CAMERA_NAME=wrist_right",
-            "ZMQ_WRIST_RIGHT_PORT=5557",
-            f"ZMQ_WRIST_RIGHT_DEVICE={right_device}",
-            f"ZMQ_WRIST_RIGHT_WIDTH={width}",
-            f"ZMQ_WRIST_RIGHT_HEIGHT={height}",
-            f"ZMQ_WRIST_RIGHT_FPS={fps}",
-            "ZMQ_WRIST_RIGHT_JPEG_QUALITY=80",
-            "ZMQ_WRIST_RIGHT_BACKEND=200",
-            f"ZMQ_WRIST_RIGHT_FOURCC={fourcc}",
-            "ROBOT_CAMERAS='{ front: {type: zmq, server_address: \"127.0.0.1\", port: 5555, camera_name: \"front\", width: 640, height: 480, fps: 15, warmup_s: 5, timeout_ms: 5000}, wrist_left: {type: zmq, server_address: \"127.0.0.1\", port: 5556, camera_name: \"wrist_left\", width: 640, height: 480, fps: 30, warmup_s: 3, timeout_ms: 5000}, wrist_right: {type: zmq, server_address: \"127.0.0.1\", port: 5557, camera_name: \"wrist_right\", width: 640, height: 480, fps: 30, warmup_s: 3, timeout_ms: 5000}}'",
+            f"WRIST_LEFT_DEVICE={left_device}",
+            f"WRIST_RIGHT_DEVICE={right_device}",
+            robot_cameras,
             ENV_BLOCK_END,
             "",
         ]
@@ -194,27 +187,8 @@ def update_env(env_file: Path, block: str) -> None:
     output: list[str] = []
     skipping = False
     keys = {
-        "ZMQ_CAMERA_KEYS",
-        "ZMQ_WRIST_LEFT_KIND",
-        "ZMQ_WRIST_LEFT_CAMERA_NAME",
-        "ZMQ_WRIST_LEFT_PORT",
-        "ZMQ_WRIST_LEFT_DEVICE",
-        "ZMQ_WRIST_LEFT_WIDTH",
-        "ZMQ_WRIST_LEFT_HEIGHT",
-        "ZMQ_WRIST_LEFT_FPS",
-        "ZMQ_WRIST_LEFT_JPEG_QUALITY",
-        "ZMQ_WRIST_LEFT_BACKEND",
-        "ZMQ_WRIST_LEFT_FOURCC",
-        "ZMQ_WRIST_RIGHT_KIND",
-        "ZMQ_WRIST_RIGHT_CAMERA_NAME",
-        "ZMQ_WRIST_RIGHT_PORT",
-        "ZMQ_WRIST_RIGHT_DEVICE",
-        "ZMQ_WRIST_RIGHT_WIDTH",
-        "ZMQ_WRIST_RIGHT_HEIGHT",
-        "ZMQ_WRIST_RIGHT_FPS",
-        "ZMQ_WRIST_RIGHT_JPEG_QUALITY",
-        "ZMQ_WRIST_RIGHT_BACKEND",
-        "ZMQ_WRIST_RIGHT_FOURCC",
+        "WRIST_LEFT_DEVICE",
+        "WRIST_RIGHT_DEVICE",
         "ROBOT_CAMERAS",
     }
 
