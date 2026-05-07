@@ -128,6 +128,46 @@ export interface RobotObject {
   createdAt: string;
 }
 
+// ─── 자세 실시간 버퍼 ───────────────────────
+
+/** 실시간 자세 추이 한 포인트 (usePerceptionStore.postureHistory 배열 요소) */
+export interface PosturePoint {
+  /** 수집 시각 (ms) */
+  t: number;
+  pitchDeg: number | null;
+  status: PostureMainStatus;
+}
+
+// ─── 자세 히스토리 ──────────────────────────
+
+/** 자세 히스토리 단건 레코드 (GET /api/history/posture) — interval_minutes 단위 집계 */
+export interface PostureRecord {
+  /** 시간대 "HH:MM" */
+  time: string;
+  /** good=정상 | warning=주의 | bad=거북목 */
+  status: 'good' | 'warning' | 'bad';
+  /** 해당 구간 평균 목 각도 */
+  neckAngle: number | null;
+}
+
+/** 자세 일일 요약 (GET /api/history/posture/summary) */
+export interface PostureSummaryData {
+  /** 정상 자세 비율 (0–100) */
+  goodPostureRatio: number;
+  /** 거북목 감지 횟수 */
+  turtleNeckCount: number;
+  /** 가장 나쁜 시간대 문자열 */
+  worstTimeRange: string;
+}
+
+/** 시간대별 집계 (FE에서 PostureRecord[] 를 시간별로 집계) */
+export interface PostureHourlyStat {
+  hour: number;
+  good: number;
+  warning: number;
+  bad: number;
+}
+
 // ─── AI 판단 ─────────────────────────────────
 
 /** AI 판단 응답 (Reason Response) */
@@ -179,11 +219,14 @@ export interface PerceptionStoreState {
   posture: PostureState;
   drowsiness: DrowsinessState;
   selectedDetection: Detection | null;
+  postureHistory: PosturePoint[];
 
   setDetections: (detections: Detection[]) => void;
   setPosture: (posture: PostureState) => void;
   setDrowsiness: (drowsiness: DrowsinessState) => void;
   setSelectedDetection: (detection: Detection | null) => void;
+  appendPostureHistory: (point: PosturePoint) => void;
+  clearPostureHistory: () => void;
 }
 
 /** useSystemStore 상태 */
