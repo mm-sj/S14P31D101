@@ -220,6 +220,7 @@ export interface PerceptionStoreState {
   drowsiness: DrowsinessState;
   selectedDetection: Detection | null;
   postureHistory: PosturePoint[];
+  focusSessionRunning: boolean;
 
   setDetections: (detections: Detection[]) => void;
   setPosture: (posture: PostureState) => void;
@@ -227,6 +228,7 @@ export interface PerceptionStoreState {
   setSelectedDetection: (detection: Detection | null) => void;
   appendPostureHistory: (point: PosturePoint) => void;
   clearPostureHistory: () => void;
+  setFocusSessionRunning: (running: boolean) => void;
 }
 
 /** useSystemStore 상태 */

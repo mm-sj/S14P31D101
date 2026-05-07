@@ -32,19 +32,20 @@ export const usePerceptionStore = create<PerceptionStoreState>()((set) => ({
   drowsiness: INITIAL_DROWSINESS,
   selectedDetection: null,
   postureHistory: [],
+  focusSessionRunning: false,
 
   setDetections: (detections) => set({ detections }),
 
-  // setPosture 호출 시 history 버퍼에 자동 append
+  // 세션 실행 중일 때만 history 버퍼에 append
   setPosture: (posture) =>
     set((s) => {
+      if (!s.focusSessionRunning) return { posture };
       const point: PosturePoint = {
         t: Date.now(),
         pitchDeg: posture.pitchDeg,
         status: posture.mainStatus,
       };
-      const postureHistory = [...s.postureHistory, point].slice(-HISTORY_MAX);
-      return { posture, postureHistory };
+      return { posture, postureHistory: [...s.postureHistory, point].slice(-HISTORY_MAX) };
     }),
 
   setDrowsiness: (drowsiness) => set({ drowsiness }),
@@ -57,4 +58,6 @@ export const usePerceptionStore = create<PerceptionStoreState>()((set) => ({
     })),
 
   clearPostureHistory: () => set({ postureHistory: [] }),
+
+  setFocusSessionRunning: (running) => set({ focusSessionRunning: running }),
 }));
