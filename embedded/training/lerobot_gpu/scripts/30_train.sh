@@ -108,11 +108,16 @@ if [[ -n "${TRAIN_LR:-}" ]]; then
   CMD+=("--policy.optimizer_lr=${TRAIN_LR}")
 fi
 
+LOG_DIR="${TRAIN_OUTPUT_DIR}/logs"
+mkdir -p "$LOG_DIR"
+LOG_FILE="${LOG_DIR}/train_$(date +%Y%m%d_%H%M%S).log"
+
 echo "[info] env file: $ENV_FILE"
 echo "[info] CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
 echo "[info] PYTORCH_CUDA_ALLOC_CONF=$PYTORCH_CUDA_ALLOC_CONF"
+echo "[info] log file: $LOG_FILE"
 printf 'Running:'
 printf ' %q' "${CMD[@]}"
 printf '\n'
 
-"${CMD[@]}"
+"${CMD[@]}" 2>&1 | tee -a "$LOG_FILE"
