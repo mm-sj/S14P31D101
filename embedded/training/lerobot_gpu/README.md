@@ -9,7 +9,7 @@ GPU 서버에서 SO-101 LeRobot policy를 학습하기 위한 최소 번들입�
 - GPU: NVIDIA L40S, `CUDA_VISIBLE_DEVICES=0`
 - Python: 3.10
 - 설치 방식: `conda + pip`
-- Dataset 예시: `ssafy-d101/desk_clear_keys_left_v2`
+- Dataset 예시: `ssafy-d101/desk_clear_buds_left_o1`
 - 기본 policy: `act`
 
 팔 기준:
@@ -28,20 +28,20 @@ source setup_env.sh
 conda activate lerobot
 
 bash scripts/00_check_env.sh
-bash scripts/10_inspect_dataset.sh configs/keys_v2_inspect.env
-bash scripts/30_train.sh configs/keys_v2_smoke.env
+bash scripts/10_inspect_dataset.sh configs/buds_left_o1_inspect.env
+bash scripts/30_train.sh configs/buds_left_o1_no_wrist_right_smoke.env
 ```
 
-smoke train이 통과하면 본 학습을 실행합니다.
+smoke train이 통과하면 `wrist_right` 카메라를 policy 입력에서 제외한 본 학습을 실행합니다.
 
 ```bash
-bash scripts/30_train.sh configs/keys_v2_train.env
+bash scripts/30_train.sh configs/buds_left_o1_no_wrist_right_train.env
 ```
 
 중간에 Jupyter 세션이 끊겼거나 학습을 재개해야 하면 같은 env 파일로 resume합니다.
 
 ```bash
-bash scripts/31_resume_train.sh configs/keys_v2_train.env
+bash scripts/31_resume_train.sh configs/buds_left_o1_no_wrist_right_train.env
 ```
 
 ## 파일 역할
@@ -49,9 +49,12 @@ bash scripts/31_resume_train.sh configs/keys_v2_train.env
 | 파일 | 역할 |
 |---|---|
 | `setup_env.sh` | conda 환경 생성, LeRobot v0.4.4 설치 |
+| `configs/buds_left_o1_inspect.env` | 왼팔 buds o1 dataset 검사 예시 |
 | `configs/keys_v2_inspect.env` | 왼팔 desk clear dataset 검사 예시 |
 | `configs/keys_v2_smoke.env` | 짧은 검증 학습용 설정 예시 |
 | `configs/keys_v2_train.env` | 본 학습용 설정 예시 |
+| `configs/buds_left_o1_no_wrist_right_smoke.env` | buds o1 `wrist_right` 제외 짧은 검증 학습용 설정 |
+| `configs/buds_left_o1_no_wrist_right_train.env` | buds o1 `wrist_right` 제외 본 학습용 설정 |
 | `configs/pen_v1_smoke.env` | 오른팔 pen 기존 검증 학습용 설정 |
 | `configs/pen_v1_train.env` | 오른팔 pen 기존 본 학습용 설정 |
 | `scripts/00_check_env.sh` | Python, torch, CUDA, HF 로그인 확인 |
@@ -65,7 +68,7 @@ bash scripts/31_resume_train.sh configs/keys_v2_train.env
 `10_inspect_dataset.sh`용 최소 env:
 
 ```bash
-DATASET_REPO_ID=ssafy-d101/desk_clear_keys_left_v2
+DATASET_REPO_ID=ssafy-d101/desk_clear_buds_left_o1
 DATASET_ROOT=
 EXPECTED_CAMERA_KEYS="front wrist_left wrist_right"
 ```
@@ -73,10 +76,10 @@ EXPECTED_CAMERA_KEYS="front wrist_left wrist_right"
 `30_train.sh`용 본 학습 env의 핵심 값:
 
 ```bash
-DATASET_REPO_ID=ssafy-d101/desk_clear_keys_left_v2
-TRAIN_OUTPUT_DIR=outputs/keys_v2_train
-TRAIN_JOB_NAME=desk_clear_keys_left_v2_act_v1
-POLICY_REPO_ID=ssafy-d101/desk_clear_keys_left_v2_act_v1
+DATASET_REPO_ID=ssafy-d101/desk_clear_buds_left_o1
+TRAIN_OUTPUT_DIR=outputs/buds_left_o1_no_wrist_right_b16_20000_cs50_as_10_5e-5
+TRAIN_JOB_NAME=buds_left_o1_act_no_wrist_right_b16_20000_cs50_as_10_5e-5
+POLICY_REPO_ID=ssafy-d101/buds_left_o1_act_no_wrist_right_b16_20000_cs50_as_10_5e-5
 POLICY_PUSH_TO_HUB=true
 ```
 

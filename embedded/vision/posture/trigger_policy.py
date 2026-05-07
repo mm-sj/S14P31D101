@@ -1,0 +1,160 @@
+"""거북목/졸음 트리거 정책 — 시계열 누적·회복·쿨다운 관리.
+
+PostureEngine이 매 프레임 반환하는 main_status 스트림을 받아서
+30분 누적 → 알림 단계(1/2/3) 판정.
+
+설계 문서: embedded/docs/282_posture_주기전송_size3d_구현계획.md §8
+설정 파일: embedded/config/posture_thresholds.yaml
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+try:
+    import yaml
+    _YAML_AVAILABLE = True
+except ImportError:
+    _YAML_AVAILABLE = False
+
+_CONFIG_PATH = Path(__file__).parent.parent.parent / "config" / "posture_thresholds.yaml"
+
+
+def _load_config() -> dict:
+    """설정 파일 로드. 파일 없거나 yaml 미설치 시 기본값 반환."""
+    if not _YAML_AVAILABLE or not _CONFIG_PATH.exists():
+        return {}
+    with open(_CONFIG_PATH, encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+def _build_defaults(cfg: dict) -> dict:
+    """config dict에서 트리거 파라미터 추출. 누락된 키는 기본값으로."""
+    t = cfg.get("trigger", {})
+    return {
+        "alert_threshold_sec": t.get("alert_threshold_sec", 30 * 60),
+        "recovery_sec":        t.get("recovery_sec", 60.0),
+        "cooldown_sec":        {int(k): v for k, v in t.get("cooldown_sec", {1: 1200, 2: 1800, 3: 1800}).items()},
+        "dismiss_sec":         t.get("dismiss_sec", 60 * 60),
+        "bad_statuses":        frozenset(t.get("bad_statuses", ["turtle_neck", "warning", "posture_lean"])),
+        "max_gap_sec":         t.get("max_gap_sec", 5.0),
+        "messages":            {int(k): v for k, v in cfg.get("alert_messages", {}).items()},
+    }
+
+
+_cfg = _build_defaults(_load_config())
+
+# 모듈 레벨 상수 (테스트·외부 참조용)
+BAD_STATUSES        = _cfg["bad_statuses"]
+ALERT_THRESHOLD_SEC = _cfg["alert_threshold_sec"]
+RECOVERY_SEC        = _cfg["recovery_sec"]
+COOLDOWN_SEC        = _cfg["cooldown_sec"]
+DISMISS_SEC         = _cfg["dismiss_sec"]
+MAX_GAP_SEC         = _cfg["max_gap_sec"]
+_MESSAGES           = _cfg["messages"] or {
+    1: "자세가 안 좋아 보여요. 잠깐 스트레칭 해보는 건 어떨까요?",
+    2: "거북목 자세가 오래 지속되고 있어요. 도움을 드릴게요.",
+    3: "자세를 바르게 해주세요. 목 건강이 중요합니다.",
+}
+
+
+@dataclass
+class AlertEvent:
+    level: int          # 1=음성만, 2=물병밀기, 3=반복
+    reason: str         # "neck_alert" | "drowsy"
+    message: str = ""   # TTS에 넘길 텍스트
+
+
+class TriggerPolicy:
+    """main_status 스트림 → 30분 누적 → AlertEvent 반환.
+
+    사용 예
+    -------
+        policy = TriggerPolicy()
+        ...
+        event = policy.update(result.main_status, time.monotonic())
+        if event:
+            handle_alert(event)
+
+    쿨다운 중에도 감지·누적은 계속된다. "알림만" 비활성화.
+    """
+
+    def __init__(self) -> None:
+        self._accumulated_bad_sec: float = 0.0
+        self._last_bad_time: Optional[float] = None   # 직전 bad 프레임 시각 (구간 계산용)
+        self._recovery_start: Optional[float] = None  # 정상 복귀 시작 시각
+        self._alert_level: int = 1
+        self._last_alert_time: float = 0.0
+        self._dismissed_until: float = 0.0
+
+    # ── 외부 인터페이스 ───────────────────────────────────────────────────
+
+    def update(self, main_status: str, now: float) -> Optional[AlertEvent]:
+        """매 프레임(또는 주기) 호출. 알림 발동 조건이 되면 AlertEvent 반환."""
+        if main_status in BAD_STATUSES:
+            return self._on_bad(now)
+        else:
+            self._on_normal(now)
+            return None
+
+    def dismiss(self, now: float) -> None:
+        """"괜찮아" 발화 시 호출 — DISMISS_SEC 동안 알림 비활성화."""
+        self._dismissed_until = now + DISMISS_SEC
+
+    def reset(self) -> None:
+        """테스트·수동 리셋용."""
+        self.__init__()
+
+    # ── 내부 상태 전이 ────────────────────────────────────────────────────
+
+    def _on_bad(self, now: float) -> Optional[AlertEvent]:
+        """나쁜 자세 프레임 처리."""
+        self._recovery_start = None
+
+        if self._last_bad_time is not None:
+            elapsed = now - self._last_bad_time
+            if elapsed < MAX_GAP_SEC:
+                self._accumulated_bad_sec += elapsed
+        self._last_bad_time = now
+
+        if self._accumulated_bad_sec >= ALERT_THRESHOLD_SEC:
+            if now > self._dismissed_until and self._cooldown_expired(now):
+                return self._fire_alert(now)
+
+        return None
+
+    def _on_normal(self, now: float) -> None:
+        """정상 자세 프레임 처리."""
+        self._last_bad_time = None
+
+        if self._recovery_start is None:
+            self._recovery_start = now
+
+        if now - self._recovery_start >= RECOVERY_SEC:
+            self._accumulated_bad_sec = 0.0
+            self._alert_level = 1
+            self._recovery_start = None
+
+    def _cooldown_expired(self, now: float) -> bool:
+        cooldown = COOLDOWN_SEC.get(self._alert_level, 30 * 60)
+        return now - self._last_alert_time >= cooldown
+
+    def _fire_alert(self, now: float) -> AlertEvent:
+        level = self._alert_level
+        self._last_alert_time = now
+        self._accumulated_bad_sec = 0.0
+        self._alert_level = min(self._alert_level + 1, 3)
+
+        return AlertEvent(
+            level=level,
+            reason="neck_alert",
+            message=_MESSAGES.get(level, "자세를 확인해주세요."),
+        )
+
+    # ── 디버그용 ─────────────────────────────────────────────────────────
+
+    @property
+    def accumulated_min(self) -> float:
+        return round(self._accumulated_bad_sec / 60, 1)

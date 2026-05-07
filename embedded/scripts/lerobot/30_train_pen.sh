@@ -107,6 +107,10 @@ if [[ -n "${POLICY_REPO_ID:-}" ]]; then
   CMD+=("--policy.repo_id=${POLICY_REPO_ID}")
 fi
 
+if [[ -n "${POLICY_INPUT_FEATURES:-}" ]]; then
+  CMD+=("--policy.input_features=${POLICY_INPUT_FEATURES}")
+fi
+
 if [[ -n "${ACT_DIM_MODEL:-}" ]]; then
   CMD+=("--policy.dim_model=${ACT_DIM_MODEL}")
 fi
