@@ -2,7 +2,7 @@
 
 > **변경**: v1은 `network/server.py`가 비어있다는 전제로 작성됐으나, 실제 server.py(351줄)는 이미 `32_run_policy.sh`를 subprocess로 호출하는 구조로 통합되어 있음. v2는 그 사실을 반영해 작업 범위를 재정의함.
 
-작성 시점 브랜치: `S14P31D101-329-feat-network_lerobot-001-em`
+최근 갱신 시점 브랜치: `S14P31D101-329-feat-network_lerobot-002-em`
 
 ## 1. 목표
 
@@ -58,7 +58,13 @@
 
 `32_run_policy.sh:292,301-305,348-352`는 `EVAL_WRIST_RIGHT_DEVICE`를 항상 require하고 wrist_right 카메라를 JSON에 강제 포함. eval env가 `CAMERA_MODE=front_wrist_left`, `AUX_CAMERA_ARM_ENABLE=false`여도 이 부분은 우회 안 됨. wrapper(`33_run_policy_no_wrist_right.sh`)가 `ROBOT_CAMERAS_DIRECT=` 빈 값으로 export하지만 32 측의 require 체크는 그 이전.
 
-### 3.5 비어 있는 본인 영역
+### 3.5 환경 변수 파일 구분 (teleop.env vs robot.env)
+
+- `config/lerobot/teleop.env`: leader/follower 포트·ID 매핑. `00_check_hw.sh`가 source. teleop·calibration·record 워크플로우에서 사용.
+- `config/lerobot/robot.env`: follower(로봇) 포트·카메라 device·평가 카메라 사양. `32_run_policy.sh`가 source. **정책 실행 경로에서만 검증됨.**
+- `00_check_hw.sh`는 robot.env를 검사하지 않음. 32_run_policy.sh가 robot.env 부재나 placeholder 잔존 시 사전 에러로 거부 (line 151-162, 291-299).
+
+### 3.6 비어 있는 본인 영역
 
 - `robot/imitation.py`, `robot/arm_controller.py` 0줄
 - `gpu/act_runtime.py` Protocol만 23줄 — `pause/resume/is_running`만 정의, lifecycle (open/close, async startup/shutdown) 메서드 부재
@@ -104,16 +110,30 @@ profile 이름이 길어 가독성 손실. 짧은 alias 만들고 alias eval env
 
 ### Phase 0 — 정책 단독 검증 (내 영역 100%)
 
-server.py 없이 CLI만으로 검증.
+server.py 없이 CLI만으로 검증. 점검 항목을 **자동(스크립트가 거부)**과 **수동(사용자 책임)**으로 분리한다.
 
-사전 점검 (32_run_policy.sh가 사전 에러로 처리하는 항목):
+#### 자동 검증
+
+`00_check_hw.sh`가 책임지는 항목:
+- udev 룰 + `/dev/so101_*` 안정 심링크
+- `teleop.env` 매핑 (leader/follower 포트·ID)
+- USB 포트 / RealSense / 모터 / teleop 진입 가능성
+- ⚠️ **신규 환경에서는 `bootstrap.sh` 또는 `install_ros2_humble.sh` 안내가 `teleop.env.example` 복사 후 00을 실행하도록 정렬돼야 함.** 00 자체는 `teleop.env` 부재 시 명시적 에러를 내지 않고 `[[ -f ... ]]` 가드로 source만 건너뛰어 그대로 진행됨 → CONFIGURED_SIDES 가 빈 상태가 되어 매핑 확인이 무의미해짐.
+
+`32_run_policy.sh`가 책임지는 항목 (실행 시 사전 에러):
 - `uv` 설치 (32_run_policy.sh:151-162)
 - `config/lerobot/robot.env` 존재 + placeholder 치환 완료 (line 159, 294-297)
-- 카메라 디바이스 점검: `EVAL_WRIST_LEFT_DEVICE`, `EVAL_WRIST_RIGHT_DEVICE`(no-wrist-right여도 32가 require)
+- 카메라 디바이스: `EVAL_WRIST_LEFT_DEVICE`, `EVAL_WRIST_RIGHT_DEVICE` (no-wrist-right 모델이어도 32가 require — Phase 1 분기 적용 전까지 실 device 또는 dummy 필요)
+
+`scripts/lerobot/checks/05_check_zmq_streams.sh` (별도 자동 스크립트, 00 시퀀스 외):
+- ZMQ 스트림이 필요한 워크플로우(예: ZMQ teleop/record)에서 정책 실행 전에 별도 실행. 현재 00 시퀀스에 포함되지 않음.
+
+#### 수동 체크 (자동화되지 않음)
+
 - `huggingface-cli login` (POLICY_REPO_ID 다운로드용)
 - Jetson torch JP v61 wheel 적용 (cu126 SBSA wheel은 Orin compute 8.7에서 `cudaErrorNoKernelImageForDevice`)
-- `00_check_hw.sh` 통과
 - 수동 시작 자세 정렬 (eval env가 `AUTO_REST_MOVES=false`, `REST_MAX_START_DELTA_DEG=0`이라 자동 보정 없음)
+- 학습 데이터 첫 프레임 사진을 큰 화면에 띄워두고 실 자세와 비교
 
 실행:
 ```bash
