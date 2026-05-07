@@ -38,8 +38,8 @@ def main():
     # 🦾 2호기 장비 제어 (좌우 개별)
     parser.add_argument("--left-arm", choices=["on", "off"], default="on")
     parser.add_argument("--right-arm", choices=["on", "off"], default="on")
-    parser.add_argument("--left-wrist-cam", choices=["on", "off"], default="on")
-    parser.add_argument("--right-wrist-cam", choices=["on", "off"], default="on")
+    parser.add_argument("--left-arm-cam", choices=["on", "off"], default="on")
+    parser.add_argument("--right-arm-cam", choices=["on", "off"], default="on")
     
     parser.add_argument("--mock-all", action="store_true", help="전체 시뮬레이션 모드")
     
@@ -47,7 +47,7 @@ def main():
 
     if args.mock_all:
         args.top_cam = args.front_cam = args.touch_panel = args.speaker_and_mic = "off"
-        args.left_arm = args.right_arm = args.left_wrist_cam = args.right_wrist_cam = "off"
+        args.left_arm = args.right_arm = args.left_arm_cam = args.right_arm_cam = "off"
 
     # 백엔드 시뮬레이터에 전달할 환경 변수
     common_env = {
@@ -58,8 +58,8 @@ def main():
         "MOCK_VOICE": "true" if args.speaker_and_mic == "off" else "false",
         "MOCK_LEFT_ARM": "true" if args.left_arm == "off" else "false",
         "MOCK_RIGHT_ARM": "true" if args.right_arm == "off" else "false",
-        "MOCK_LEFT_WRIST": "true" if args.left_wrist_cam == "off" else "false",
-        "MOCK_RIGHT_WRIST": "true" if args.right_wrist_cam == "off" else "false"
+        "MOCK_LEFT_ARM_CAM": "true" if args.left_arm_cam == "off" else "false",
+        "MOCK_RIGHT_ARM_CAM": "true" if args.right_arm_cam == "off" else "false"
     }
 
     processes = []
@@ -87,7 +87,7 @@ def main():
                 processes.append(run_process("Robot-Server", r_cmd, cwd="embedded", env=common_env))
 
             # 손목 카메라 sender (BE MJPEG /api/vision/upload/arm-{left,right})
-            if args.left_wrist_cam == "on" or args.right_wrist_cam == "on":
+            if args.left_arm_cam == "on" or args.right_arm_cam == "on":
                 w_cmd = f"python scripts/wrist_to_server.py --be-url http://{args.backend_ip}:8000"
                 processes.append(run_process("Wrist-Sender", w_cmd, cwd="embedded", env=common_env))
 

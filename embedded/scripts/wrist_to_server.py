@@ -8,7 +8,7 @@ BE의 POST /api/vision/upload/{camera_id} (camera_id ∈ {arm-left, arm-right})
 - BACKEND_HOST: BE 호스트 (default: 127.0.0.1) — `--be-url` 미지정 시 fallback
 - HOST_WRIST_LEFT_DEVICE / HOST_WRIST_RIGHT_DEVICE: by-path device 경로
   (host.local.env 패턴; embedded/config/lerobot/host.local.env 참조)
-- MOCK_LEFT_WRIST / MOCK_RIGHT_WRIST: "true" 면 해당 wrist capture 스킵
+- MOCK_LEFT_ARM_CAM / MOCK_RIGHT_ARM_CAM: "true" 면 해당 wrist capture 스킵
 - WRIST_CAPTURE_FPS: capture fps (default: 30; upload 는 5fps 별도 제한)
 - WRIST_FOURCC: V4L2 fourcc (default: MJPG)
 
@@ -43,6 +43,7 @@ logger = logging.getLogger("WristSender")
 def _camera_capture_loop(
     camera_id: str,
     device_path: str,
+    camera_index: int,
     capture_fps: int,
     fourcc: str,
     upload_q,
@@ -51,15 +52,21 @@ def _camera_capture_loop(
 ) -> None:
     """단일 wrist 카메라 capture + 5fps upload enqueue 데몬 루프.
 
+    device_path 우선, 비어있으면 camera_index (정수) fallback.
     stop_event 가 set 되면 cap.release() 후 정상 종료.
     """
-    if not device_path:
-        logger.warning("%s: device 경로 비어있음 — capture 스킵 (host.local.env 미설정?)", camera_id)
+    if device_path:
+        cap = cv2.VideoCapture(device_path, cv2.CAP_V4L2)
+        cap_repr = device_path
+    elif camera_index >= 0:
+        cap = cv2.VideoCapture(camera_index)
+        cap_repr = f"index={camera_index}"
+    else:
+        logger.warning("%s: device 경로/인덱스 모두 미설정 — capture 스킵", camera_id)
         return
 
-    cap = cv2.VideoCapture(device_path, cv2.CAP_V4L2)
     if not cap.isOpened():
-        logger.warning("%s: cv2.VideoCapture(%s) 열기 실패", camera_id, device_path)
+        logger.warning("%s: cv2.VideoCapture(%s) 열기 실패", camera_id, cap_repr)
         return
 
     try:
@@ -71,8 +78,8 @@ def _camera_capture_loop(
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
 
         logger.info(
-            "%s: capture 시작 (path=%s, fps=%d, fourcc=%s, upload=5fps)",
-            camera_id, device_path, capture_fps, fourcc,
+            "%s: capture 시작 (%s, fps=%d, fourcc=%s, upload=5fps)",
+            camera_id, cap_repr, capture_fps, fourcc,
         )
 
         last_upload = 0.0
@@ -111,6 +118,18 @@ def main() -> int:
         help="우 wrist UVC by-path device (default: env HOST_WRIST_RIGHT_DEVICE)",
     )
     parser.add_argument(
+        "--left-index",
+        type=int,
+        default=int(os.getenv("HOST_WRIST_LEFT_INDEX", "0")),
+        help="좌 wrist 정수 인덱스 (--left-device 비어있을 때 fallback, default 0)",
+    )
+    parser.add_argument(
+        "--right-index",
+        type=int,
+        default=int(os.getenv("HOST_WRIST_RIGHT_INDEX", "1")),
+        help="우 wrist 정수 인덱스 (--right-device 비어있을 때 fallback, default 1)",
+    )
+    parser.add_argument(
         "--capture-fps",
         type=int,
         default=int(os.getenv("WRIST_CAPTURE_FPS", "30")),
@@ -133,11 +152,11 @@ def main() -> int:
         logger.error("--be-url 또는 BACKEND_HOST 필수. 종료.")
         return 1
 
-    mock_left = os.getenv("MOCK_LEFT_WRIST", "false").lower() == "true"
-    mock_right = os.getenv("MOCK_RIGHT_WRIST", "false").lower() == "true"
+    mock_left = os.getenv("MOCK_LEFT_ARM_CAM", "false").lower() == "true"
+    mock_right = os.getenv("MOCK_RIGHT_ARM_CAM", "false").lower() == "true"
 
     if mock_left and mock_right:
-        logger.info("MOCK_LEFT_WRIST + MOCK_RIGHT_WRIST 모두 true — sender 종료")
+        logger.info("MOCK_LEFT_ARM_CAM + MOCK_RIGHT_ARM_CAM 모두 true — sender 종료")
         return 0
 
     # 종료 신호 핸들러 — lerobot 진입 시 32_run_policy.sh 가 SIGTERM 송신
@@ -162,28 +181,28 @@ def main() -> int:
     if not mock_left:
         t = threading.Thread(
             target=_camera_capture_loop,
-            args=("arm-left", args.left_device, args.capture_fps, args.fourcc,
-                  upload_q, upload_interval, stop_event),
+            args=("arm-left", args.left_device, args.left_index, args.capture_fps,
+                  args.fourcc, upload_q, upload_interval, stop_event),
             daemon=True,
             name="wrist-l-capture",
         )
         t.start()
         started.append(t)
     else:
-        logger.info("MOCK_LEFT_WRIST=true — 좌 wrist capture 스킵")
+        logger.info("MOCK_LEFT_ARM_CAM=true — 좌 wrist capture 스킵")
 
     if not mock_right:
         t = threading.Thread(
             target=_camera_capture_loop,
-            args=("arm-right", args.right_device, args.capture_fps, args.fourcc,
-                  upload_q, upload_interval, stop_event),
+            args=("arm-right", args.right_device, args.right_index, args.capture_fps,
+                  args.fourcc, upload_q, upload_interval, stop_event),
             daemon=True,
             name="wrist-r-capture",
         )
         t.start()
         started.append(t)
     else:
-        logger.info("MOCK_RIGHT_WRIST=true — 우 wrist capture 스킵")
+        logger.info("MOCK_RIGHT_ARM_CAM=true — 우 wrist capture 스킵")
 
     if not started:
         logger.warning("capture 스레드가 하나도 시작되지 않음 — 종료")
