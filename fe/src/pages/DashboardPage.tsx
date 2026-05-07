@@ -1,3 +1,4 @@
+import { useRef, useEffect } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Environment, Grid } from '@react-three/drei';
 import { RobotTelemetry } from '@/components/dashboard/RobotTelemetry';
@@ -43,9 +44,16 @@ const MOCK_DETECTIONS = [
 ];
 
 export default function DashboardPage() {
-  const setDetections = usePerceptionStore((s) => s.setDetections);
-  const mode = useRobotStore((s) => s.mode);
+  const setDetections   = usePerceptionStore((s) => s.setDetections);
+  const mode            = useRobotStore((s) => s.mode);
+  const bboxIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   usePosturePolling();
+
+  useEffect(() => {
+    return () => {
+      if (bboxIntervalRef.current) clearInterval(bboxIntervalRef.current);
+    };
+  }, []);
 
   return (
     <div className="w-full h-full flex gap-4 overflow-hidden">
@@ -99,8 +107,15 @@ export default function DashboardPage() {
       >
         {/* [DEV] bbox 테스트 버튼 — Jetson 연결 후 제거 */}
         <div className="flex gap-2 flex-wrap">
-          <button onClick={() => setDetections(MOCK_DETECTIONS)} className="text-xs px-2 py-1 bg-cyan-800 text-cyan-200 rounded">bbox ON</button>
-          <button onClick={() => setDetections([])} className="text-xs px-2 py-1 bg-zinc-700 text-zinc-300 rounded">bbox OFF</button>
+          <button onClick={() => {
+            if (bboxIntervalRef.current) clearInterval(bboxIntervalRef.current);
+            setDetections([...MOCK_DETECTIONS]);
+            bboxIntervalRef.current = setInterval(() => setDetections([...MOCK_DETECTIONS]), 500);
+          }} className="text-xs px-2 py-1 bg-cyan-800 text-cyan-200 rounded">bbox ON</button>
+          <button onClick={() => {
+            if (bboxIntervalRef.current) { clearInterval(bboxIntervalRef.current); bboxIntervalRef.current = null; }
+            setDetections([]);
+          }} className="text-xs px-2 py-1 bg-zinc-700 text-zinc-300 rounded">bbox OFF</button>
           <button onClick={() => usePerceptionStore.setState({ postureHistory: generateMockPostureHistory() })} className="text-xs px-2 py-1 bg-purple-800 text-purple-200 rounded">자세 mock ON</button>
           <button onClick={() => usePerceptionStore.setState({ postureHistory: [] })} className="text-xs px-2 py-1 bg-zinc-700 text-zinc-300 rounded">자세 mock OFF</button>
         </div>

@@ -101,6 +101,7 @@ export default function ReportPage() {
 
   const loadData = useCallback(async (d: string, mock: boolean) => {
     if (mock) {
+      setLoading(false);
       setRecords(generateMockRecords());
       setSummary(MOCK_SUMMARY);
       return;
