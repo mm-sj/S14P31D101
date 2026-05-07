@@ -118,8 +118,7 @@ export function useJabisWebSocket() {
           }
 
           // 모드 변경 알림
-          // ⚠ 백엔드 REST 핸들러는 현재 이 메시지를 브로드캐스트하지 않음.
-          // 모드 변경은 GNB 의 낙관적 업데이트로 단일 클라이언트 기준 동작.
+          // jetson_bridge 에서 embedded status → mode_change 변환 후 브로드캐스트
           case 'mode_change': {
             const d = msg.data as ModeChangeData | null;
             if (d?.mode) setMode(d.mode);

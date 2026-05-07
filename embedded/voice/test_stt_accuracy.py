@@ -3,10 +3,10 @@
 16발화(명령 7 + 일상 5 + 외래어 3 + 인사 1)를 순차 제시하고 STT 결과를
 정답과 비교해 CER(글자 오류율) + 단순 정답률을 산출한다.
 
-실행 (Jetson에서는 .venv/bin/python 직접 — uv run 금지):
-    cd embedded && .venv/bin/python -m voice.test_stt_accuracy
-    cd embedded && .venv/bin/python -m voice.test_stt_accuracy --rule1 1.2 --label run1_baseline
-    cd embedded && .venv/bin/python -m voice.test_stt_accuracy --rule1 3.0 --vad-threshold 0.003 --label run2_optionE
+실행 (S14P31D101-328 이후 `uv run` 도 동일 동작 — cu126 sources 영구 등록됨):
+    cd embedded && uv run python -m voice.test_stt_accuracy
+    cd embedded && uv run python -m voice.test_stt_accuracy --rule1 1.2 --label run1_baseline
+    cd embedded && uv run python -m voice.test_stt_accuracy --rule1 3.0 --vad-threshold 0.003 --label run2_optionE
 
 308 spike 추가 옵션:
     --rule1 / --rule2 / --vad-threshold : 운영 파라미터를 인자로 토글 (운영 코드 미변경)

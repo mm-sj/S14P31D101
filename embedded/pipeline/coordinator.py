@@ -23,8 +23,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import tempfile
-from pathlib import Path
 from typing import Optional
 
 # [START] BE Integration: 추가된 라이브러리
@@ -34,11 +32,11 @@ import httpx
 
 from lcd.serial_bridge import SerialBridge
 from llm.reason import OllamaReasoner
+from vision.posture.dismiss_ipc import is_dismiss_text, request_dismiss
 from mode.router import ModeRouter
 from mode.state import MODE_STATE, ModeState
 from network.ws_publisher import WSPublisher
-from tts.engine.engine import synthesize_to_file
-from tts.engine.player import play_file
+from tts.engine.player import play_file, speak
 from tts.engine.pre_response import pick_pre_response_cached, pick_pre_response_deterministic
 from voice.detector import MultiWakeWordDetector
 from voice.stt_whisper import WhisperSTT
@@ -123,6 +121,11 @@ class Coordinator:
         if self._lcd is not None:
             self._lcd.send_voice_event("start", "Listening...")
 
+        # 자세 알림 dismiss 감지 — LLM 경유 없이 즉시 처리
+        if is_dismiss_text(text):
+            request_dismiss()
+            logger.info("자세 알림 dismiss 요청 기록 (1시간 비활성화)")
+
         # S14P31D101-324: 선응답 재생 (LLM ~2.6s 무음 구간 흡수). TTS_PRE_RESPONSE=0 으로 비활성.
         # 운영 동기 흐름 보존 — play_file 블로킹 0.3~0.5s 후 router.route 진입.
         maybe_play_pre_response()
@@ -174,7 +177,11 @@ class Coordinator:
             self._voice_state.transition(VoiceState.IDLE)
 
     def _speak(self, text: str) -> None:
-        """동기 TTS: edge-tts로 합성 → Jabra로 재생. on_text 흐름 안에서 블로킹.
+        """동기 TTS: 3-layer fallback (S14P31D101-327 옵션 B) 경유.
+
+        - Layer 1 cache hit  → 사전 합성 wav 즉시 재생 (offline-safe)
+        - Layer 2 cache miss → edge-tts 호출 (timeout 적용)
+        - Layer 3 timeout    → 사전 캐싱된 fail message
 
         Whisper 전사 4~5s + LLM reason 수 초 + 이 TTS 4~5s가 직렬이다. 다음 발화는
         VoicePipeline이 on_text 반환 후 다시 wake 감지를 받아야 들어온다.
@@ -184,14 +191,9 @@ class Coordinator:
         if self._lcd is not None:
             self._lcd.send_voice_event("speaking", text[:40])
         try:
-            # S14P31D101-324 Phase 5 측정: 합성/재생 시작·종료 timestamp 분리
-            tmp = Path(tempfile.mktemp(suffix=".mp3"))
-            logger.info("speak: 합성 시작")
-            asyncio.run(synthesize_to_file(text, tmp))
-            logger.info("speak: 재생 시작")
-            play_file(tmp)
-            logger.info("speak: 재생 종료")
-            tmp.unlink(missing_ok=True)
+            logger.info("speak: 시작")
+            speak(text)
+            logger.info("speak: 종료")
         except Exception as e:
             logger.error(f"TTS 실패: {e}")
         finally:

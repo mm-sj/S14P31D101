@@ -22,6 +22,7 @@ import httpx
 logger = logging.getLogger("gpu.monitor")
 
 _RAM_RE = re.compile(r"RAM\s+(\d+)/(\d+)MB")
+_SWAP_RE = re.compile(r"SWAP\s+(\d+)/(\d+)MB")
 _GR3D_RE = re.compile(r"GR3D_FREQ\s+(\d+)%")
 
 
@@ -30,6 +31,7 @@ class TegrastatsSample:
     ram_used_mb: int
     ram_total_mb: int
     gr3d_pct: int
+    swap_used_mb: int = 0
 
 
 class TegrastatsSampler:
@@ -72,10 +74,12 @@ class TegrastatsSampler:
             m_ram = _RAM_RE.search(line)
             m_gr = _GR3D_RE.search(line)
             if m_ram and m_gr:
+                m_swap = _SWAP_RE.search(line)
                 self._latest = TegrastatsSample(
                     ram_used_mb=int(m_ram.group(1)),
                     ram_total_mb=int(m_ram.group(2)),
                     gr3d_pct=int(m_gr.group(1)),
+                    swap_used_mb=int(m_swap.group(1)) if m_swap else 0,
                 )
 
     def latest(self) -> Optional[TegrastatsSample]:
@@ -114,7 +118,9 @@ class GpuMonitor:
         arbiter,  # type: ignore[no-untyped-def]  (순환 import 방지)
         *,
         idle_ram_baseline_mb: int = 2600,  # 130 idle 2.5GB
-        peak_ram_limit_mb: int = 6144,
+        peak_ram_limit_mb: int = 6400,  # 297 §10: a1 peak 6306 + safety margin 94
+        warn_ram_mb: int = 6400,
+        warn_swap_mb: int = 500,
         leak_tolerance_mb: int = 150,
         interval_s: float = 1.0,
     ) -> None:
@@ -123,8 +129,11 @@ class GpuMonitor:
         self._ps = OllamaPs()
         self._idle_baseline = idle_ram_baseline_mb
         self._peak_limit = peak_ram_limit_mb
+        self._warn_ram = warn_ram_mb
+        self._warn_swap = warn_swap_mb
         self._leak_tolerance = leak_tolerance_mb
         self._interval_s = interval_s
+        self._warn_active = False
         self._task: Optional[asyncio.Task] = None
 
     async def start(self) -> None:
@@ -140,11 +149,34 @@ class GpuMonitor:
         while True:
             await asyncio.sleep(self._interval_s)
             sample = self._tegra.latest()
+            if sample is None:
+                continue
             models = await self._ps.models_loaded()
             from gpu.state import GpuState  # 지연 import
             state = self._arbiter.state
 
-            if sample and sample.ram_used_mb > self._peak_limit and state == GpuState.IDLE:
+            # 297 §10: AND 조건 WARNING (state 무관). RAM 단독 false positive 회피용.
+            warn_now = (
+                sample.ram_used_mb >= self._warn_ram
+                and sample.swap_used_mb >= self._warn_swap
+            )
+            if warn_now and not self._warn_active:
+                logger.warning(
+                    "OOM 마진 경고: ram=%dMB(>=%d) swap=%dMB(>=%d) state=%s models=%d",
+                    sample.ram_used_mb, self._warn_ram,
+                    sample.swap_used_mb, self._warn_swap,
+                    state, models,
+                )
+                self._warn_active = True
+            elif not warn_now and self._warn_active:
+                logger.info(
+                    "OOM 마진 회복: ram=%dMB swap=%dMB",
+                    sample.ram_used_mb, sample.swap_used_mb,
+                )
+                self._warn_active = False
+
+            # CRITICAL: IDLE 상태에서 peak_limit 초과 = 모델 누수 의심
+            if sample.ram_used_mb > self._peak_limit and state == GpuState.IDLE:
                 logger.critical(
                     "누수 의심: state=IDLE ram=%dMB models=%d", sample.ram_used_mb, models
                 )
@@ -159,9 +191,13 @@ class GpuMonitor:
         models = await self._ps.models_loaded()
         return {
             "ram_mb": sample.ram_used_mb if sample else None,
+            "swap_mb": sample.swap_used_mb if sample else None,
             "gr3d_pct": sample.gr3d_pct if sample else None,
             "ps_models": models,
             "tegrastats_available": self._tegra.available,
             "idle_baseline_mb": self._idle_baseline,
             "peak_limit_mb": self._peak_limit,
+            "warn_ram_mb": self._warn_ram,
+            "warn_swap_mb": self._warn_swap,
+            "warn_active": self._warn_active,
         }

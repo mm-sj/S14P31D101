@@ -43,6 +43,8 @@ import cv2
 from vision.vision_camera import RealsenseCamera, draw_detections, np
 from vision.vision_detector import YoloDetector
 from network.client import JabisClient
+from vision.posture.trigger_policy import TriggerPolicy, AlertEvent
+from vision.posture.dismiss_ipc import DismissWatcher
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("VisionPipeline")
@@ -80,6 +82,37 @@ def _build_posture_for_be(result) -> dict:
     }
 
 
+def _handle_alert(event: AlertEvent, be_url: str) -> None:
+    """알림 단계별 처리 — TTS 재생 + 2단계 이상은 BE 팔 액션 요청."""
+    logger.warning("자세 알림 발동 (level=%d): %s", event.level, event.message)
+
+    # TTS 직접 재생 (1호기 스피커)
+    try:
+        import asyncio
+        import tempfile
+        from pathlib import Path as _Path
+        from tts.engine.engine import synthesize_to_file
+        from tts.engine.player import play_file
+
+        tmp = _Path(tempfile.mktemp(suffix=".mp3"))
+        asyncio.run(synthesize_to_file(event.message, tmp))
+        play_file(tmp)
+        tmp.unlink(missing_ok=True)
+    except Exception as e:
+        logger.error("자세 알림 TTS 실패: %s", e)
+
+    # 2단계 이상: BE에 물병 밀기 액션 요청
+    if event.level >= 2 and be_url:
+        try:
+            requests.post(
+                f"{be_url}/api/robot/command",
+                json={"action": "push_bottle", "target": "bottle", "params": {}},
+                timeout=3.0,
+            )
+        except Exception as e:
+            logger.warning("자세 알림 BE 액션 요청 실패: %s", e)
+
+
 def _push_posture_to_be(be_url: str, payload: dict) -> None:
     """BE POST /api/posture/update 호출. 실패 시 warn만."""
     try:
@@ -94,7 +127,7 @@ def _push_posture_to_be(be_url: str, payload: dict) -> None:
         logger.warning("BE posture push 에러: %s", e)
 
 
-def _start_posture_thread(posture_lock: threading.Lock, posture_store: list) -> bool:
+def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_url: str = "") -> bool:
     """D405Camera + PostureEngine을 데몬 스레드로 시작.
 
     posture_store[0]: WS용 dict (간략)
@@ -119,6 +152,9 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list) -> 
     engine.start_calibration(time.monotonic())
     logger.info("D405 PostureEngine 시작 (캘리브레이션 중...)")
 
+    policy = TriggerPolicy()
+    dismiss_watcher = DismissWatcher()
+
     def _loop():
         try:
             while True:
@@ -126,11 +162,29 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list) -> 
                 if frame is None:
                     time.sleep(0.033)
                     continue
-                result = engine.process(frame, time.monotonic())
+                now = time.monotonic()
+                result = engine.process(frame, now)
                 if result is not None:
                     with posture_lock:
                         posture_store[0] = _build_posture_for_ws(result)
                         posture_store[1] = _build_posture_for_be(result)
+
+                    # dismiss 요청 체크 (coordinator "괜찮아" 등 발화)
+                    if dismiss_watcher.check(now):
+                        policy.dismiss(now)
+                        logger.info("자세 알림 1시간 비활성화 (dismiss 요청 감지)")
+
+                    # 트리거 정책 업데이트 — 30분 누적 시 AlertEvent 반환
+                    event = policy.update(result.main_status, now)
+                    if event:
+                        _handle_alert(event, be_url)
+
+                    if logger.isEnabledFor(logging.DEBUG):
+                        logger.debug(
+                            "posture=%s 누적=%.1f분",
+                            result.main_status,
+                            policy.accumulated_min,
+                        )
         except Exception as e:
             logger.error("D405 posture loop 에러: %s", e)
         finally:
@@ -165,7 +219,7 @@ def main():
     # 2. D405 PostureEngine 데몬 스레드 시작 (best-effort)
     posture_lock = threading.Lock()
     posture_store: list = [None, None]  # [0]=WS용, [1]=BE용
-    posture_enabled = _start_posture_thread(posture_lock, posture_store)
+    posture_enabled = _start_posture_thread(posture_lock, posture_store, be_url)
     if not posture_enabled:
         logger.info("자세 전송 비활성화 상태로 계속합니다.")
 

@@ -133,21 +133,29 @@ build_direct_record_cameras() {
 
   RECORD_WRIST_LEFT_DEVICE="${RECORD_WRIST_LEFT_DEVICE:-${EVAL_WRIST_LEFT_DEVICE:-}}"
   RECORD_WRIST_RIGHT_DEVICE="${RECORD_WRIST_RIGHT_DEVICE:-${EVAL_WRIST_RIGHT_DEVICE:-}}"
-  : "${RECORD_WRIST_LEFT_DEVICE:?RECORD_WRIST_LEFT_DEVICE is required for direct camera backend}"
-  : "${RECORD_WRIST_RIGHT_DEVICE:?RECORD_WRIST_RIGHT_DEVICE is required for direct camera backend}"
 
-  if [[ "$RECORD_WRIST_LEFT_DEVICE" == *"REPLACE_WITH"* || "$RECORD_WRIST_RIGHT_DEVICE" == *"REPLACE_WITH"* ]]; then
-    echo "[error] wrist camera device placeholder를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
-    echo "        RECORD_WRIST_LEFT_DEVICE=${RECORD_WRIST_LEFT_DEVICE}" >&2
-    echo "        RECORD_WRIST_RIGHT_DEVICE=${RECORD_WRIST_RIGHT_DEVICE}" >&2
+  if [[ -z "$RECORD_WRIST_LEFT_DEVICE" && -z "$RECORD_WRIST_RIGHT_DEVICE" ]]; then
+    echo "[error] wrist camera가 하나 이상 필요합니다 (RECORD_WRIST_LEFT_DEVICE 또는 RECORD_WRIST_RIGHT_DEVICE)." >&2
     return 2
   fi
 
-  printf '{ front: {type: intelrealsense, serial_number_or_name: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, use_depth: %s}, wrist_left: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}, wrist_right: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}}' \
-    "$front_serial" \
-    "${RECORD_FRONT_WIDTH:-640}" "${RECORD_FRONT_HEIGHT:-480}" "${RECORD_FRONT_FPS:-30}" "${RECORD_FRONT_WARMUP_S:-3}" "${RECORD_FRONT_USE_DEPTH:-false}" \
-    "$RECORD_WRIST_LEFT_DEVICE" "${RECORD_WRIST_LEFT_WIDTH:-640}" "${RECORD_WRIST_LEFT_HEIGHT:-480}" "${RECORD_WRIST_LEFT_FPS:-30}" "${RECORD_WRIST_LEFT_WARMUP_S:-1}" "${RECORD_WRIST_LEFT_FOURCC:-MJPG}" "${RECORD_WRIST_LEFT_BACKEND:-200}" \
-    "$RECORD_WRIST_RIGHT_DEVICE" "${RECORD_WRIST_RIGHT_WIDTH:-640}" "${RECORD_WRIST_RIGHT_HEIGHT:-480}" "${RECORD_WRIST_RIGHT_FPS:-30}" "${RECORD_WRIST_RIGHT_WARMUP_S:-1}" "${RECORD_WRIST_RIGHT_FOURCC:-MJPG}" "${RECORD_WRIST_RIGHT_BACKEND:-200}"
+  if [[ "${RECORD_WRIST_LEFT_DEVICE:-}" == *"REPLACE_WITH"* || "${RECORD_WRIST_RIGHT_DEVICE:-}" == *"REPLACE_WITH"* ]]; then
+    echo "[error] wrist camera device placeholder를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
+    echo "        RECORD_WRIST_LEFT_DEVICE=${RECORD_WRIST_LEFT_DEVICE:-}" >&2
+    echo "        RECORD_WRIST_RIGHT_DEVICE=${RECORD_WRIST_RIGHT_DEVICE:-}" >&2
+    return 2
+  fi
+
+  local cameras
+  cameras="{ front: {type: intelrealsense, serial_number_or_name: \"${front_serial}\", width: ${RECORD_FRONT_WIDTH:-640}, height: ${RECORD_FRONT_HEIGHT:-480}, fps: ${RECORD_FRONT_FPS:-30}, warmup_s: ${RECORD_FRONT_WARMUP_S:-3}, use_depth: ${RECORD_FRONT_USE_DEPTH:-false}}"
+  if [[ -n "${RECORD_WRIST_LEFT_DEVICE:-}" ]]; then
+    cameras+=", wrist_left: {type: opencv, index_or_path: \"${RECORD_WRIST_LEFT_DEVICE}\", width: ${RECORD_WRIST_LEFT_WIDTH:-640}, height: ${RECORD_WRIST_LEFT_HEIGHT:-480}, fps: ${RECORD_WRIST_LEFT_FPS:-30}, warmup_s: ${RECORD_WRIST_LEFT_WARMUP_S:-1}, fourcc: \"${RECORD_WRIST_LEFT_FOURCC:-MJPG}\", backend: ${RECORD_WRIST_LEFT_BACKEND:-200}}"
+  fi
+  if [[ -n "${RECORD_WRIST_RIGHT_DEVICE:-}" ]]; then
+    cameras+=", wrist_right: {type: opencv, index_or_path: \"${RECORD_WRIST_RIGHT_DEVICE}\", width: ${RECORD_WRIST_RIGHT_WIDTH:-640}, height: ${RECORD_WRIST_RIGHT_HEIGHT:-480}, fps: ${RECORD_WRIST_RIGHT_FPS:-30}, warmup_s: ${RECORD_WRIST_RIGHT_WARMUP_S:-1}, fourcc: \"${RECORD_WRIST_RIGHT_FOURCC:-MJPG}\", backend: ${RECORD_WRIST_RIGHT_BACKEND:-200}}"
+  fi
+  cameras+="}"
+  printf '%s' "$cameras"
 }
 
 select_record_robot_cameras() {
