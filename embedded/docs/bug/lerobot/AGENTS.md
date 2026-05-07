@@ -79,3 +79,4 @@ LeRobot 도메인(`scripts/lerobot/`, `config/lerobot/`, `calibration/lerobot/`,
 | [005](./005_policy_no_motion_observation_mismatch.md) | policy eval 무동작과 학습/eval 관측 분포 불일치 의심 | 부분 해결 (eval ZMQ 통일로 무동작 해소) |
 | [006](./006_policy_phase_stall_delta_batch_smoothness.md) | policy가 초반 동작 후 특정 phase에서 멈추고 delta 해석이 혼동됨 | 조사 중 |
 | [007](./007_three_camera_30fps_instability.md) | 3개 카메라 30fps 운용 시 record/eval loop가 30Hz를 안정적으로 못 맞춤 | 부분 해결 (direct + Rerun preview 표준화, 재학습 검증 대기) |
+| [008](./008_record_with_safety_silent_exit.md) | record_with_safety.py 자식이 stdout/stderr 0줄로 즉사 (32/23 공통, Rerun 검은 화면) | ✅ 해결 (LOG_PIPE 제거 + setsid + ESTOP polling 분리, calibration push 병행) |

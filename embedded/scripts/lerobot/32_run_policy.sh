@@ -688,11 +688,11 @@ abort_now() {
   FINAL_PARK_DONE=true
   stop_timer
   if [[ -n "$CMD_PID" ]] && kill -0 "$CMD_PID" 2>/dev/null; then
-    kill "$CMD_PID" 2>/dev/null || true
+    # setsid 로 자식이 별도 process group 이므로 손자까지 group 단위로 종료.
+    kill -- -"$CMD_PID" 2>/dev/null || kill "$CMD_PID" 2>/dev/null || true
     wait "$CMD_PID" 2>/dev/null || true
   fi
   CMD_PID=""
-  cleanup_logs
   exit 130
 }
 
@@ -726,6 +726,7 @@ export LEROBOT_ACTION_LOG="${EVAL_DEBUG_ACTIONS:-${LEROBOT_ACTION_LOG:-false}}"
 export LEROBOT_ACTION_LOG_EVERY="${EVAL_ACTION_LOG_EVERY:-${LEROBOT_ACTION_LOG_EVERY:-10}}"
 export LEROBOT_ACTION_LOG_SNAPSHOT_EVERY="${EVAL_ACTION_LOG_SNAPSHOT_EVERY:-${LEROBOT_ACTION_LOG_SNAPSHOT_EVERY:-30}}"
 export LEROBOT_ACTION_RAW_LOG_FILE="$RUN_RAW_LOG_FILE"
+export PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}"
 
 BASE_CMD=(
   uv
@@ -838,65 +839,48 @@ for ((i=1; i<=NUM_EPISODES; i++)); do
   printf ' %q' "${CMD[@]}"
   printf '\n'
   set +e
-  LOG_TMP_DIR="$(mktemp -d)"
-  LOG_PIPE="$LOG_TMP_DIR/run.pipe"
-  mkfifo "$LOG_PIPE"
-  "${CMD[@]}" >"$LOG_PIPE" 2>&1 &
+  # 자식 stdout/stderr 는 부모 fd 1/2 inherit (line 795 의 exec > >(tee -a "$RUN_LOG_FILE") 2>&1
+  # 으로 RUN_LOG_FILE 에 자동 합류). 이전 mkfifo+read -t 0.2 LOG_PIPE 패턴은 자식 출력을
+  # silent 하게 lose 시켜 008번 버그 — 제거.
+  # setsid 로 자식을 별도 process group 에 두고 kill 시 process group 전체 종료. (손자 생존 방지)
+  setsid -- "${CMD[@]}" <&0 &
   CMD_PID=$!
   TIMER_PID=""
 
-  # .estop watch
-  # read -t 0.2 의 timeout(status>128)일 때 ESTOP_FILE 을 한 번씩 폴링한다.
-  # 발견 시 on_exit 의 final_park (자동 rest 이동)을 건너뛰도록 FINAL_PARK_DONE
-  # 을 kill 직전에 set 한 뒤 CMD_PID 를 종료한다 (kill 후 set 하면 EXIT trap 과 race).
-  # SIGTERM 후 record_with_safety.py 가 모터 토크를 어떻게 풀어내는지는 본 shell
-  # 밖 코드라 실 Jetson 테스트로 검증 필요.
+  # episode_timer — 자식 spawn 직후 기동. 이전엔 자식 stdout 의 "Recording episode" 라인
+  # 매칭으로 트리거했으나, 부모가 자식 stdout 을 직접 read 하지 않는 새 패턴에서는 매칭 불가.
+  # 단순 기동으로 대체. 정확한 episode 시작 매칭이 필요하면 후속에 RUN_LOG_FILE tail -F
+  # grep 사이드카 패턴 검토.
+  if (( EPISODE_REMINDER_INTERVAL_S > 0 )); then
+    episode_timer &
+    TIMER_PID=$!
+  fi
+
+  # ESTOP file watch — 별도 polling 으로 분리.
   estop_seen=false
-  while true; do
-    if IFS= read -r -t 0.2 line; then
-      printf '%s\n' "$line"
-      if [[ "$line" == *"Recording episode "* ]]; then
-        echo
-        echo "==================================="
-        echo "=== Policy 추론 시작 ==="
-        echo "==================================="
-        echo
-        if [[ -z "$TIMER_PID" ]]; then
-          episode_timer &
-          TIMER_PID=$!
-        fi
-      fi
-      continue
-    fi
-
-    read_status=$?
-
+  while kill -0 "$CMD_PID" 2>/dev/null; do
     if [[ -f "$ESTOP_FILE" ]]; then
       echo
       echo "[estop] E-STOP 파일 감지: $ESTOP_FILE"
       echo "[estop] final_park 를 건너뛰고 정책 프로세스를 즉시 종료합니다."
       FINAL_PARK_DONE=true
       estop_seen=true
-      if [[ -n "$CMD_PID" ]] && kill -0 "$CMD_PID" 2>/dev/null; then
-        kill "$CMD_PID" 2>/dev/null || true
-      fi
+      # process group 전체 종료 (자식 + 손자)
+      kill -- -"$CMD_PID" 2>/dev/null || kill "$CMD_PID" 2>/dev/null || true
       break
     fi
+    sleep 0.2
+  done
 
-    # read -t timeout (status > 128) -> 다음 폴링으로
-    if (( read_status > 128 )); then
-      continue
-    fi
-
-    # EOF / pipe close -> 정상 루프 종료
-    break
-  done <"$LOG_PIPE"
-
-  wait "$CMD_PID"
+  wait "$CMD_PID" 2>/dev/null
   wait_status=$?
+  # 127 = "no such job/PID already reaped" — 정상 종료로 간주
+  if (( wait_status == 127 )); then
+    wait_status=0
+  fi
   CMD_PID=""
   stop_timer
-  cleanup_logs
+  # NOTE: cleanup_logs 는 LOG_PIPE 제거로 dead code. 후속 정리 commit 에서 함수 자체 삭제 예정.
   set -e
 
   if [[ "$estop_seen" == "true" ]]; then
