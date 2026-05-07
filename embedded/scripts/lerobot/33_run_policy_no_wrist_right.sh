@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-DEFAULT_PROFILE="config/lerobot/eval_buds_left_o1_act_no_wrist_right_b16_20000_cs50_as_10_5e-5.env"
+DEFAULT_PROFILE="config/lerobot/eval_buds_left_o1_act_no_wrist_right_b16_20000_cs100_as25_lr5e5.env"
 
 if [[ $# -eq 0 ]]; then
   set -- "$DEFAULT_PROFILE"
