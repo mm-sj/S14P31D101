@@ -1,8 +1,23 @@
+import logging
+
 from fastapi import APIRouter, Request, UploadFile, File
 from fastapi.responses import StreamingResponse
 from app.core.vision_manager import vision_manager
+from app.core.jetson_bridge import broadcast_to_fe
 
 router = APIRouter(prefix="/api/vision", tags=["vision"])
+logger = logging.getLogger(__name__)
+
+# camera_id별 사람용 라벨 — FE SystemLog에 표시
+_CAMERA_LABEL = {
+    "top": "Top 카메라 (D456)",
+    "front": "Front 카메라 (D405)",
+    "arm-left": "Left Wrist 카메라",
+    "arm-right": "Right Wrist 카메라",
+}
+# 첫 프레임 도달 시 1회만 로그 발송하기 위한 추적
+_seen_cameras: set[str] = set()
+
 
 @router.get("/stream/{camera_id}")
 async def stream_camera(camera_id: str):
@@ -12,7 +27,7 @@ async def stream_camera(camera_id: str):
     """
     if camera_id not in ["top", "front", "arm-left", "arm-right"]:
         return {"error": "Invalid camera_id"}
-        
+
     return StreamingResponse(
         vision_manager.get_frame_generator(camera_id),
         media_type="multipart/x-mixed-replace; boundary=frame"
@@ -22,10 +37,23 @@ async def stream_camera(camera_id: str):
 async def upload_frame(camera_id: str, file: UploadFile = File(...)):
     """
     1호기/2호기 제슨이 실시간 촬영 프레임을 서버로 업로드할 때 사용.
+    각 camera_id의 첫 프레임이 도달한 순간 FE SystemLog로 "연결됨" 알림 1회 발송.
     """
     if camera_id not in ["top", "front", "arm-left", "arm-right"]:
         return {"error": "Invalid camera_id"}
-        
+
     contents = await file.read()
     vision_manager.update_frame(camera_id, contents)
+
+    if camera_id not in _seen_cameras:
+        _seen_cameras.add(camera_id)
+        label = _CAMERA_LABEL.get(camera_id, camera_id)
+        try:
+            await broadcast_to_fe({
+                "type": "log",
+                "data": {"level": "info", "message": f"📷 {label} 연결됨"}
+            })
+        except Exception as e:
+            logger.debug("camera connect log broadcast 실패 (%s): %s", camera_id, e)
+
     return {"status": "ok"}
