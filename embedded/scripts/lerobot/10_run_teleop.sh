@@ -22,14 +22,14 @@ if [[ ! -f "$ENV_FILE" ]]; then
   exit 1
 fi
 
-# shellcheck disable=SC1090
-source "$ENV_FILE"
 # robot.env 의 EVAL_FRONT_*/EVAL_WRIST_*_DEVICE 변수는 카메라 자동 빌드에 사용합니다.
-# teleop.env 에서 같은 이름으로 override 하면 그 값이 우선합니다.
+# teleop.env 가 같은 이름을 정의하면 그 값이 우선하도록 robot.env 를 먼저 source 합니다.
 if [[ -f "$ROBOT_ENV" ]]; then
   # shellcheck disable=SC1090
   source "$ROBOT_ENV"
 fi
+# shellcheck disable=SC1090
+source "$ENV_FILE"
 # shellcheck disable=SC1091
 source "$ROOT_DIR/scripts/lerobot/lib/common_env.sh"
 
