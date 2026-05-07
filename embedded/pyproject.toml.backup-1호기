@@ -1,0 +1,73 @@
+[project]
+name = "embedded"
+version = "0.1.0"
+description = "Embedded execution layer for ROS2 and LeRobot integration"
+readme = "README.md"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "edge-tts>=6.1.0",
+    "lerobot[feetech] @ git+https://github.com/huggingface/lerobot@v0.4.4",
+    # aarch64(Jetson)에는 PyPI 공식 wheel 없음 → 별도 설치 필요
+    "mediapipe>=0.10.33; platform_machine == 'x86_64'",
+    "numpy>=2.0.0,<2.3.0",
+    # aarch64(Jetson)에는 PyPI 공식 wheel 없음 → 소스 빌드 또는 별도 설치 필요
+    "open3d>=0.19.0; platform_machine == 'x86_64'",
+    # Jetson에서는 CUDA 최적화된 시스템 OpenCV 사용 권장
+    "opencv-python>=4.13.0.92; platform_machine == 'x86_64'",
+    "pyzmq>=26.0.0",
+    "pyrealsense2>=2.57.7.10387; sys_platform == 'linux'",
+    "python-dotenv>=1.2.2",
+    "sounddevice>=0.5.5",
+    "ultralytics==8.4.34",
+    "websockets>=16.0",
+    "httpx>=0.28.1",
+    "pyyaml>=6.0",
+    "openwakeword>=0.6.0",
+    "onnxruntime>=1.18,<1.20",
+    "fastapi>=0.136.0",
+    "uvicorn>=0.44.0",
+    "sherpa-onnx>=1.12.0",
+    "faster-whisper>=1.2.1",
+    # S14P31D101-328: torch/torchvision은 transitive(lerobot/ultralytics)에서도 들어오지만,
+    # `[tool.uv.sources]` 매핑은 직접 deps에만 적용되므로 여기서 명시.
+    # 버전 범위는 lerobot v0.4.4 제약(torch <2.11, torchvision <0.26)과 정합.
+    "torch>=2.2.1,<2.11.0",
+    "torchvision>=0.21.0,<0.26.0",
+]
+
+# S14P31D101-314: STT 측정 도구 (tasks/stt_s1_*.py) 전용 의존성.
+# 운영 코드 (embedded/voice/*) 는 사용하지 않음. 설치는 다음 명령으로:
+#   uv pip install -e ".[dev]"
+# S14P31D101-314: dev-only deps used by STT measurement tools (tasks/stt_s1_*.py).
+# Operational code (embedded/voice/*) does not depend on these.
+[project.optional-dependencies]
+dev = [
+    "jiwer>=4.0.0",
+    "soundfile>=0.13.0",
+]
+
+[tool.uv]
+exclude-dependencies = ["opencv-python-headless"]
+
+# S14P31D101-328: torch cu126 인덱스 영구 등록.
+# 136 핵심 발견 #4 follow-up — `uv run`/`uv sync` 시마다 PyPI default 인덱스의 CPU torch로
+# 회귀하던 문제를 sources 매핑으로 영구 차단. ACT 트랙 진입 전 환경 일원화 목적.
+# 주의 (136 핵심 발견 #3): cu126 wheel은 SBSA 타겟이라 Jetson Orin(compute 8.7) kernel 호출 시
+# `cudaErrorNoKernelImageForDevice` 발생 가능. 메모리 할당/`cuda.is_available()` 수준은 OK.
+# 실 ACT 모델 추론은 Jetson 전용 wheel(JP v61 등) 별도 트랙에서 처리.
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu126" }
+torchvision = { index = "pytorch-cu126" }
+torchaudio = { index = "pytorch-cu126" }
+
+[tool.setuptools.packages.find]
+where = ["."]
+
+[build-system]
+requires = ["setuptools>=42"]
+build-backend = "setuptools.build_meta"
