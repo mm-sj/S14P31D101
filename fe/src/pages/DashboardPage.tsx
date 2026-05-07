@@ -1,3 +1,4 @@
+import { useRef, useEffect } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Environment, Grid } from '@react-three/drei';
 import { RobotTelemetry } from '@/components/dashboard/RobotTelemetry';
@@ -6,8 +7,32 @@ import { RobotTwin } from '@/components/dashboard/RobotTwin';
 import { DeskEnv } from '@/components/dashboard/DeskEnv';
 import { DetectionBoxes } from '@/components/dashboard/DetectionBoxes';
 import { CameraStream } from '@/components/dashboard/CameraStream';
+import { ObjectRegisterPopup } from '@/components/dashboard/ObjectRegisterPopup';
+import { PostureChart } from '@/components/dashboard/PostureChart';
+import { PosturePanel } from '@/components/dashboard/PosturePanel';
+import { FocusTimer } from '@/components/dashboard/FocusTimer';
 import { usePerceptionStore } from '@/stores/usePerceptionStore';
 import { useRobotStore } from '@/stores/useRobotStore';
+import { usePosturePolling } from '@/hooks/usePosturePolling';
+
+// [DEV ONLY] 자세 추이 mock — Jetson 연결 후 제거
+import type { PosturePoint } from '@/types/robot';
+
+function generateMockPostureHistory(): PosturePoint[] {
+  const now    = Date.now();
+  const points: PosturePoint[] = [];
+  for (let i = 59; i >= 0; i--) {
+    const t        = now - i * 3000; // 3초 간격, 약 3분치
+    const progress = 1 - i / 59;    // 0→1 (뒤로 갈수록 피로도 증가)
+    const base     = -8 - progress * 18; // -8° → -26°
+    const pitchDeg = base + (Math.random() - 0.5) * 4;
+    const status: PosturePoint['status'] =
+      pitchDeg < -22 ? 'turtle_neck' :
+      pitchDeg < -15 ? 'warning'     : 'normal';
+    points.push({ t, pitchDeg, status });
+  }
+  return points;
+}
 
 // [DEV ONLY] bbox 테스트용 mock 주입 — Jetson 연결 후 제거
 // size3d.h 다양한 케이스 검증: 5cm / 10cm / 20cm / null(fallback 8cm)
@@ -19,8 +44,16 @@ const MOCK_DETECTIONS = [
 ];
 
 export default function DashboardPage() {
-  const setDetections = usePerceptionStore((s) => s.setDetections);
-  const mode = useRobotStore((s) => s.mode);
+  const setDetections   = usePerceptionStore((s) => s.setDetections);
+  const mode            = useRobotStore((s) => s.mode);
+  const bboxIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  usePosturePolling();
+
+  useEffect(() => {
+    return () => {
+      if (bboxIntervalRef.current) clearInterval(bboxIntervalRef.current);
+    };
+  }, []);
 
   return (
     <div className="w-full h-full flex gap-4 overflow-hidden">
@@ -34,6 +67,8 @@ export default function DashboardPage() {
               로봇 시뮬레이터
             </span>
           </div>
+
+          <ObjectRegisterPopup />
 
           <Canvas orthographic camera={{ position: [0, 1, 0.9], zoom: 700 }}>
             <color attach="background" args={['#18181b']} />
@@ -55,37 +90,68 @@ export default function DashboardPage() {
           </Canvas>
         </div>
 
-        {/* System Log */}
-        <SystemLog />
+        {/* 집중모드: 실시간 자세 추이 / 그 외: System Log */}
+        {mode === 'focus' ? (
+          <div className="flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden">
+            <PostureChart />
+          </div>
+        ) : (
+          <SystemLog />
+        )}
       </section>
 
-      {/* ── Right: Cameras + Telemetry (전체 높이) ── */}
+      {/* [DEV] 플로팅 테스트 패널 — Jetson 연결 후 제거 */}
+      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-3 py-2 bg-zinc-900/90 border border-zinc-700/60 rounded-full shadow-2xl backdrop-blur-sm pointer-events-auto">
+        <span className="text-[10px] text-zinc-600 font-mono uppercase tracking-widest select-none pr-1">DEV</span>
+        <button onClick={() => {
+          if (bboxIntervalRef.current) clearInterval(bboxIntervalRef.current);
+          setDetections([...MOCK_DETECTIONS]);
+          bboxIntervalRef.current = setInterval(() => setDetections([...MOCK_DETECTIONS]), 500);
+        }} className="text-xs px-2.5 py-1 bg-cyan-800 hover:bg-cyan-700 text-cyan-200 rounded-full transition-colors">bbox ON</button>
+        <button onClick={() => {
+          if (bboxIntervalRef.current) { clearInterval(bboxIntervalRef.current); bboxIntervalRef.current = null; }
+          setDetections([]);
+        }} className="text-xs px-2.5 py-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-300 rounded-full transition-colors">bbox OFF</button>
+        <div className="w-px h-4 bg-zinc-700" />
+        <button onClick={() => usePerceptionStore.setState({ postureHistory: generateMockPostureHistory() })} className="text-xs px-2.5 py-1 bg-purple-800 hover:bg-purple-700 text-purple-200 rounded-full transition-colors">자세 ON</button>
+        <button onClick={() => usePerceptionStore.setState({ postureHistory: [] })} className="text-xs px-2.5 py-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-300 rounded-full transition-colors">자세 OFF</button>
+      </div>
+
+      {/* ── Right: 모드별 패널 ── */}
       <section
         key={mode}
         className="w-[400px] shrink-0 flex flex-col gap-3 min-h-0 overflow-hidden"
       >
-        {/* [DEV] bbox 테스트 버튼 — Jetson 연결 후 제거 */}
-        <div className="flex gap-2">
-          <button onClick={() => setDetections(MOCK_DETECTIONS)} className="text-xs px-2 py-1 bg-cyan-800 text-cyan-200 rounded">bbox ON</button>
-          <button onClick={() => setDetections([])} className="text-xs px-2 py-1 bg-zinc-700 text-zinc-300 rounded">bbox OFF</button>
-        </div>
 
-        {/* 메인 카메라 (1호기 탑뷰 + 정면) */}
-        <div className="sc-panel flex-[3] min-h-0 grid grid-cols-2 gap-3" style={{ animationDelay: '0ms' }}>
-          <CameraStream src="/api/vision/stream/top" label="Top View" />
-          <CameraStream src="/api/vision/stream/front" label="Front (D456)" />
-        </div>
-
-        {/* 손목 카메라 (2호기 양팔) */}
-        <div className="sc-panel flex-[2] min-h-0 grid grid-cols-2 gap-3" style={{ animationDelay: '65ms' }}>
-          <CameraStream src="/api/vision/stream/arm-left" label="Left Wrist" />
-          <CameraStream src="/api/vision/stream/arm-right" label="Right Wrist" />
-        </div>
-
-        {/* 로봇 텔레메트리 (관절/모드/그립) */}
-        <div className="sc-panel flex-[7] min-h-0 flex flex-col overflow-hidden" style={{ animationDelay: '130ms' }}>
-          <RobotTelemetry />
-        </div>
+        {mode === 'focus' ? (
+          /* ── 집중모드: 자세수치 + 타이머 + 시스템로그 ── */
+          <>
+            <div className="sc-panel flex-[4] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '0ms' }}>
+              <PosturePanel />
+            </div>
+            <div className="sc-panel flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '65ms' }}>
+              <FocusTimer />
+            </div>
+            <div className="sc-panel flex-[5] min-h-0 flex flex-col overflow-hidden" style={{ animationDelay: '130ms' }}>
+              <SystemLog />
+            </div>
+          </>
+        ) : (
+          /* ── 기본모드: 카메라 + 텔레메트리 ── */
+          <>
+            <div className="sc-panel flex-[3] min-h-0 grid grid-cols-2 gap-3" style={{ animationDelay: '0ms' }}>
+              <CameraStream src="/api/vision/stream/top" label="Top View" />
+              <CameraStream src="/api/vision/stream/front" label="Front (D456)" />
+            </div>
+            <div className="sc-panel flex-[2] min-h-0 grid grid-cols-2 gap-3" style={{ animationDelay: '65ms' }}>
+              <CameraStream src="/api/vision/stream/arm-left" label="Left Wrist" />
+              <CameraStream src="/api/vision/stream/arm-right" label="Right Wrist" />
+            </div>
+            <div className="sc-panel flex-[7] min-h-0 flex flex-col overflow-hidden" style={{ animationDelay: '130ms' }}>
+              <RobotTelemetry />
+            </div>
+          </>
+        )}
       </section>
     </div>
   );
