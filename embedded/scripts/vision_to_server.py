@@ -56,11 +56,16 @@ def _build_posture_for_ws(result) -> dict:
     docs/07 §2 스키마 기준 + 판정 status, CVA 추가.
     """
     fo = result.forward_offset_metrics or {}
+    fm = result.face_metrics
     return {
         "forward_offset_m": round(float(fo.get("forward_offset", 0.0)), 4),
         "neck_duration_min": 0,
         "main_status": result.main_status,
         "cva_mp_mean_deg": round(float(result.cva_mp_mean_deg or 0.0), 2),
+        "drowsy": {
+            "is_eyes_closed": fm.is_eyes_closed if fm else False,
+            "ear": round(fm.ear, 3) if fm else 0.0,
+        },
     }
 
 
@@ -111,6 +116,48 @@ def _handle_alert(event: AlertEvent, be_url: str) -> None:
             )
         except Exception as e:
             logger.warning("자세 알림 BE 액션 요청 실패: %s", e)
+
+
+def _handle_drowsy_tap(event: AlertEvent, be_url: str) -> None:
+    """졸음 감지 → LLM 우회, BE에 tap 액션 즉시 요청. focus 모드에서만 동작."""
+    from mode.state import MODE_STATE
+
+    if MODE_STATE.get() != "focus":
+        logger.info("졸음 감지됐으나 focus 모드가 아님 (현재=%s), tap 스킵", MODE_STATE.get())
+        return
+
+    logger.warning("졸음 tap 트리거 발동: %s", event.message)
+
+    # TTS 재생 (1호기 스피커)
+    try:
+        import asyncio
+        import tempfile
+        from pathlib import Path as _Path
+        from tts.engine.engine import synthesize_to_file
+        from tts.engine.player import play_file
+
+        tmp = _Path(tempfile.mktemp(suffix=".mp3"))
+        asyncio.run(synthesize_to_file(event.message, tmp))
+        play_file(tmp)
+        tmp.unlink(missing_ok=True)
+    except Exception as e:
+        logger.error("졸음 TTS 실패: %s", e)
+
+    # BE에 tap 액션 직접 요청 (LLM 우회)
+    if be_url:
+        try:
+            requests.post(
+                f"{be_url}/api/robot/command",
+                json={
+                    "action": "tap",
+                    "target": "none",
+                    "arm": "right",
+                    "params": {"description": event.message},
+                },
+                timeout=3.0,
+            )
+        except Exception as e:
+            logger.warning("졸음 tap BE 요청 실패: %s", e)
 
 
 def _push_posture_to_be(be_url: str, payload: dict) -> None:
@@ -174,10 +221,14 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
                         policy.dismiss(now)
                         logger.info("자세 알림 1시간 비활성화 (dismiss 요청 감지)")
 
-                    # 트리거 정책 업데이트 — 30분 누적 시 AlertEvent 반환
-                    event = policy.update(result.main_status, now)
+                    # 트리거 정책 업데이트 — 자세 30분 누적 / 졸음 10+10초
+                    is_eyes_closed = result.face_metrics.is_eyes_closed if result.face_metrics else False
+                    event = policy.update(result.main_status, now, is_eyes_closed=is_eyes_closed)
                     if event:
-                        _handle_alert(event, be_url)
+                        if event.reason == "drowsy" and event.level >= 2:
+                            _handle_drowsy_tap(event, be_url)
+                        else:
+                            _handle_alert(event, be_url)
 
                     if logger.isEnabledFor(logging.DEBUG):
                         logger.debug(
