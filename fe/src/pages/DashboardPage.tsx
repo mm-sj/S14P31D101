@@ -6,6 +6,7 @@ import { RobotTwin } from '@/components/dashboard/RobotTwin';
 import { DeskEnv } from '@/components/dashboard/DeskEnv';
 import { DetectionBoxes } from '@/components/dashboard/DetectionBoxes';
 import { CameraStream } from '@/components/dashboard/CameraStream';
+import { ObjectRegisterPopup } from '@/components/dashboard/ObjectRegisterPopup';
 import { usePerceptionStore } from '@/stores/usePerceptionStore';
 import { useRobotStore } from '@/stores/useRobotStore';
 
@@ -34,6 +35,8 @@ export default function DashboardPage() {
               로봇 시뮬레이터
             </span>
           </div>
+
+          <ObjectRegisterPopup />
 
           <Canvas orthographic camera={{ position: [0, 1, 0.9], zoom: 700 }}>
             <color attach="background" args={['#18181b']} />

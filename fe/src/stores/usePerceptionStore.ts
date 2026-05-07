@@ -32,10 +32,13 @@ export const usePerceptionStore = create<PerceptionStoreState>()((set) => ({
   detections: [] as Detection[],
   posture: INITIAL_POSTURE,
   drowsiness: INITIAL_DROWSINESS,
+  selectedDetection: null,
 
   setDetections: (detections: Detection[]) => set({ detections }),
 
   setPosture: (posture: PostureState) => set({ posture }),
 
   setDrowsiness: (drowsiness: DrowsinessState) => set({ drowsiness }),
+
+  setSelectedDetection: (detection) => set({ selectedDetection: detection }),
 }));

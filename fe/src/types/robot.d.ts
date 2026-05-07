@@ -178,10 +178,12 @@ export interface PerceptionStoreState {
   detections: Detection[];
   posture: PostureState;
   drowsiness: DrowsinessState;
+  selectedDetection: Detection | null;
 
   setDetections: (detections: Detection[]) => void;
   setPosture: (posture: PostureState) => void;
   setDrowsiness: (drowsiness: DrowsinessState) => void;
+  setSelectedDetection: (detection: Detection | null) => void;
 }
 
 /** useSystemStore 상태 */
