@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from gpu.arbiter import GpuArbiter
 from gpu.monitor import GpuMonitor
+from gpu.policy_runner import run_policy
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -95,6 +96,30 @@ async def lifespan(app: FastAPI):
         await gpu_monitor.stop()
 
 app = FastAPI(title="Jabis Jetson 2 API", version="1.0.0", lifespan=lifespan)
+
+
+async def _execute_policy(task_id: str, action: str, target: str, arm: Optional[str]) -> None:
+    """command 수신 후 LeRobot policy를 백그라운드 실행하고 결과를 broadcast."""
+    # 실행 시작 알림
+    await manager.broadcast(json.dumps({
+        "type": "task_status",
+        "data": {"task_id": task_id, "status": "executing", "action": action},
+    }, ensure_ascii=False))
+
+    result = await run_policy(action=action, target=target, arm=arm, task_id=task_id)
+
+    # 완료/실패 알림
+    status = "complete" if result["success"] else "failed"
+    await manager.broadcast(json.dumps({
+        "type": "task_status",
+        "data": {
+            "task_id": task_id,
+            "status": status,
+            "action": action,
+            "policy_name": result["policy_name"],
+            "message": result["message"],
+        },
+    }, ensure_ascii=False))
 
 @app.get("/health")
 def health_check():
@@ -200,14 +225,15 @@ async def websocket_endpoint(websocket: WebSocket):
                     action = json_data.get("data", {}).get("action", "unknown")
                     target = json_data.get("data", {}).get("target", "unknown")
                     
-                    logger.info(f"🦾 [Robot Command] Task: {task_id} | Action: {action} | Target: {target}")
-                    
-                    # TODO: 여기서 실제 로봇 제어 루프(ACT/LeRobot)를 실행하는 함수 호출
-                    # 예: await robot_executor.run(task_id, action, target, ...)
-                    
+                    arm = json_data.get("data", {}).get("arm")
+                    logger.info(f"🦾 [Robot Command] Task: {task_id} | Action: {action} | Target: {target} | Arm: {arm}")
+
                     # 명령 수신 확인을 위해 전체 broadcast (웹 대시보드 상태 갱신용)
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "task_id": task_id, "message": "Command received and scheduled"}
+
+                    # LeRobot policy 비동기 실행
+                    asyncio.create_task(_execute_policy(task_id, action, target, arm))
                 elif msg_type == "status":
                     # 1호기 모드 변경 → 모든 클라이언트(jetson_bridge 포함)에 broadcast
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
