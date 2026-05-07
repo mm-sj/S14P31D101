@@ -6,19 +6,21 @@ import { getCurrentPosture } from '@/api/posture';
 const POLL_INTERVAL = 3_000; // 3초
 
 /**
- * 집중모드(focus)에서만 /api/posture/current 를 3초 간격으로 polling.
- * stale 데이터는 버림.
- * WS posture 이벤트가 이미 setPosture를 호출하므로 polling은 보완 역할.
+ * 집중모드(focus) + 세션 실행 중일 때만 polling.
+ * pause 중엔 append 건너뜀.
  */
 export function usePosturePolling() {
-  const mode              = useRobotStore((s) => s.mode);
-  const appendHistory     = usePerceptionStore((s) => s.appendPostureHistory);
-  const clearHistory      = usePerceptionStore((s) => s.clearPostureHistory);
+  const mode       = useRobotStore((s) => s.mode);
+  const isRunning  = usePerceptionStore((s) => s.focusSessionRunning);
+  const appendHistory          = usePerceptionStore((s) => s.appendPostureHistory);
+  const clearHistory           = usePerceptionStore((s) => s.clearPostureHistory);
+  const setFocusSessionRunning = usePerceptionStore((s) => s.setFocusSessionRunning);
 
-  // 모드 변경 시 버퍼 초기화
+  // 모드 변경 시 세션 초기화
   useEffect(() => {
+    setFocusSessionRunning(false);
     clearHistory();
-  }, [mode, clearHistory]);
+  }, [mode, clearHistory, setFocusSessionRunning]);
 
   useEffect(() => {
     if (mode !== 'focus') return;
@@ -27,6 +29,8 @@ export function usePosturePolling() {
       try {
         const data = await getCurrentPosture();
         if (!data || data.stale) return;
+        // 세션 실행 중일 때만 히스토리 추가
+        if (!usePerceptionStore.getState().focusSessionRunning) return;
         appendHistory({
           t:        Date.now(),
           pitchDeg: data.pitchDeg,

@@ -100,25 +100,28 @@ export default function DashboardPage() {
         )}
       </section>
 
+      {/* [DEV] 플로팅 테스트 패널 — Jetson 연결 후 제거 */}
+      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-3 py-2 bg-zinc-900/90 border border-zinc-700/60 rounded-full shadow-2xl backdrop-blur-sm pointer-events-auto">
+        <span className="text-[10px] text-zinc-600 font-mono uppercase tracking-widest select-none pr-1">DEV</span>
+        <button onClick={() => {
+          if (bboxIntervalRef.current) clearInterval(bboxIntervalRef.current);
+          setDetections([...MOCK_DETECTIONS]);
+          bboxIntervalRef.current = setInterval(() => setDetections([...MOCK_DETECTIONS]), 500);
+        }} className="text-xs px-2.5 py-1 bg-cyan-800 hover:bg-cyan-700 text-cyan-200 rounded-full transition-colors">bbox ON</button>
+        <button onClick={() => {
+          if (bboxIntervalRef.current) { clearInterval(bboxIntervalRef.current); bboxIntervalRef.current = null; }
+          setDetections([]);
+        }} className="text-xs px-2.5 py-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-300 rounded-full transition-colors">bbox OFF</button>
+        <div className="w-px h-4 bg-zinc-700" />
+        <button onClick={() => usePerceptionStore.setState({ postureHistory: generateMockPostureHistory() })} className="text-xs px-2.5 py-1 bg-purple-800 hover:bg-purple-700 text-purple-200 rounded-full transition-colors">자세 ON</button>
+        <button onClick={() => usePerceptionStore.setState({ postureHistory: [] })} className="text-xs px-2.5 py-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-300 rounded-full transition-colors">자세 OFF</button>
+      </div>
+
       {/* ── Right: 모드별 패널 ── */}
       <section
         key={mode}
         className="w-[400px] shrink-0 flex flex-col gap-3 min-h-0 overflow-hidden"
       >
-        {/* [DEV] bbox 테스트 버튼 — Jetson 연결 후 제거 */}
-        <div className="flex gap-2 flex-wrap">
-          <button onClick={() => {
-            if (bboxIntervalRef.current) clearInterval(bboxIntervalRef.current);
-            setDetections([...MOCK_DETECTIONS]);
-            bboxIntervalRef.current = setInterval(() => setDetections([...MOCK_DETECTIONS]), 500);
-          }} className="text-xs px-2 py-1 bg-cyan-800 text-cyan-200 rounded">bbox ON</button>
-          <button onClick={() => {
-            if (bboxIntervalRef.current) { clearInterval(bboxIntervalRef.current); bboxIntervalRef.current = null; }
-            setDetections([]);
-          }} className="text-xs px-2 py-1 bg-zinc-700 text-zinc-300 rounded">bbox OFF</button>
-          <button onClick={() => usePerceptionStore.setState({ postureHistory: generateMockPostureHistory() })} className="text-xs px-2 py-1 bg-purple-800 text-purple-200 rounded">자세 mock ON</button>
-          <button onClick={() => usePerceptionStore.setState({ postureHistory: [] })} className="text-xs px-2 py-1 bg-zinc-700 text-zinc-300 rounded">자세 mock OFF</button>
-        </div>
 
         {mode === 'focus' ? (
           /* ── 집중모드: 자세수치 + 타이머 + 시스템로그 ── */
