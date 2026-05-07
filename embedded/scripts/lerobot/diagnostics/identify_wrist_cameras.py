@@ -155,18 +155,10 @@ def read_choice(prompt: str) -> str:
 
 
 def render_env_block(left_device: str, right_device: str, width: int, height: int, fps: int, fourcc: str) -> str:
-    robot_cameras = (
-        "ROBOT_CAMERAS='{ "
-        'front: {type: intelrealsense, serial_number_or_name: "auto", '
-        'width: 640, height: 480, fps: 15, warmup_s: 5, use_depth: false}, '
-        f'wrist_left: {{type: opencv, index_or_path: "{left_device}", '
-        f'width: {width}, height: {height}, fps: {fps}, warmup_s: 1, '
-        f'fourcc: "{fourcc}", backend: 200}}, '
-        f'wrist_right: {{type: opencv, index_or_path: "{right_device}", '
-        f'width: {width}, height: {height}, fps: {fps}, warmup_s: 1, '
-        f'fourcc: "{fourcc}", backend: 200}} '
-        "}'"
-    )
+    # WIDTH/HEIGHT/FPS/FOURCC 는 robot.env 의 EVAL_WRIST_*_* 변수가 default 를 가지므로
+    # 이 도구는 left/right 매핑만 갱신합니다. ROBOT_CAMERAS 는 10_run_teleop.sh /
+    # 32_run_policy.sh 가 동적으로 빌드합니다.
+    del width, height, fps, fourcc  # unused; kept for API compatibility
     return "\n".join(
         [
             "",
@@ -174,7 +166,6 @@ def render_env_block(left_device: str, right_device: str, width: int, height: in
             "# UVC 손목카메라는 같은 serial(SN0001)로 잡힐 수 있어 record 전에 사람이 확인합니다.",
             f"WRIST_LEFT_DEVICE={left_device}",
             f"WRIST_RIGHT_DEVICE={right_device}",
-            robot_cameras,
             ENV_BLOCK_END,
             "",
         ]

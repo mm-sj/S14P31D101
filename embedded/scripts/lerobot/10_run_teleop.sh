@@ -4,6 +4,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="$ROOT_DIR/config/lerobot/teleop.env"
+ROBOT_ENV="$ROOT_DIR/config/lerobot/robot.env"
 DEFAULT_CALIBRATION_DIR="$ROOT_DIR/calibration/lerobot/shared"
 
 cd "$ROOT_DIR"
@@ -23,6 +24,12 @@ fi
 
 # shellcheck disable=SC1090
 source "$ENV_FILE"
+# robot.env 의 EVAL_FRONT_*/EVAL_WRIST_*_DEVICE 변수는 카메라 자동 빌드에 사용합니다.
+# teleop.env 에서 같은 이름으로 override 하면 그 값이 우선합니다.
+if [[ -f "$ROBOT_ENV" ]]; then
+  # shellcheck disable=SC1090
+  source "$ROBOT_ENV"
+fi
 # shellcheck disable=SC1091
 source "$ROOT_DIR/scripts/lerobot/lib/common_env.sh"
 
@@ -142,6 +149,12 @@ run_side() {
   : "${teleop_type:?teleop_type is required}"
   : "${teleop_port:?teleop_port is required}"
   : "${teleop_id:?teleop_id is required}"
+
+  # ROBOT_CAMERAS 가 비어있으면 robot.env 의 EVAL_FRONT_*/EVAL_WRIST_*_DEVICE 로
+  # direct camera dict 를 동적 빌드합니다 (RealSense 시리얼 포함). 명시값이 있으면 그대로 사용.
+  if [[ "$TELEOP_ENABLE_CAMERAS" == "true" && -z "$robot_cameras" ]]; then
+    robot_cameras="$(build_robot_cameras_direct)" || return $?
+  fi
 
   local -a cmd=(
     uv
