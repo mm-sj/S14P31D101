@@ -26,6 +26,10 @@ RESET_TIME_S_OVERRIDE="${RESET_TIME_S:-}"
 # 우선순위: env > record.env > teleop.env > 스크립트 default
 # teleop.env는 하드웨어 기본값, record.env는 record profile이므로 record.env가
 # DISPLAY_DATA/ROBOT_CAMERAS 같은 record 운영값을 덮어쓸 수 있어야 합니다.
+# host.local.env 를 teleop/record env 보다 먼저 적재 (source-time fallback 평가용).
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/lib/host_local_env.sh"
+
 # shellcheck disable=SC1090
 set -a
 if [[ -f "$TELEOP_ENV" ]]; then
@@ -210,7 +214,7 @@ append_session_note() {
     printf -- '- calibration_dir: `%s`\n' "${HF_LEROBOT_CALIBRATION:-$ROOT_DIR/calibration/lerobot/shared}"
     printf -- '- follower_rest_pose: `config/lerobot/follower_%s_rest_pose.json`\n' "$ARM_SIDE"
     printf -- '- leader_rest_pose: `config/lerobot/leader_%s_rest_pose.json`\n' "$ARM_SIDE"
-    printf -- '- camera_keys: `%s`\n' "${ZMQ_CAMERA_KEYS:-unknown}"
+    printf -- '- camera_keys: `%s`\n' "${EXPECTED_CAMERA_KEYS:-unknown}"
     printf -- '- demonstrator: `%s`\n' "${DEMONSTRATOR_ID:-gunho}"
     if [[ -n "${SESSION_NOTES:-}" ]]; then
       printf -- '- notes: %s\n' "$SESSION_NOTES"
@@ -227,7 +231,6 @@ echo
 echo "고정값은 record.env에서 읽고, 이번 수집 세션 정보만 입력합니다."
 echo "실패 episode는 저장하지 말고 record 중 폐기하세요."
 echo "기본값은 direct record + Rerun DISPLAY_DATA preview입니다."
-echo "21번 ZMQ preview wrapper는 legacy 재현이 필요할 때만 RECORD_WITH_PREVIEW=true로 사용합니다."
 echo "record profile: $RECORD_ENV"
 echo
 
@@ -237,6 +240,12 @@ if [[ -z "$DEFAULT_DATASET_REPO_ID" ]]; then
 fi
 DATASET_REPO_ID="$(prompt_default "dataset repo id" "$DEFAULT_DATASET_REPO_ID")"
 require_value "dataset repo id" "$DATASET_REPO_ID"
+if [[ "$DATASET_REPO_ID" != */* ]]; then
+  echo "[error] dataset repo id 는 <author>/<name> 형식이어야 합니다 (HF Hub 호환)." >&2
+  echo "        입력값: $DATASET_REPO_ID" >&2
+  echo "        예: ssafy-d101/${DATASET_REPO_ID}" >&2
+  exit 2
+fi
 
 # TODO: remove this pen->buds fallback after desk_clear_buds_left_v1 pilot/bulk
 # collection has moved out of the old pen record.env default.
@@ -353,7 +362,6 @@ export AUX_CAMERA_ARM_HOLD
 export AUX_CAMERA_SETUP_WAIT_S
 export AUX_CAMERA_PARK_DURATION_S
 export RECORD_CAMERA_BACKEND
-export RECORD_WITH_PREVIEW
 export DISPLAY_DATA
 export RECORD_FRONT_SERIAL
 export RECORD_FRONT_WIDTH
@@ -375,7 +383,6 @@ export RECORD_WRIST_RIGHT_FPS
 export RECORD_WRIST_RIGHT_WARMUP_S
 export RECORD_WRIST_RIGHT_FOURCC
 export RECORD_WRIST_RIGHT_BACKEND
-export START_PREVIEW="${START_PREVIEW:-false}"
 
 echo
 echo "==================================="
@@ -394,7 +401,6 @@ echo "rest safety   : follow_error<=${REST_MAX_FOLLOWING_ERROR_DEG:-unknown}deg"
 echo "start pattern : $OBJECT_START_PATTERN"
 echo "session name  : $SESSION_NAME"
 echo "resume        : $RESUME"
-echo "preview       : $START_PREVIEW"
 echo "dataset dir   : $DATASET_DIR"
 if [[ -n "$SESSION_NOTES" ]]; then
   echo "notes         : $SESSION_NOTES"
@@ -409,12 +415,7 @@ fi
 persist_record_defaults
 
 set +e
-if [[ "${RECORD_WITH_PREVIEW:-false}" == "true" ]]; then
-  echo "[legacy] RECORD_WITH_PREVIEW=true: 21_record_with_preview.sh(ZMQ relay preview)를 사용합니다."
-  "$ROOT_DIR/scripts/lerobot/21_record_with_preview.sh"
-else
-  "$ROOT_DIR/scripts/lerobot/20_record_pen.sh"
-fi
+"$ROOT_DIR/scripts/lerobot/20_record_pen.sh"
 status=$?
 set -e
 

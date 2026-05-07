@@ -48,8 +48,8 @@ if [[ -n "${DATASET_ROOT:-}" ]]; then
   CMD+=("--root=${DATASET_ROOT}")
 fi
 
-if [[ -n "${ZMQ_CAMERA_KEYS:-}" ]]; then
-  CMD+=("--expected-camera-keys=${ZMQ_CAMERA_KEYS}")
+if [[ -n "${EXPECTED_CAMERA_KEYS:-}" ]]; then
+  CMD+=("--expected-camera-keys=${EXPECTED_CAMERA_KEYS}")
 fi
 
 printf 'Running:'

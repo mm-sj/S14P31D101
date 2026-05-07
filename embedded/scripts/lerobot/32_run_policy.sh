@@ -169,6 +169,41 @@ if [[ ! -f "$EVAL_ENV" ]]; then
   exit 1
 fi
 
+# === E-STOP file (em 워크트리 root, network/server.py 와 동일 경로) ===
+ESTOP_FILE="$ROOT_DIR/../.estop"
+
+# E-STOP 검출 헬퍼.
+# 진입 시점 stale 거부와 preflight/camera/prep 사이 race guard 양쪽에서 사용.
+# - stage : 메시지용 단계 이름
+# - code  : 종료 코드 (생략 시 3 = E-STOP 감지)
+#   * 진입 시점은 사전 검증 실패라 2 로 호출
+#   * 그 외(preflight/camera/prep)는 3 (E-STOP) 으로 호출
+# FINAL_PARK_DONE 은 여기서 설정하지 않는다. 호출 위치들이 모두
+# FINAL_PARK_ARMED=false 상태라 on_exit 의 final_park 가 자동 우회되기 때문.
+check_estop_or_exit() {
+  local stage="$1"
+  local code="${2:-3}"
+  if [[ -f "$ESTOP_FILE" ]]; then
+    echo "[estop] E-STOP 파일 감지: $ESTOP_FILE" >&2
+    echo "[estop] $stage 단계 차단. 하드웨어 / 모터 상태를 확인한 뒤 제거:" >&2
+    echo "          rm \"$ESTOP_FILE\"" >&2
+    exit "$code"
+  fi
+}
+
+# 진입 시점 stale .estop 거부.
+# server.py 의 e_stop_resume 가 unlink 하지 않은 상태에서 CLI 단독 실행하면
+# 추론 루프 .estop watch 가 즉시 자살시키므로, 명시적으로 거부하고
+# 사용자가 하드웨어 상태 확인 후 직접 unlink 하도록 안내한다.
+check_estop_or_exit "entry" 2
+
+# === returncode 정의 ===
+# 0   : 정상 종료 (모든 episode 완료)
+# 1   : 정책 자체 실패 또는 set -e fall-through
+# 2   : 사전 검증 실패 (uv / robot.env / eval.env / EVAL_WRIST_*_DEVICE / stale .estop)
+# 3   : E-STOP 감지로 즉시 종료 (.estop watch + preflight 사이 race guard, 본 PR 구현)
+# 130 : SIGINT (Ctrl+C, abort_now)
+
 COMMAND_OVERRIDE_NAMES=(
   POLICY_REPO_ID
   POLICY_TYPE
@@ -184,8 +219,6 @@ COMMAND_OVERRIDE_NAMES=(
   AUTO_REST_MOVES
   REST_MAX_START_DELTA_DEG
   REST_MAX_FOLLOWING_ERROR_DEG
-  MANAGE_ZMQ_RELAYS
-  ZMQ_WAIT_TIMEOUT_S
   EVAL_CAMERA_BACKEND
   EVAL_FRONT_SERIAL
   EVAL_FRONT_WIDTH
@@ -208,7 +241,6 @@ COMMAND_OVERRIDE_NAMES=(
   EVAL_WRIST_RIGHT_FOURCC
   EVAL_WRIST_RIGHT_BACKEND
   ROBOT_CAMERAS_DIRECT
-  ROBOT_CAMERAS_ZMQ
   EVAL_ASSUME_YES
   AUX_CAMERA_ARM_ENABLE
   AUX_CAMERA_ARM_SIDE
@@ -227,6 +259,10 @@ for name in "${COMMAND_OVERRIDE_NAMES[@]}"; do
     COMMAND_OVERRIDES["$name"]="${!name}"
   fi
 done
+
+# host.local.env 를 robot.env/EVAL_ENV 보다 먼저 적재 (source-time fallback 평가용).
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/lib/host_local_env.sh"
 
 set -a
 # shellcheck disable=SC1090
@@ -289,63 +325,80 @@ build_direct_robot_cameras() {
   fi
 
   : "${EVAL_WRIST_LEFT_DEVICE:?EVAL_WRIST_LEFT_DEVICE is required for direct camera backend}"
-  : "${EVAL_WRIST_RIGHT_DEVICE:?EVAL_WRIST_RIGHT_DEVICE is required for direct camera backend}"
 
-  if [[ "$EVAL_WRIST_LEFT_DEVICE" == *"REPLACE_WITH"* || "$EVAL_WRIST_RIGHT_DEVICE" == *"REPLACE_WITH"* ]]; then
-    echo "[error] robot.env 의 wrist camera device placeholder를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
+  # no-wrist-right policy 분기.
+  # AUX_CAMERA_ARM_ENABLE=false + CAMERA_MODE=front_wrist_left 일 때만 wrist_right
+  # 카메라를 require/JSON 에서 제외한다. 학습 시 카메라 구성과 정확히 일치시키기 위함.
+  # 호출자: server.py(71), gpu/policy_runner.py(82), 33_run_policy_no_wrist_right.sh.
+  # record/replay 스크립트는 32_run_policy.sh 를 호출하지 않으므로 영향 없음.
+  local wrist_right_active=true
+  if [[ "${AUX_CAMERA_ARM_ENABLE:-true}" == "false" && "${CAMERA_MODE:-}" == "front_wrist_left" ]]; then
+    wrist_right_active=false
+  fi
+
+  if [[ "$wrist_right_active" == "true" ]]; then
+    : "${EVAL_WRIST_RIGHT_DEVICE:?EVAL_WRIST_RIGHT_DEVICE is required for direct camera backend}"
+  fi
+
+  if [[ "$EVAL_WRIST_LEFT_DEVICE" == *"REPLACE_WITH"* ]]; then
+    echo "[error] robot.env 의 wrist_left camera device placeholder를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
     echo "        EVAL_WRIST_LEFT_DEVICE=${EVAL_WRIST_LEFT_DEVICE}" >&2
+    return 2
+  fi
+  if [[ "$wrist_right_active" == "true" && "$EVAL_WRIST_RIGHT_DEVICE" == *"REPLACE_WITH"* ]]; then
+    echo "[error] robot.env 의 wrist_right camera device placeholder를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
     echo "        EVAL_WRIST_RIGHT_DEVICE=${EVAL_WRIST_RIGHT_DEVICE}" >&2
     return 2
   fi
 
-  printf '{ front: {type: intelrealsense, serial_number_or_name: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, use_depth: %s}, wrist_left: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}, wrist_right: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}}' \
+  local cameras_json
+  printf -v cameras_json '{ front: {type: intelrealsense, serial_number_or_name: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, use_depth: %s}, wrist_left: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}' \
     "$front_serial" \
     "${EVAL_FRONT_WIDTH:-640}" "${EVAL_FRONT_HEIGHT:-480}" "${EVAL_FRONT_FPS:-15}" "${EVAL_FRONT_WARMUP_S:-3}" "${EVAL_FRONT_USE_DEPTH:-false}" \
-    "$EVAL_WRIST_LEFT_DEVICE" "${EVAL_WRIST_LEFT_WIDTH:-640}" "${EVAL_WRIST_LEFT_HEIGHT:-480}" "${EVAL_WRIST_LEFT_FPS:-30}" "${EVAL_WRIST_LEFT_WARMUP_S:-1}" "${EVAL_WRIST_LEFT_FOURCC:-MJPG}" "${EVAL_WRIST_LEFT_BACKEND:-200}" \
-    "$EVAL_WRIST_RIGHT_DEVICE" "${EVAL_WRIST_RIGHT_WIDTH:-640}" "${EVAL_WRIST_RIGHT_HEIGHT:-480}" "${EVAL_WRIST_RIGHT_FPS:-30}" "${EVAL_WRIST_RIGHT_WARMUP_S:-1}" "${EVAL_WRIST_RIGHT_FOURCC:-MJPG}" "${EVAL_WRIST_RIGHT_BACKEND:-200}"
+    "$EVAL_WRIST_LEFT_DEVICE" "${EVAL_WRIST_LEFT_WIDTH:-640}" "${EVAL_WRIST_LEFT_HEIGHT:-480}" "${EVAL_WRIST_LEFT_FPS:-30}" "${EVAL_WRIST_LEFT_WARMUP_S:-1}" "${EVAL_WRIST_LEFT_FOURCC:-MJPG}" "${EVAL_WRIST_LEFT_BACKEND:-200}"
+
+  if [[ "$wrist_right_active" == "true" ]]; then
+    local wrist_right_part
+    printf -v wrist_right_part ', wrist_right: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}' \
+      "$EVAL_WRIST_RIGHT_DEVICE" "${EVAL_WRIST_RIGHT_WIDTH:-640}" "${EVAL_WRIST_RIGHT_HEIGHT:-480}" "${EVAL_WRIST_RIGHT_FPS:-30}" "${EVAL_WRIST_RIGHT_WARMUP_S:-1}" "${EVAL_WRIST_RIGHT_FOURCC:-MJPG}" "${EVAL_WRIST_RIGHT_BACKEND:-200}"
+    cameras_json+="$wrist_right_part"
+  fi
+
+  cameras_json+='}'
+  printf '%s' "$cameras_json"
 }
 
 select_robot_cameras() {
-  EVAL_CAMERA_BACKEND="${EVAL_CAMERA_BACKEND:-direct}"
-  case "$EVAL_CAMERA_BACKEND" in
-    direct)
-      if [[ -n "${ROBOT_CAMERAS_DIRECT:-}" ]]; then
-        ROBOT_CAMERAS="$ROBOT_CAMERAS_DIRECT"
-      else
-        ROBOT_CAMERAS="$(build_direct_robot_cameras)"
-      fi
-      if [[ -z "$ROBOT_CAMERAS" || "$ROBOT_CAMERAS" == *'serial_number_or_name: ""'* ]]; then
-        echo "[error] direct ROBOT_CAMERAS 생성 실패: RealSense serial이 비어 있습니다." >&2
-        echo "        .venv/bin/python -c 'import pyrealsense2 as rs; ctx=rs.context(); print([d.get_info(rs.camera_info.serial_number) for d in ctx.devices])'" >&2
-        return 2
-      fi
-      MANAGE_ZMQ_RELAYS=false
-      ;;
-    zmq)
-      if [[ -n "${ROBOT_CAMERAS_ZMQ:-}" ]]; then
-        ROBOT_CAMERAS="$ROBOT_CAMERAS_ZMQ"
-      elif [[ -z "${ROBOT_CAMERAS:-}" ]]; then
-        echo "[error] EVAL_CAMERA_BACKEND=zmq 이지만 ROBOT_CAMERAS_ZMQ/ROBOT_CAMERAS 가 비어 있습니다." >&2
-        return 2
-      fi
-      ;;
-    *)
-      echo "[error] 알 수 없는 EVAL_CAMERA_BACKEND: $EVAL_CAMERA_BACKEND (direct|zmq)" >&2
-      return 2
-      ;;
-  esac
-  export EVAL_CAMERA_BACKEND ROBOT_CAMERAS MANAGE_ZMQ_RELAYS
+  EVAL_CAMERA_BACKEND=direct
+  if [[ -n "${ROBOT_CAMERAS_DIRECT:-}" ]]; then
+    ROBOT_CAMERAS="$ROBOT_CAMERAS_DIRECT"
+  else
+    ROBOT_CAMERAS="$(build_direct_robot_cameras)"
+  fi
+  if [[ -z "$ROBOT_CAMERAS" || "$ROBOT_CAMERAS" == *'serial_number_or_name: ""'* ]]; then
+    echo "[error] direct ROBOT_CAMERAS 생성 실패: RealSense serial이 비어 있습니다." >&2
+    echo "        .venv/bin/python -c 'import pyrealsense2 as rs; ctx=rs.context(); print([d.get_info(rs.camera_info.serial_number) for d in ctx.devices])'" >&2
+    return 2
+  fi
+  export EVAL_CAMERA_BACKEND ROBOT_CAMERAS
 }
 select_robot_cameras
 
 validate_direct_camera_devices() {
-  if [[ "${EVAL_CAMERA_BACKEND:-direct}" != "direct" ]]; then
-    return 0
+
+  # no-wrist-right policy 분기 (build_direct_robot_cameras 와 동일 조건).
+  local wrist_right_active=true
+  if [[ "${AUX_CAMERA_ARM_ENABLE:-true}" == "false" && "${CAMERA_MODE:-}" == "front_wrist_left" ]]; then
+    wrist_right_active=false
   fi
 
   local ok=true
   local label device
   for label in wrist_left wrist_right; do
+    if [[ "$label" == "wrist_right" && "$wrist_right_active" == "false" ]]; then
+      echo "[camera] wrist_right: skipped (no-wrist-right policy)"
+      continue
+    fi
     case "$label" in
       wrist_left) device="${EVAL_WRIST_LEFT_DEVICE:-}" ;;
       wrist_right) device="${EVAL_WRIST_RIGHT_DEVICE:-}" ;;
@@ -414,15 +467,7 @@ if [[ "$AUTO_REST_MOVES" == "true" ]]; then
 fi
 
 export HF_LEROBOT_CALIBRATION="${HF_LEROBOT_CALIBRATION:-$DEFAULT_CALIBRATION_DIR}"
-REALSENSE_ZMQ_PORT="${REALSENSE_ZMQ_PORT:-5555}"
-REALSENSE_ZMQ_CAMERA_NAME="${REALSENSE_ZMQ_CAMERA_NAME:-front}"
-SIDE_ZMQ_PORT="${SIDE_ZMQ_PORT:-5556}"
-SIDE_ZMQ_CAMERA_NAME="${SIDE_ZMQ_CAMERA_NAME:-side}"
-ZMQ_WAIT_TIMEOUT_S="${ZMQ_WAIT_TIMEOUT_S:-8}"
-MANAGE_ZMQ_RELAYS="${MANAGE_ZMQ_RELAYS:-true}"
 AUTO_REST_MOVES="${AUTO_REST_MOVES:-false}"
-RELAY_PIDS=()
-RELAY_LOG_DIR=""
 AUX_CAMERA_PID=""
 
 : "${ROBOT_TYPE:?ROBOT_TYPE is required}"
@@ -463,30 +508,6 @@ goto_rest() {
     --mode="$mode" \
     --leader-rest-pose "$LEADER_REST_POSE" \
     --follower-rest-pose "$FOLLOWER_REST_POSE"
-}
-
-wait_for_zmq_stream() {
-  local port="$1"
-  local camera_name="$2"
-  uv run python scripts/lerobot/diagnostics/wait_for_zmq_stream.py \
-    --server-address "127.0.0.1" \
-    --port "$port" \
-    --camera-name "$camera_name" \
-    --timeout-s "$ZMQ_WAIT_TIMEOUT_S"
-}
-
-cleanup_zmq_relays() {
-  for pid in "${RELAY_PIDS[@]:-}"; do
-    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-      kill "$pid" 2>/dev/null || true
-      wait "$pid" 2>/dev/null || true
-    fi
-  done
-  RELAY_PIDS=()
-  if [[ -n "$RELAY_LOG_DIR" ]] && [[ -d "$RELAY_LOG_DIR" ]]; then
-    rm -rf "$RELAY_LOG_DIR"
-  fi
-  RELAY_LOG_DIR=""
 }
 
 opposite_side() {
@@ -556,67 +577,6 @@ setup_aux_camera_arm() {
     AUX_CAMERA_PID=""
     return 1
   fi
-}
-
-ensure_zmq_stream() {
-  local camera_key="$1"
-  local port="$2"
-  local camera_name="$3"
-  local relay_pid relay_log
-
-  if wait_for_zmq_stream "$port" "$camera_name"; then
-    return 0
-  fi
-
-  if [[ "$MANAGE_ZMQ_RELAYS" != "true" ]]; then
-    echo "[error] ${camera_key} relay가 실행 중이 아닙니다."
-    echo "        relay 자동 시작을 쓰려면 MANAGE_ZMQ_RELAYS=true 로 실행하세요."
-    return 1
-  fi
-
-  echo "[info] ${camera_key} relay를 자동 시작합니다..."
-  RELAY_LOG_DIR="${RELAY_LOG_DIR:-$(mktemp -d)}"
-  relay_log="$RELAY_LOG_DIR/${camera_key}.relay.log"
-  LEROBOT_CAMERA_ENV="$ROBOT_ENV" "$ROOT_DIR/scripts/lerobot/relay/run_zmq_relay.sh" "$camera_key" >"$relay_log" 2>&1 &
-  relay_pid=$!
-  RELAY_PIDS+=("$relay_pid")
-
-  sleep 2
-  if ! kill -0 "$relay_pid" 2>/dev/null; then
-    echo "[error] ${camera_key} relay가 바로 종료되었습니다."
-    echo "[relay log: ${camera_key}]"
-    sed -n '1,120p' "$relay_log" || true
-    return 1
-  fi
-
-  if wait_for_zmq_stream "$port" "$camera_name"; then
-    return 0
-  fi
-
-  echo "[error] ${camera_key} relay는 실행 중이지만 첫 프레임을 보내지 못했습니다."
-  echo "[relay log: ${camera_key}]"
-  sed -n '1,120p' "$relay_log" || true
-  return 1
-}
-
-wait_for_robot_cameras() {
-  if [[ "${ROBOT_CAMERAS:-}" != *"type: zmq"* ]]; then
-    return
-  fi
-
-  if [[ -n "$SELECTED_SIDE" ]]; then
-    echo "[info] ${SELECTED_SIDE} side ZMQ 카메라 스트림 준비 대기 중..."
-  else
-    echo "[info] ZMQ 카메라 스트림 준비 대기 중..."
-  fi
-  while IFS= read -r camera_key; do
-    [[ -n "$camera_key" ]] || continue
-    camera_name="$(zmq_var "$camera_key" "CAMERA_NAME" || true)"
-    port="$(zmq_var "$camera_key" "PORT" || true)"
-    if [[ -n "$camera_name" ]] && [[ -n "$port" ]] && [[ "${ROBOT_CAMERAS:-}" == *"camera_name: \"${camera_name}\""* ]]; then
-      ensure_zmq_stream "$camera_key" "$port" "$camera_name"
-    fi
-  done < <(zmq_camera_keys)
 }
 
 print_policy_preflight() {
@@ -732,11 +692,11 @@ abort_now() {
   FINAL_PARK_DONE=true
   stop_timer
   if [[ -n "$CMD_PID" ]] && kill -0 "$CMD_PID" 2>/dev/null; then
-    kill "$CMD_PID" 2>/dev/null || true
+    # setsid 로 자식이 별도 process group 이므로 손자까지 group 단위로 종료.
+    kill -- -"$CMD_PID" 2>/dev/null || kill "$CMD_PID" 2>/dev/null || true
     wait "$CMD_PID" 2>/dev/null || true
   fi
   CMD_PID=""
-  cleanup_logs
   exit 130
 }
 
@@ -756,7 +716,6 @@ final_park() {
 on_exit() {
   final_park
   cleanup_aux_camera_arm
-  cleanup_zmq_relays
 }
 trap on_exit EXIT
 trap abort_now INT TERM
@@ -771,6 +730,7 @@ export LEROBOT_ACTION_LOG="${EVAL_DEBUG_ACTIONS:-${LEROBOT_ACTION_LOG:-false}}"
 export LEROBOT_ACTION_LOG_EVERY="${EVAL_ACTION_LOG_EVERY:-${LEROBOT_ACTION_LOG_EVERY:-10}}"
 export LEROBOT_ACTION_LOG_SNAPSHOT_EVERY="${EVAL_ACTION_LOG_SNAPSHOT_EVERY:-${LEROBOT_ACTION_LOG_SNAPSHOT_EVERY:-30}}"
 export LEROBOT_ACTION_RAW_LOG_FILE="$RUN_RAW_LOG_FILE"
+export PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}"
 
 BASE_CMD=(
   uv
@@ -838,16 +798,18 @@ echo "[log] run log: $RUN_LOG_FILE"
 } >"$RUN_RAW_LOG_FILE"
 exec > >(tee -a "$RUN_LOG_FILE") 2>&1
 
+check_estop_or_exit "policy preflight"
 echo
 echo "=== Policy preflight ==="
 print_policy_preflight
 
+check_estop_or_exit "camera preflight"
 echo
 echo "=== Camera preflight ==="
 validate_direct_camera_devices
 setup_aux_camera_arm
-wait_for_robot_cameras
 
+check_estop_or_exit "initial prep"
 echo
 echo "=== Initial prep (goto rest) ==="
 if [[ -n "$SELECTED_SIDE" ]]; then
@@ -881,32 +843,56 @@ for ((i=1; i<=NUM_EPISODES; i++)); do
   printf ' %q' "${CMD[@]}"
   printf '\n'
   set +e
-  LOG_TMP_DIR="$(mktemp -d)"
-  LOG_PIPE="$LOG_TMP_DIR/run.pipe"
-  mkfifo "$LOG_PIPE"
-  "${CMD[@]}" >"$LOG_PIPE" 2>&1 &
+  # 자식 stdout/stderr 는 부모 fd 1/2 inherit (line 795 의 exec > >(tee -a "$RUN_LOG_FILE") 2>&1
+  # 으로 RUN_LOG_FILE 에 자동 합류). 이전 mkfifo+read -t 0.2 LOG_PIPE 패턴은 자식 출력을
+  # silent 하게 lose 시켜 008번 버그 — 제거.
+  # setsid 로 자식을 별도 process group 에 두고 kill 시 process group 전체 종료. (손자 생존 방지)
+  setsid -- "${CMD[@]}" <&0 &
   CMD_PID=$!
   TIMER_PID=""
-  while IFS= read -r line; do
-    printf '%s\n' "$line"
-    if [[ "$line" == *"Recording episode "* ]]; then
+
+  # episode_timer — 자식 spawn 직후 기동. 이전엔 자식 stdout 의 "Recording episode" 라인
+  # 매칭으로 트리거했으나, 부모가 자식 stdout 을 직접 read 하지 않는 새 패턴에서는 매칭 불가.
+  # 단순 기동으로 대체. 정확한 episode 시작 매칭이 필요하면 후속에 RUN_LOG_FILE tail -F
+  # grep 사이드카 패턴 검토.
+  if (( EPISODE_REMINDER_INTERVAL_S > 0 )); then
+    episode_timer &
+    TIMER_PID=$!
+  fi
+
+  # ESTOP file watch — 별도 polling 으로 분리.
+  estop_seen=false
+  while kill -0 "$CMD_PID" 2>/dev/null; do
+    if [[ -f "$ESTOP_FILE" ]]; then
       echo
-      echo "==================================="
-      echo "=== Policy 추론 시작 ==="
-      echo "==================================="
-      echo
-      if [[ -z "$TIMER_PID" ]]; then
-        episode_timer &
-        TIMER_PID=$!
-      fi
+      echo "[estop] E-STOP 파일 감지: $ESTOP_FILE"
+      echo "[estop] final_park 를 건너뛰고 정책 프로세스를 즉시 종료합니다."
+      FINAL_PARK_DONE=true
+      estop_seen=true
+      # process group 전체 종료 (자식 + 손자)
+      kill -- -"$CMD_PID" 2>/dev/null || kill "$CMD_PID" 2>/dev/null || true
+      break
     fi
-  done <"$LOG_PIPE"
-  wait "$CMD_PID"
-  cmd_status=$?
+    sleep 0.2
+  done
+
+  wait "$CMD_PID" 2>/dev/null
+  wait_status=$?
+  # 127 = "no such job/PID already reaped" — 정상 종료로 간주
+  if (( wait_status == 127 )); then
+    wait_status=0
+  fi
   CMD_PID=""
   stop_timer
-  cleanup_logs
+  # NOTE: cleanup_logs 는 LOG_PIPE 제거로 dead code. 후속 정리 commit 에서 함수 자체 삭제 예정.
   set -e
+
+  if [[ "$estop_seen" == "true" ]]; then
+    echo "[log] full log: $RUN_LOG_FILE"
+    exit 3
+  fi
+
+  cmd_status=$wait_status
   if [[ $cmd_status -ne 0 ]]; then
     echo "[warn] policy 실행 종료 코드 != 0, 루프 중단"
     echo "[log] full log: $RUN_LOG_FILE"

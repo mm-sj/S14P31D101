@@ -77,6 +77,9 @@ fi
 if [[ -n "${POLICY_INPUT_FEATURES:-}" ]]; then
   CMD+=("--policy.input_features=${POLICY_INPUT_FEATURES}")
 fi
+if [[ "${WANDB_MODE}" != "disabled" ]]; then
+  CMD+=("--wandb.enable=true")
+fi
 if [[ -n "${WANDB_ENTITY:-}" ]]; then
   CMD+=("--wandb.entity=${WANDB_ENTITY}")
 fi
@@ -108,11 +111,18 @@ if [[ -n "${TRAIN_LR:-}" ]]; then
   CMD+=("--policy.optimizer_lr=${TRAIN_LR}")
 fi
 
+# LOG_DIR 을 OUTPUT_DIR 안에 두면 lerobot-train validate 의 output_dir.is_dir()
+# 체크에 항상 걸려 FileExistsError 가 난다 (resume=False 일 때). 별도 위치로 분리.
+LOG_DIR="outputs/_train_logs/${TRAIN_JOB_NAME}"
+mkdir -p "$LOG_DIR"
+LOG_FILE="${LOG_DIR}/train_$(date +%Y%m%d_%H%M%S).log"
+
 echo "[info] env file: $ENV_FILE"
 echo "[info] CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
 echo "[info] PYTORCH_CUDA_ALLOC_CONF=$PYTORCH_CUDA_ALLOC_CONF"
+echo "[info] log file: $LOG_FILE"
 printf 'Running:'
 printf ' %q' "${CMD[@]}"
 printf '\n'
 
-"${CMD[@]}"
+"${CMD[@]}" 2>&1 | tee -a "$LOG_FILE"

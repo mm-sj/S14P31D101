@@ -73,8 +73,8 @@ if [[ -n "${DATASET_ROOT:-}" ]]; then
   INSPECT_CMD+=("--root=${DATASET_ROOT}")
 fi
 
-if [[ -n "${ZMQ_CAMERA_KEYS:-}" ]]; then
-  INSPECT_CMD+=("--expected-camera-keys=${ZMQ_CAMERA_KEYS}")
+if [[ -n "${EXPECTED_CAMERA_KEYS:-}" ]]; then
+  INSPECT_CMD+=("--expected-camera-keys=${EXPECTED_CAMERA_KEYS}")
 fi
 
 echo "[preflight] replay 대상 dataset을 먼저 검사합니다."
