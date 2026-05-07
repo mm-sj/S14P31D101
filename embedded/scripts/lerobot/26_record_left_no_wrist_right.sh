@@ -16,8 +16,6 @@ export RECORD_FIXED_ARM_SIDE=true
 export CAMERA_MODE=front_wrist_left
 export RECORD_CAMERA_BACKEND="${RECORD_CAMERA_BACKEND:-direct}"
 export DISPLAY_DATA=true
-export RECORD_WITH_PREVIEW=false
-export START_PREVIEW=false
 
 export AUX_CAMERA_ARM_ENABLE="${AUX_CAMERA_ARM_ENABLE:-true}"
 export AUX_CAMERA_ARM_SIDE="${AUX_CAMERA_ARM_SIDE:-right}"

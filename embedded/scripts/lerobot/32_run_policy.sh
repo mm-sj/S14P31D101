@@ -169,6 +169,41 @@ if [[ ! -f "$EVAL_ENV" ]]; then
   exit 1
 fi
 
+# === E-STOP file (em 워크트리 root, network/server.py 와 동일 경로) ===
+ESTOP_FILE="$ROOT_DIR/../.estop"
+
+# E-STOP 검출 헬퍼.
+# 진입 시점 stale 거부와 preflight/camera/prep 사이 race guard 양쪽에서 사용.
+# - stage : 메시지용 단계 이름
+# - code  : 종료 코드 (생략 시 3 = E-STOP 감지)
+#   * 진입 시점은 사전 검증 실패라 2 로 호출
+#   * 그 외(preflight/camera/prep)는 3 (E-STOP) 으로 호출
+# FINAL_PARK_DONE 은 여기서 설정하지 않는다. 호출 위치들이 모두
+# FINAL_PARK_ARMED=false 상태라 on_exit 의 final_park 가 자동 우회되기 때문.
+check_estop_or_exit() {
+  local stage="$1"
+  local code="${2:-3}"
+  if [[ -f "$ESTOP_FILE" ]]; then
+    echo "[estop] E-STOP 파일 감지: $ESTOP_FILE" >&2
+    echo "[estop] $stage 단계 차단. 하드웨어 / 모터 상태를 확인한 뒤 제거:" >&2
+    echo "          rm \"$ESTOP_FILE\"" >&2
+    exit "$code"
+  fi
+}
+
+# 진입 시점 stale .estop 거부.
+# server.py 의 e_stop_resume 가 unlink 하지 않은 상태에서 CLI 단독 실행하면
+# 추론 루프 .estop watch 가 즉시 자살시키므로, 명시적으로 거부하고
+# 사용자가 하드웨어 상태 확인 후 직접 unlink 하도록 안내한다.
+check_estop_or_exit "entry" 2
+
+# === returncode 정의 ===
+# 0   : 정상 종료 (모든 episode 완료)
+# 1   : 정책 자체 실패 또는 set -e fall-through
+# 2   : 사전 검증 실패 (uv / robot.env / eval.env / EVAL_WRIST_*_DEVICE / stale .estop)
+# 3   : E-STOP 감지로 즉시 종료 (.estop watch + preflight 사이 race guard, 본 PR 구현)
+# 130 : SIGINT (Ctrl+C, abort_now)
+
 COMMAND_OVERRIDE_NAMES=(
   POLICY_REPO_ID
   POLICY_TYPE
@@ -289,20 +324,47 @@ build_direct_robot_cameras() {
   fi
 
   : "${EVAL_WRIST_LEFT_DEVICE:?EVAL_WRIST_LEFT_DEVICE is required for direct camera backend}"
-  : "${EVAL_WRIST_RIGHT_DEVICE:?EVAL_WRIST_RIGHT_DEVICE is required for direct camera backend}"
 
-  if [[ "$EVAL_WRIST_LEFT_DEVICE" == *"REPLACE_WITH"* || "$EVAL_WRIST_RIGHT_DEVICE" == *"REPLACE_WITH"* ]]; then
-    echo "[error] robot.env 의 wrist camera device placeholder를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
+  # no-wrist-right policy 분기.
+  # AUX_CAMERA_ARM_ENABLE=false + CAMERA_MODE=front_wrist_left 일 때만 wrist_right
+  # 카메라를 require/JSON 에서 제외한다. 학습 시 카메라 구성과 정확히 일치시키기 위함.
+  # 호출자: server.py(71), gpu/policy_runner.py(82), 33_run_policy_no_wrist_right.sh.
+  # record/replay 스크립트는 32_run_policy.sh 를 호출하지 않으므로 영향 없음.
+  local wrist_right_active=true
+  if [[ "${AUX_CAMERA_ARM_ENABLE:-true}" == "false" && "${CAMERA_MODE:-}" == "front_wrist_left" ]]; then
+    wrist_right_active=false
+  fi
+
+  if [[ "$wrist_right_active" == "true" ]]; then
+    : "${EVAL_WRIST_RIGHT_DEVICE:?EVAL_WRIST_RIGHT_DEVICE is required for direct camera backend}"
+  fi
+
+  if [[ "$EVAL_WRIST_LEFT_DEVICE" == *"REPLACE_WITH"* ]]; then
+    echo "[error] robot.env 의 wrist_left camera device placeholder를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
     echo "        EVAL_WRIST_LEFT_DEVICE=${EVAL_WRIST_LEFT_DEVICE}" >&2
+    return 2
+  fi
+  if [[ "$wrist_right_active" == "true" && "$EVAL_WRIST_RIGHT_DEVICE" == *"REPLACE_WITH"* ]]; then
+    echo "[error] robot.env 의 wrist_right camera device placeholder를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
     echo "        EVAL_WRIST_RIGHT_DEVICE=${EVAL_WRIST_RIGHT_DEVICE}" >&2
     return 2
   fi
 
-  printf '{ front: {type: intelrealsense, serial_number_or_name: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, use_depth: %s}, wrist_left: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}, wrist_right: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}}' \
+  local cameras_json
+  printf -v cameras_json '{ front: {type: intelrealsense, serial_number_or_name: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, use_depth: %s}, wrist_left: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}' \
     "$front_serial" \
     "${EVAL_FRONT_WIDTH:-640}" "${EVAL_FRONT_HEIGHT:-480}" "${EVAL_FRONT_FPS:-15}" "${EVAL_FRONT_WARMUP_S:-3}" "${EVAL_FRONT_USE_DEPTH:-false}" \
-    "$EVAL_WRIST_LEFT_DEVICE" "${EVAL_WRIST_LEFT_WIDTH:-640}" "${EVAL_WRIST_LEFT_HEIGHT:-480}" "${EVAL_WRIST_LEFT_FPS:-30}" "${EVAL_WRIST_LEFT_WARMUP_S:-1}" "${EVAL_WRIST_LEFT_FOURCC:-MJPG}" "${EVAL_WRIST_LEFT_BACKEND:-200}" \
-    "$EVAL_WRIST_RIGHT_DEVICE" "${EVAL_WRIST_RIGHT_WIDTH:-640}" "${EVAL_WRIST_RIGHT_HEIGHT:-480}" "${EVAL_WRIST_RIGHT_FPS:-30}" "${EVAL_WRIST_RIGHT_WARMUP_S:-1}" "${EVAL_WRIST_RIGHT_FOURCC:-MJPG}" "${EVAL_WRIST_RIGHT_BACKEND:-200}"
+    "$EVAL_WRIST_LEFT_DEVICE" "${EVAL_WRIST_LEFT_WIDTH:-640}" "${EVAL_WRIST_LEFT_HEIGHT:-480}" "${EVAL_WRIST_LEFT_FPS:-30}" "${EVAL_WRIST_LEFT_WARMUP_S:-1}" "${EVAL_WRIST_LEFT_FOURCC:-MJPG}" "${EVAL_WRIST_LEFT_BACKEND:-200}"
+
+  if [[ "$wrist_right_active" == "true" ]]; then
+    local wrist_right_part
+    printf -v wrist_right_part ', wrist_right: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}' \
+      "$EVAL_WRIST_RIGHT_DEVICE" "${EVAL_WRIST_RIGHT_WIDTH:-640}" "${EVAL_WRIST_RIGHT_HEIGHT:-480}" "${EVAL_WRIST_RIGHT_FPS:-30}" "${EVAL_WRIST_RIGHT_WARMUP_S:-1}" "${EVAL_WRIST_RIGHT_FOURCC:-MJPG}" "${EVAL_WRIST_RIGHT_BACKEND:-200}"
+    cameras_json+="$wrist_right_part"
+  fi
+
+  cameras_json+='}'
+  printf '%s' "$cameras_json"
 }
 
 select_robot_cameras() {
@@ -343,9 +405,19 @@ validate_direct_camera_devices() {
     return 0
   fi
 
+  # no-wrist-right policy 분기 (build_direct_robot_cameras 와 동일 조건).
+  local wrist_right_active=true
+  if [[ "${AUX_CAMERA_ARM_ENABLE:-true}" == "false" && "${CAMERA_MODE:-}" == "front_wrist_left" ]]; then
+    wrist_right_active=false
+  fi
+
   local ok=true
   local label device
   for label in wrist_left wrist_right; do
+    if [[ "$label" == "wrist_right" && "$wrist_right_active" == "false" ]]; then
+      echo "[camera] wrist_right: skipped (no-wrist-right policy)"
+      continue
+    fi
     case "$label" in
       wrist_left) device="${EVAL_WRIST_LEFT_DEVICE:-}" ;;
       wrist_right) device="${EVAL_WRIST_RIGHT_DEVICE:-}" ;;
@@ -838,16 +910,19 @@ echo "[log] run log: $RUN_LOG_FILE"
 } >"$RUN_RAW_LOG_FILE"
 exec > >(tee -a "$RUN_LOG_FILE") 2>&1
 
+check_estop_or_exit "policy preflight"
 echo
 echo "=== Policy preflight ==="
 print_policy_preflight
 
+check_estop_or_exit "camera preflight"
 echo
 echo "=== Camera preflight ==="
 validate_direct_camera_devices
 setup_aux_camera_arm
 wait_for_robot_cameras
 
+check_estop_or_exit "initial prep"
 echo
 echo "=== Initial prep (goto rest) ==="
 if [[ -n "$SELECTED_SIDE" ]]; then
@@ -887,26 +962,67 @@ for ((i=1; i<=NUM_EPISODES; i++)); do
   "${CMD[@]}" >"$LOG_PIPE" 2>&1 &
   CMD_PID=$!
   TIMER_PID=""
-  while IFS= read -r line; do
-    printf '%s\n' "$line"
-    if [[ "$line" == *"Recording episode "* ]]; then
-      echo
-      echo "==================================="
-      echo "=== Policy 추론 시작 ==="
-      echo "==================================="
-      echo
-      if [[ -z "$TIMER_PID" ]]; then
-        episode_timer &
-        TIMER_PID=$!
+
+  # .estop watch
+  # read -t 0.2 의 timeout(status>128)일 때 ESTOP_FILE 을 한 번씩 폴링한다.
+  # 발견 시 on_exit 의 final_park (자동 rest 이동)을 건너뛰도록 FINAL_PARK_DONE
+  # 을 kill 직전에 set 한 뒤 CMD_PID 를 종료한다 (kill 후 set 하면 EXIT trap 과 race).
+  # SIGTERM 후 record_with_safety.py 가 모터 토크를 어떻게 풀어내는지는 본 shell
+  # 밖 코드라 실 Jetson 테스트로 검증 필요.
+  estop_seen=false
+  while true; do
+    if IFS= read -r -t 0.2 line; then
+      printf '%s\n' "$line"
+      if [[ "$line" == *"Recording episode "* ]]; then
+        echo
+        echo "==================================="
+        echo "=== Policy 추론 시작 ==="
+        echo "==================================="
+        echo
+        if [[ -z "$TIMER_PID" ]]; then
+          episode_timer &
+          TIMER_PID=$!
+        fi
       fi
+      continue
     fi
+
+    read_status=$?
+
+    if [[ -f "$ESTOP_FILE" ]]; then
+      echo
+      echo "[estop] E-STOP 파일 감지: $ESTOP_FILE"
+      echo "[estop] final_park 를 건너뛰고 정책 프로세스를 즉시 종료합니다."
+      FINAL_PARK_DONE=true
+      estop_seen=true
+      if [[ -n "$CMD_PID" ]] && kill -0 "$CMD_PID" 2>/dev/null; then
+        kill "$CMD_PID" 2>/dev/null || true
+      fi
+      break
+    fi
+
+    # read -t timeout (status > 128) -> 다음 폴링으로
+    if (( read_status > 128 )); then
+      continue
+    fi
+
+    # EOF / pipe close -> 정상 루프 종료
+    break
   done <"$LOG_PIPE"
+
   wait "$CMD_PID"
-  cmd_status=$?
+  wait_status=$?
   CMD_PID=""
   stop_timer
   cleanup_logs
   set -e
+
+  if [[ "$estop_seen" == "true" ]]; then
+    echo "[log] full log: $RUN_LOG_FILE"
+    exit 3
+  fi
+
+  cmd_status=$wait_status
   if [[ $cmd_status -ne 0 ]]; then
     echo "[warn] policy 실행 종료 코드 != 0, 루프 중단"
     echo "[log] full log: $RUN_LOG_FILE"

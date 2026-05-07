@@ -227,7 +227,6 @@ echo
 echo "고정값은 record.env에서 읽고, 이번 수집 세션 정보만 입력합니다."
 echo "실패 episode는 저장하지 말고 record 중 폐기하세요."
 echo "기본값은 direct record + Rerun DISPLAY_DATA preview입니다."
-echo "21번 ZMQ preview wrapper는 legacy 재현이 필요할 때만 RECORD_WITH_PREVIEW=true로 사용합니다."
 echo "record profile: $RECORD_ENV"
 echo
 
@@ -353,7 +352,6 @@ export AUX_CAMERA_ARM_HOLD
 export AUX_CAMERA_SETUP_WAIT_S
 export AUX_CAMERA_PARK_DURATION_S
 export RECORD_CAMERA_BACKEND
-export RECORD_WITH_PREVIEW
 export DISPLAY_DATA
 export RECORD_FRONT_SERIAL
 export RECORD_FRONT_WIDTH
@@ -375,7 +373,6 @@ export RECORD_WRIST_RIGHT_FPS
 export RECORD_WRIST_RIGHT_WARMUP_S
 export RECORD_WRIST_RIGHT_FOURCC
 export RECORD_WRIST_RIGHT_BACKEND
-export START_PREVIEW="${START_PREVIEW:-false}"
 
 echo
 echo "==================================="
@@ -394,7 +391,6 @@ echo "rest safety   : follow_error<=${REST_MAX_FOLLOWING_ERROR_DEG:-unknown}deg"
 echo "start pattern : $OBJECT_START_PATTERN"
 echo "session name  : $SESSION_NAME"
 echo "resume        : $RESUME"
-echo "preview       : $START_PREVIEW"
 echo "dataset dir   : $DATASET_DIR"
 if [[ -n "$SESSION_NOTES" ]]; then
   echo "notes         : $SESSION_NOTES"
@@ -409,12 +405,7 @@ fi
 persist_record_defaults
 
 set +e
-if [[ "${RECORD_WITH_PREVIEW:-false}" == "true" ]]; then
-  echo "[legacy] RECORD_WITH_PREVIEW=true: 21_record_with_preview.sh(ZMQ relay preview)를 사용합니다."
-  "$ROOT_DIR/scripts/lerobot/21_record_with_preview.sh"
-else
-  "$ROOT_DIR/scripts/lerobot/20_record_pen.sh"
-fi
+"$ROOT_DIR/scripts/lerobot/20_record_pen.sh"
 status=$?
 set -e
 
