@@ -4,6 +4,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="$ROOT_DIR/config/lerobot/teleop.env"
+ROBOT_ENV="$ROOT_DIR/config/lerobot/robot.env"
 DEFAULT_CALIBRATION_DIR="$ROOT_DIR/calibration/lerobot/shared"
 
 cd "$ROOT_DIR"
@@ -21,22 +22,23 @@ if [[ ! -f "$ENV_FILE" ]]; then
   exit 1
 fi
 
+# robot.env 의 EVAL_FRONT_*/EVAL_WRIST_*_DEVICE 변수는 카메라 자동 빌드에 사용합니다.
+# teleop.env 가 같은 이름을 정의하면 그 값이 우선하도록 robot.env 를 먼저 source 합니다.
+if [[ -f "$ROBOT_ENV" ]]; then
+  # shellcheck disable=SC1090
+  source "$ROBOT_ENV"
+fi
 # shellcheck disable=SC1090
 source "$ENV_FILE"
 # shellcheck disable=SC1091
 source "$ROOT_DIR/scripts/lerobot/lib/common_env.sh"
 
 export HF_LEROBOT_CALIBRATION="${HF_LEROBOT_CALIBRATION:-$DEFAULT_CALIBRATION_DIR}"
-ZMQ_WAIT_TIMEOUT_S="${ZMQ_WAIT_TIMEOUT_S:-8}"
-AUTO_START_ZMQ_RELAYS="${AUTO_START_ZMQ_RELAYS:-true}"
-START_PREVIEW="${START_PREVIEW:-true}"
 TELEOP_ENABLE_CAMERAS="${TELEOP_ENABLE_CAMERAS:-false}"
 ARM_SIDE="${ARM_SIDE:-}"
 TELEOP_AUTO_RELEASE_TORQUE_ON_EXIT="${TELEOP_AUTO_RELEASE_TORQUE_ON_EXIT:-false}"
 
 SIDE_PIDS=()
-RELAY_PIDS=()
-PREVIEW_PIDS=()
 _CLEANUP_DONE=false
 _AUTO_RELEASE_DONE=false
 
@@ -68,84 +70,9 @@ cleanup() {
   _CLEANUP_DONE=true
 
   cleanup_sides
-  for pid in "${PREVIEW_PIDS[@]:-}" "${RELAY_PIDS[@]:-}"; do
-    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-      kill "$pid" 2>/dev/null || true
-    fi
-  done
   auto_release_torque
 }
 trap cleanup EXIT INT TERM
-
-wait_for_zmq_stream() {
-  local port="$1"
-  local camera_name="$2"
-  uv run python scripts/lerobot/diagnostics/wait_for_zmq_stream.py \
-    --server-address "127.0.0.1" \
-    --port "$port" \
-    --camera-name "$camera_name" \
-    --timeout-s "$ZMQ_WAIT_TIMEOUT_S"
-}
-
-camera_enabled() {
-  local camera_key="$1"
-  local all_camera_configs="$2"
-  local camera_name
-  camera_name="$(zmq_var "$camera_key" "CAMERA_NAME" || true)"
-  [[ -n "$camera_name" ]] && [[ "$all_camera_configs" == *"camera_name: \"${camera_name}\""* ]]
-}
-
-ensure_relay_stream() {
-  local camera_key="$1"
-  local port camera_name relay_pid
-  port="$(zmq_var "$camera_key" "PORT")"
-  camera_name="$(zmq_var "$camera_key" "CAMERA_NAME")"
-
-  if wait_for_zmq_stream "$port" "$camera_name"; then
-    return 0
-  fi
-
-  if [[ "$AUTO_START_ZMQ_RELAYS" != "true" ]]; then
-    return 1
-  fi
-
-  echo "[info] ${camera_key} relay를 자동 시작합니다..."
-  "$ROOT_DIR/scripts/lerobot/relay/run_zmq_relay.sh" "$camera_key" &
-  relay_pid=$!
-  RELAY_PIDS+=("$relay_pid")
-
-  sleep 2
-  wait_for_zmq_stream "$port" "$camera_name"
-  ensure_process_alive "$relay_pid" "${camera_key} relay"
-}
-
-start_preview_if_needed() {
-  local camera_key="$1"
-  local port camera_name preview_flag preview_pid
-  port="$(zmq_var "$camera_key" "PORT")"
-  camera_name="$(zmq_var "$camera_key" "CAMERA_NAME")"
-  preview_flag="$(zmq_var "$camera_key" "PREVIEW" || printf '%s' "true")"
-
-  if [[ "$START_PREVIEW" != "true" || "$preview_flag" != "true" ]]; then
-    return 0
-  fi
-
-  echo "[info] ${camera_key} preview 창을 엽니다..."
-  "$ROOT_DIR/scripts/lerobot/diagnostics/preview_camera.sh" "$camera_key" &
-  preview_pid=$!
-  PREVIEW_PIDS+=("$preview_pid")
-
-  sleep 1
-}
-
-ensure_process_alive() {
-  local pid="$1"
-  local name="$2"
-  if ! kill -0 "$pid" 2>/dev/null; then
-    echo "[error] ${name}가 바로 종료되었습니다. 위 로그를 확인하세요."
-    return 1
-  fi
-}
 
 SELECTED_SIDES=()
 HAS_SIDE_CONFIG=false
@@ -167,27 +94,7 @@ else
   SELECTED_SIDES+=("left")
 fi
 
-ALL_CAMERA_CONFIGS=""
-if [[ "$TELEOP_ENABLE_CAMERAS" == "true" ]]; then
-  for side in "${SELECTED_SIDES[@]}"; do
-    side_cameras="$(side_var "$side" "ROBOT_CAMERAS" || true)"
-    if [[ -z "$side_cameras" ]]; then
-      side_cameras="${ROBOT_CAMERAS:-}"
-    fi
-    [[ -n "$side_cameras" ]] && ALL_CAMERA_CONFIGS+="$side_cameras "
-  done
-
-  if [[ "$ALL_CAMERA_CONFIGS" == *"type: zmq"* ]]; then
-    echo "[info] ZMQ 카메라 스트림 준비 대기 중..."
-    while IFS= read -r camera_key; do
-      [[ -n "$camera_key" ]] || continue
-      if camera_enabled "$camera_key" "$ALL_CAMERA_CONFIGS"; then
-        ensure_relay_stream "$camera_key"
-        start_preview_if_needed "$camera_key"
-      fi
-    done < <(zmq_camera_keys)
-  fi
-else
+if [[ "$TELEOP_ENABLE_CAMERAS" != "true" ]]; then
   echo "[info] 빠른 teleop 모드: 카메라를 연결하지 않습니다. 카메라 포함 확인은 15_run_teleop_with_cameras.sh 를 사용하세요."
 fi
 
@@ -243,11 +150,17 @@ run_side() {
   : "${teleop_port:?teleop_port is required}"
   : "${teleop_id:?teleop_id is required}"
 
+  # ROBOT_CAMERAS 가 비어있으면 robot.env 의 EVAL_FRONT_*/EVAL_WRIST_*_DEVICE 로
+  # direct camera dict 를 동적 빌드합니다 (RealSense 시리얼 포함). 명시값이 있으면 그대로 사용.
+  if [[ "$TELEOP_ENABLE_CAMERAS" == "true" && -z "$robot_cameras" ]]; then
+    robot_cameras="$(build_robot_cameras_direct)" || return $?
+  fi
+
   local -a cmd=(
     uv
     run
     python
-    scripts/lerobot/runtime/teleoperate_with_zmq.py
+    scripts/lerobot/runtime/teleoperate_with_safety.py
     "--robot.type=${robot_type}"
     "--robot.port=${robot_port}"
     "--robot.id=${robot_id}"

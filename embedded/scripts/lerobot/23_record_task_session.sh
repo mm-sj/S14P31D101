@@ -210,7 +210,7 @@ append_session_note() {
     printf -- '- calibration_dir: `%s`\n' "${HF_LEROBOT_CALIBRATION:-$ROOT_DIR/calibration/lerobot/shared}"
     printf -- '- follower_rest_pose: `config/lerobot/follower_%s_rest_pose.json`\n' "$ARM_SIDE"
     printf -- '- leader_rest_pose: `config/lerobot/leader_%s_rest_pose.json`\n' "$ARM_SIDE"
-    printf -- '- camera_keys: `%s`\n' "${ZMQ_CAMERA_KEYS:-unknown}"
+    printf -- '- camera_keys: `%s`\n' "${EXPECTED_CAMERA_KEYS:-unknown}"
     printf -- '- demonstrator: `%s`\n' "${DEMONSTRATOR_ID:-gunho}"
     if [[ -n "${SESSION_NOTES:-}" ]]; then
       printf -- '- notes: %s\n' "$SESSION_NOTES"

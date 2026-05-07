@@ -56,78 +56,6 @@ side_var() {
   return 1
 }
 
-zmq_camera_keys() {
-  local raw key
-  raw="${ZMQ_CAMERA_KEYS:-}"
-  if [[ -z "$raw" ]]; then
-    printf 'front\nside\n'
-    return 0
-  fi
-
-  read -r -a _ZMQ_CAMERA_KEYS <<< "$raw"
-  for key in "${_ZMQ_CAMERA_KEYS[@]}"; do
-    normalize_camera_key "$key"
-    printf '\n'
-  done
-}
-
-zmq_var_name() {
-  local key
-  key="$(normalize_camera_key "$1")"
-  local suffix="$2"
-  printf 'ZMQ_%s_%s' "${key^^}" "$suffix"
-}
-
-zmq_var() {
-  local key
-  key="$(normalize_camera_key "$1")"
-  local suffix="$2"
-  local direct_var
-
-  direct_var="$(zmq_var_name "$key" "$suffix")"
-  if [[ -n "${!direct_var:-}" ]]; then
-    printf '%s' "${!direct_var}"
-    return 0
-  fi
-
-  case "${key}:${suffix}" in
-    front:KIND) printf '%s' "realsense" ;;
-    front:CAMERA_NAME) printf '%s' "${REALSENSE_ZMQ_CAMERA_NAME:-front}" ;;
-    front:PORT) printf '%s' "${REALSENSE_ZMQ_PORT:-5555}" ;;
-    front:SERIAL) printf '%s' "${REALSENSE_SERIAL:-auto}" ;;
-    front:WIDTH) printf '%s' "${REALSENSE_RELAY_WIDTH:-640}" ;;
-    front:HEIGHT) printf '%s' "${REALSENSE_RELAY_HEIGHT:-480}" ;;
-    front:FPS) printf '%s' "${REALSENSE_RELAY_FPS:-15}" ;;
-    front:JPEG_QUALITY) printf '%s' "${REALSENSE_RELAY_JPEG_QUALITY:-80}" ;;
-    front:WARMUP_S) printf '%s' "${REALSENSE_ZMQ_WARMUP_S:-5}" ;;
-    front:TIMEOUT_MS) printf '%s' "${REALSENSE_ZMQ_TIMEOUT_MS:-5000}" ;;
-    front:PREVIEW) printf '%s' "true" ;;
-    side:KIND) printf '%s' "opencv" ;;
-    side:CAMERA_NAME) printf '%s' "${SIDE_ZMQ_CAMERA_NAME:-side}" ;;
-    side:PORT) printf '%s' "${SIDE_ZMQ_PORT:-5556}" ;;
-    side:DEVICE) printf '%s' "${SIDE_CAMERA_DEVICE:-/dev/video0}" ;;
-    side:WIDTH) printf '%s' "${SIDE_RELAY_WIDTH:-640}" ;;
-    side:HEIGHT) printf '%s' "${SIDE_RELAY_HEIGHT:-480}" ;;
-    side:FPS) printf '%s' "${SIDE_RELAY_FPS:-30}" ;;
-    side:JPEG_QUALITY) printf '%s' "${SIDE_RELAY_JPEG_QUALITY:-80}" ;;
-    side:BACKEND) printf '%s' "${SIDE_RELAY_BACKEND:-200}" ;;
-    side:FOURCC) printf '%s' "${SIDE_RELAY_FOURCC:-MJPG}" ;;
-    side:WARMUP_S) printf '%s' "${SIDE_ZMQ_WARMUP_S:-3}" ;;
-    side:TIMEOUT_MS) printf '%s' "${SIDE_ZMQ_TIMEOUT_MS:-5000}" ;;
-    side:PREVIEW) printf '%s' "true" ;;
-    *:WIDTH) printf '%s' "640" ;;
-    *:HEIGHT) printf '%s' "480" ;;
-    *:FPS) printf '%s' "30" ;;
-    *:JPEG_QUALITY) printf '%s' "80" ;;
-    *:BACKEND) printf '%s' "200" ;;
-    *:FOURCC) printf '%s' "MJPG" ;;
-    *:WARMUP_S) printf '%s' "3" ;;
-    *:TIMEOUT_MS) printf '%s' "5000" ;;
-    *:PREVIEW) printf '%s' "true" ;;
-    *) return 1 ;;
-  esac
-}
-
 resolve_selected_side() {
   local requested="${1:-${ARM_SIDE:-}}"
   local -a sides=()
@@ -179,4 +107,83 @@ export_side_runtime_env() {
   elif [[ -n "${ROBOT_CAMERAS:-}" ]]; then
     export ROBOT_CAMERAS="${ROBOT_CAMERAS}"
   fi
+}
+
+# RealSense 시리얼 동적 resolve. auto 면 한 대 연결된 장치의 시리얼을 자동 선택,
+# 그 외 값은 그대로 통과. 32_run_policy.sh 의 동명 helper 와 동일 동작.
+resolve_realsense_serial() {
+  local serial="${1:-auto}"
+  if [[ -z "$serial" ]]; then
+    serial="auto"
+  fi
+  if [[ "$serial" != "auto" ]]; then
+    printf '%s' "$serial"
+    return 0
+  fi
+
+  uv run python - <<'PY'
+import sys
+import pyrealsense2 as rs
+
+ctx = rs.context()
+serials = [dev.get_info(rs.camera_info.serial_number) for dev in ctx.devices]
+if len(serials) != 1:
+    print(
+        f"[error] EVAL_FRONT_SERIAL=auto requires exactly one RealSense, found {len(serials)}: {serials}",
+        file=sys.stderr,
+    )
+    raise SystemExit(2)
+print(serials[0])
+PY
+}
+
+# robot.env 의 EVAL_FRONT_*/EVAL_WRIST_*_DEVICE 변수로 lerobot direct camera dict
+# 한 줄을 빌드해 stdout 으로 출력. AUX_CAMERA_ARM_ENABLE=false + CAMERA_MODE=front_wrist_left
+# 일 때만 wrist_right 를 제외 (학습 시 카메라 구성과 일치).
+# 32_run_policy.sh 의 build_direct_robot_cameras 와 동일 로직 — 향후 통합 대상.
+build_robot_cameras_direct() {
+  local front_serial
+  front_serial="$(resolve_realsense_serial "${EVAL_FRONT_SERIAL:-auto}")"
+  if [[ -z "$front_serial" ]]; then
+    echo "[error] RealSense serial 을 확인하지 못했습니다. EVAL_FRONT_SERIAL 값을 직접 지정하세요." >&2
+    return 2
+  fi
+
+  : "${EVAL_WRIST_LEFT_DEVICE:?EVAL_WRIST_LEFT_DEVICE is required for direct camera backend}"
+
+  local wrist_right_active=true
+  if [[ "${AUX_CAMERA_ARM_ENABLE:-true}" == "false" && "${CAMERA_MODE:-}" == "front_wrist_left" ]]; then
+    wrist_right_active=false
+  fi
+
+  if [[ "$wrist_right_active" == "true" ]]; then
+    : "${EVAL_WRIST_RIGHT_DEVICE:?EVAL_WRIST_RIGHT_DEVICE is required for direct camera backend}"
+  fi
+
+  if [[ "$EVAL_WRIST_LEFT_DEVICE" == *"REPLACE_WITH"* ]]; then
+    echo "[error] robot.env 의 wrist_left camera device placeholder 를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
+    echo "        EVAL_WRIST_LEFT_DEVICE=${EVAL_WRIST_LEFT_DEVICE}" >&2
+    return 2
+  fi
+  if [[ "$wrist_right_active" == "true" && "$EVAL_WRIST_RIGHT_DEVICE" == *"REPLACE_WITH"* ]]; then
+    echo "[error] robot.env 의 wrist_right camera device placeholder 를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
+    echo "        EVAL_WRIST_RIGHT_DEVICE=${EVAL_WRIST_RIGHT_DEVICE}" >&2
+    return 2
+  fi
+
+  local cameras_json
+  printf -v cameras_json '{ front: {type: intelrealsense, serial_number_or_name: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, use_depth: %s}, wrist_left: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}' \
+    "$front_serial" \
+    "${EVAL_FRONT_WIDTH:-640}" "${EVAL_FRONT_HEIGHT:-480}" "${EVAL_FRONT_FPS:-15}" "${EVAL_FRONT_WARMUP_S:-3}" "${EVAL_FRONT_USE_DEPTH:-false}" \
+    "$EVAL_WRIST_LEFT_DEVICE" "${EVAL_WRIST_LEFT_WIDTH:-640}" "${EVAL_WRIST_LEFT_HEIGHT:-480}" "${EVAL_WRIST_LEFT_FPS:-30}" "${EVAL_WRIST_LEFT_WARMUP_S:-1}" "${EVAL_WRIST_LEFT_FOURCC:-MJPG}" "${EVAL_WRIST_LEFT_BACKEND:-200}"
+
+  if [[ "$wrist_right_active" == "true" ]]; then
+    local wrist_right_part
+    printf -v wrist_right_part ', wrist_right: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}' \
+      "$EVAL_WRIST_RIGHT_DEVICE" "${EVAL_WRIST_RIGHT_WIDTH:-640}" "${EVAL_WRIST_RIGHT_HEIGHT:-480}" "${EVAL_WRIST_RIGHT_FPS:-30}" "${EVAL_WRIST_RIGHT_WARMUP_S:-1}" "${EVAL_WRIST_RIGHT_FOURCC:-MJPG}" "${EVAL_WRIST_RIGHT_BACKEND:-200}"
+    cameras_json+="$wrist_right_part"
+  fi
+
+  cameras_json+=" }"
+  printf '%s' "$cameras_json"
 }

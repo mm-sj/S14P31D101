@@ -39,7 +39,8 @@ MODE_STEPS: dict[str, list[tuple[str, str]]] = {
     # ACT 모델 변경: 아래 profile 이름을 새 eval_*.env 파일명으로 바꾸세요.
     "outing": [
         ("버즈 트레이에 놓기", "buds_left"),   # → config/lerobot/eval_buds_left.env
-        ("차키 트레이에 놓기", "keys_left"),   # → config/lerobot/eval_keys_left.env
+        # keys 정책 새 direct 학습 완료 시 주석 해제
+        # ("차키 트레이에 놓기", "keys_left"),   # → config/lerobot/eval_keys_left.env
     ],
 
     # ── 집중 모드 ───────────────────────────────────────────────

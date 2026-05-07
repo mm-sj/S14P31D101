@@ -14,8 +14,10 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 
 echo "[lerobot-find-cameras realsense]"
-camera_output="$(uv run lerobot-find-cameras realsense 2>&1 || true)"
-printf '%s\n' "$camera_output"
+output_file="$(mktemp)"
+uv run lerobot-find-cameras realsense 2>&1 | tee "$output_file" || true
+camera_output="$(cat "$output_file")"
+rm -f "$output_file"
 echo
 
 if command -v lsusb >/dev/null 2>&1; then
