@@ -43,8 +43,6 @@ COMMAND_OVERRIDE_NAMES=(
   AUTO_REST_MOVES
   REST_MAX_START_DELTA_DEG
   REST_MAX_FOLLOWING_ERROR_DEG
-  MANAGE_ZMQ_RELAYS
-  ZMQ_WAIT_TIMEOUT_S
   RECORD_SESSION_MODE
   DISPLAY_DATA
   AUX_CAMERA_ARM_ENABLE
@@ -159,18 +157,8 @@ build_direct_record_cameras() {
 }
 
 select_record_robot_cameras() {
-  RECORD_CAMERA_BACKEND="${RECORD_CAMERA_BACKEND:-env}"
-  case "$RECORD_CAMERA_BACKEND" in
-    env|zmq)
-      ;;
-    direct)
-      ROBOT_CAMERAS="$(build_direct_record_cameras)"
-      ;;
-    *)
-      echo "[error] 알 수 없는 RECORD_CAMERA_BACKEND: $RECORD_CAMERA_BACKEND (env|zmq|direct)" >&2
-      return 2
-      ;;
-  esac
+  RECORD_CAMERA_BACKEND=direct
+  ROBOT_CAMERAS="$(build_direct_record_cameras)"
   export RECORD_CAMERA_BACKEND ROBOT_CAMERAS
 }
 select_record_robot_cameras
@@ -213,15 +201,7 @@ if [[ ! -f "$FOLLOWER_REST_POSE" ]]; then
 fi
 
 export HF_LEROBOT_CALIBRATION="${HF_LEROBOT_CALIBRATION:-$DEFAULT_CALIBRATION_DIR}"
-REALSENSE_ZMQ_PORT="${REALSENSE_ZMQ_PORT:-5555}"
-REALSENSE_ZMQ_CAMERA_NAME="${REALSENSE_ZMQ_CAMERA_NAME:-front}"
-SIDE_ZMQ_PORT="${SIDE_ZMQ_PORT:-5556}"
-SIDE_ZMQ_CAMERA_NAME="${SIDE_ZMQ_CAMERA_NAME:-side}"
-ZMQ_WAIT_TIMEOUT_S="${ZMQ_WAIT_TIMEOUT_S:-8}"
-MANAGE_ZMQ_RELAYS="${MANAGE_ZMQ_RELAYS:-true}"
 AUTO_REST_MOVES="${AUTO_REST_MOVES:-true}"
-RELAY_PIDS=()
-RELAY_LOG_DIR=""
 AUX_CAMERA_PID=""
 AUX_CAMERA_SIDE=""
 
@@ -309,30 +289,6 @@ goto_rest() {
     --mode="$mode" \
     --leader-rest-pose "$LEADER_REST_POSE" \
     --follower-rest-pose "$FOLLOWER_REST_POSE"
-}
-
-wait_for_zmq_stream() {
-  local port="$1"
-  local camera_name="$2"
-  uv run python scripts/lerobot/diagnostics/wait_for_zmq_stream.py \
-    --server-address "127.0.0.1" \
-    --port "$port" \
-    --camera-name "$camera_name" \
-    --timeout-s "$ZMQ_WAIT_TIMEOUT_S"
-}
-
-cleanup_zmq_relays() {
-  for pid in "${RELAY_PIDS[@]:-}"; do
-    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-      kill "$pid" 2>/dev/null || true
-      wait "$pid" 2>/dev/null || true
-    fi
-  done
-  RELAY_PIDS=()
-  if [[ -n "$RELAY_LOG_DIR" ]] && [[ -d "$RELAY_LOG_DIR" ]]; then
-    rm -rf "$RELAY_LOG_DIR"
-  fi
-  RELAY_LOG_DIR=""
 }
 
 opposite_side() {
@@ -458,68 +414,6 @@ park_aux_camera_arm() {
   AUX_CAMERA_SIDE=""
 }
 
-ensure_zmq_stream() {
-  local camera_key="$1"
-  local port="$2"
-  local camera_name="$3"
-  local relay_pid relay_log
-
-  if wait_for_zmq_stream "$port" "$camera_name"; then
-    return 0
-  fi
-
-  if [[ "$MANAGE_ZMQ_RELAYS" != "true" ]]; then
-    echo "[error] ${camera_key} relay가 실행 중이 아닙니다."
-    echo "        relay 자동 시작을 쓰려면 MANAGE_ZMQ_RELAYS=true 로 실행하세요."
-    return 1
-  fi
-
-  echo "[info] ${camera_key} relay를 자동 시작합니다..."
-  RELAY_LOG_DIR="${RELAY_LOG_DIR:-$ROOT_DIR/outputs/relay_logs/$(date +%Y%m%d_%H%M%S)}"
-  mkdir -p "$RELAY_LOG_DIR"
-  relay_log="$RELAY_LOG_DIR/${camera_key}.relay.log"
-  "$ROOT_DIR/scripts/lerobot/relay/run_zmq_relay.sh" "$camera_key" >"$relay_log" 2>&1 &
-  relay_pid=$!
-  RELAY_PIDS+=("$relay_pid")
-
-  sleep 2
-  if ! kill -0 "$relay_pid" 2>/dev/null; then
-    echo "[error] ${camera_key} relay가 바로 종료되었습니다."
-    echo "[relay log: ${camera_key}]"
-    sed -n '1,120p' "$relay_log" || true
-    return 1
-  fi
-
-  if wait_for_zmq_stream "$port" "$camera_name"; then
-    return 0
-  fi
-
-  echo "[error] ${camera_key} relay는 실행 중이지만 첫 프레임을 보내지 못했습니다."
-  echo "[relay log: ${camera_key}]"
-  sed -n '1,120p' "$relay_log" || true
-  return 1
-}
-
-wait_for_robot_cameras() {
-  if [[ "${ROBOT_CAMERAS:-}" != *"type: zmq"* ]]; then
-    return
-  fi
-
-  if [[ -n "$SELECTED_SIDE" ]]; then
-    echo "[info] ${SELECTED_SIDE} side ZMQ 카메라 스트림 준비 대기 중..."
-  else
-    echo "[info] ZMQ 카메라 스트림 준비 대기 중..."
-  fi
-  while IFS= read -r camera_key; do
-    [[ -n "$camera_key" ]] || continue
-    camera_name="$(zmq_var "$camera_key" "CAMERA_NAME" || true)"
-    port="$(zmq_var "$camera_key" "PORT" || true)"
-    if [[ -n "$camera_name" ]] && [[ -n "$port" ]] && [[ "${ROBOT_CAMERAS:-}" == *"camera_name: \"${camera_name}\""* ]]; then
-      ensure_zmq_stream "$camera_key" "$port" "$camera_name"
-    fi
-  done < <(zmq_camera_keys)
-}
-
 : "${EPISODE_REMINDER_INTERVAL_S:=5}"
 : "${EPISODE_WARN_AFTER_S:=20}"
 
@@ -625,7 +519,6 @@ on_exit() {
   final_park
   park_aux_camera_arm
   cleanup_aux_camera_arm
-  cleanup_zmq_relays
 }
 trap on_exit EXIT
 trap abort_now INT TERM
@@ -667,15 +560,9 @@ fi
 
 echo
 echo "=== Camera preflight ==="
-echo "[camera] record backend: ${RECORD_CAMERA_BACKEND:-env}"
+echo "[camera] record backend: ${RECORD_CAMERA_BACKEND:-direct}"
 echo "[camera] display_data : ${DISPLAY_DATA:-false}"
-if [[ "${ROBOT_CAMERAS:-}" == *"type: zmq"* ]]; then
-  echo "[camera] robot cameras: ZMQ/relay"
-else
-  echo "[camera] robot cameras: direct/non-ZMQ"
-fi
 setup_aux_camera_arm
-wait_for_robot_cameras
 
 echo
 echo "=== Initial prep (wiggle + goto rest) ==="
@@ -710,7 +597,7 @@ if [[ "$RECORD_SESSION_MODE" == "batch" ]]; then
   echo " Batch record mode"
   echo "==================================="
   echo "[info] 하나의 lerobot-record 프로세스로 ${NUM_EPISODES} episode를 이어서 기록합니다."
-  echo "[info] 카메라/ZMQ/로봇 연결을 episode마다 다시 만들지 않습니다."
+  echo "[info] 카메라/로봇 연결을 episode마다 다시 만들지 않습니다."
   echo "[info] episode 저장은 →, 폐기는 ←, 전체 종료는 ESC 입니다."
   echo "[info] episode 사이 reset window는 RESET_TIME_S=${RESET_TIME_S}s 입니다."
   CMD=("${BASE_CMD[@]}" "--dataset.num_episodes=${NUM_EPISODES}" "--resume=${RESUME:-false}")

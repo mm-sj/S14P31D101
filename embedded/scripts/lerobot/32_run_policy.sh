@@ -219,8 +219,6 @@ COMMAND_OVERRIDE_NAMES=(
   AUTO_REST_MOVES
   REST_MAX_START_DELTA_DEG
   REST_MAX_FOLLOWING_ERROR_DEG
-  MANAGE_ZMQ_RELAYS
-  ZMQ_WAIT_TIMEOUT_S
   EVAL_CAMERA_BACKEND
   EVAL_FRONT_SERIAL
   EVAL_FRONT_WIDTH
@@ -243,7 +241,6 @@ COMMAND_OVERRIDE_NAMES=(
   EVAL_WRIST_RIGHT_FOURCC
   EVAL_WRIST_RIGHT_BACKEND
   ROBOT_CAMERAS_DIRECT
-  ROBOT_CAMERAS_ZMQ
   EVAL_ASSUME_YES
   AUX_CAMERA_ARM_ENABLE
   AUX_CAMERA_ARM_SIDE
@@ -368,42 +365,22 @@ build_direct_robot_cameras() {
 }
 
 select_robot_cameras() {
-  EVAL_CAMERA_BACKEND="${EVAL_CAMERA_BACKEND:-direct}"
-  case "$EVAL_CAMERA_BACKEND" in
-    direct)
-      if [[ -n "${ROBOT_CAMERAS_DIRECT:-}" ]]; then
-        ROBOT_CAMERAS="$ROBOT_CAMERAS_DIRECT"
-      else
-        ROBOT_CAMERAS="$(build_direct_robot_cameras)"
-      fi
-      if [[ -z "$ROBOT_CAMERAS" || "$ROBOT_CAMERAS" == *'serial_number_or_name: ""'* ]]; then
-        echo "[error] direct ROBOT_CAMERAS 생성 실패: RealSense serial이 비어 있습니다." >&2
-        echo "        .venv/bin/python -c 'import pyrealsense2 as rs; ctx=rs.context(); print([d.get_info(rs.camera_info.serial_number) for d in ctx.devices])'" >&2
-        return 2
-      fi
-      MANAGE_ZMQ_RELAYS=false
-      ;;
-    zmq)
-      if [[ -n "${ROBOT_CAMERAS_ZMQ:-}" ]]; then
-        ROBOT_CAMERAS="$ROBOT_CAMERAS_ZMQ"
-      elif [[ -z "${ROBOT_CAMERAS:-}" ]]; then
-        echo "[error] EVAL_CAMERA_BACKEND=zmq 이지만 ROBOT_CAMERAS_ZMQ/ROBOT_CAMERAS 가 비어 있습니다." >&2
-        return 2
-      fi
-      ;;
-    *)
-      echo "[error] 알 수 없는 EVAL_CAMERA_BACKEND: $EVAL_CAMERA_BACKEND (direct|zmq)" >&2
-      return 2
-      ;;
-  esac
-  export EVAL_CAMERA_BACKEND ROBOT_CAMERAS MANAGE_ZMQ_RELAYS
+  EVAL_CAMERA_BACKEND=direct
+  if [[ -n "${ROBOT_CAMERAS_DIRECT:-}" ]]; then
+    ROBOT_CAMERAS="$ROBOT_CAMERAS_DIRECT"
+  else
+    ROBOT_CAMERAS="$(build_direct_robot_cameras)"
+  fi
+  if [[ -z "$ROBOT_CAMERAS" || "$ROBOT_CAMERAS" == *'serial_number_or_name: ""'* ]]; then
+    echo "[error] direct ROBOT_CAMERAS 생성 실패: RealSense serial이 비어 있습니다." >&2
+    echo "        .venv/bin/python -c 'import pyrealsense2 as rs; ctx=rs.context(); print([d.get_info(rs.camera_info.serial_number) for d in ctx.devices])'" >&2
+    return 2
+  fi
+  export EVAL_CAMERA_BACKEND ROBOT_CAMERAS
 }
 select_robot_cameras
 
 validate_direct_camera_devices() {
-  if [[ "${EVAL_CAMERA_BACKEND:-direct}" != "direct" ]]; then
-    return 0
-  fi
 
   # no-wrist-right policy 분기 (build_direct_robot_cameras 와 동일 조건).
   local wrist_right_active=true
@@ -486,15 +463,7 @@ if [[ "$AUTO_REST_MOVES" == "true" ]]; then
 fi
 
 export HF_LEROBOT_CALIBRATION="${HF_LEROBOT_CALIBRATION:-$DEFAULT_CALIBRATION_DIR}"
-REALSENSE_ZMQ_PORT="${REALSENSE_ZMQ_PORT:-5555}"
-REALSENSE_ZMQ_CAMERA_NAME="${REALSENSE_ZMQ_CAMERA_NAME:-front}"
-SIDE_ZMQ_PORT="${SIDE_ZMQ_PORT:-5556}"
-SIDE_ZMQ_CAMERA_NAME="${SIDE_ZMQ_CAMERA_NAME:-side}"
-ZMQ_WAIT_TIMEOUT_S="${ZMQ_WAIT_TIMEOUT_S:-8}"
-MANAGE_ZMQ_RELAYS="${MANAGE_ZMQ_RELAYS:-true}"
 AUTO_REST_MOVES="${AUTO_REST_MOVES:-false}"
-RELAY_PIDS=()
-RELAY_LOG_DIR=""
 AUX_CAMERA_PID=""
 
 : "${ROBOT_TYPE:?ROBOT_TYPE is required}"
@@ -535,30 +504,6 @@ goto_rest() {
     --mode="$mode" \
     --leader-rest-pose "$LEADER_REST_POSE" \
     --follower-rest-pose "$FOLLOWER_REST_POSE"
-}
-
-wait_for_zmq_stream() {
-  local port="$1"
-  local camera_name="$2"
-  uv run python scripts/lerobot/diagnostics/wait_for_zmq_stream.py \
-    --server-address "127.0.0.1" \
-    --port "$port" \
-    --camera-name "$camera_name" \
-    --timeout-s "$ZMQ_WAIT_TIMEOUT_S"
-}
-
-cleanup_zmq_relays() {
-  for pid in "${RELAY_PIDS[@]:-}"; do
-    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-      kill "$pid" 2>/dev/null || true
-      wait "$pid" 2>/dev/null || true
-    fi
-  done
-  RELAY_PIDS=()
-  if [[ -n "$RELAY_LOG_DIR" ]] && [[ -d "$RELAY_LOG_DIR" ]]; then
-    rm -rf "$RELAY_LOG_DIR"
-  fi
-  RELAY_LOG_DIR=""
 }
 
 opposite_side() {
@@ -628,67 +573,6 @@ setup_aux_camera_arm() {
     AUX_CAMERA_PID=""
     return 1
   fi
-}
-
-ensure_zmq_stream() {
-  local camera_key="$1"
-  local port="$2"
-  local camera_name="$3"
-  local relay_pid relay_log
-
-  if wait_for_zmq_stream "$port" "$camera_name"; then
-    return 0
-  fi
-
-  if [[ "$MANAGE_ZMQ_RELAYS" != "true" ]]; then
-    echo "[error] ${camera_key} relay가 실행 중이 아닙니다."
-    echo "        relay 자동 시작을 쓰려면 MANAGE_ZMQ_RELAYS=true 로 실행하세요."
-    return 1
-  fi
-
-  echo "[info] ${camera_key} relay를 자동 시작합니다..."
-  RELAY_LOG_DIR="${RELAY_LOG_DIR:-$(mktemp -d)}"
-  relay_log="$RELAY_LOG_DIR/${camera_key}.relay.log"
-  LEROBOT_CAMERA_ENV="$ROBOT_ENV" "$ROOT_DIR/scripts/lerobot/relay/run_zmq_relay.sh" "$camera_key" >"$relay_log" 2>&1 &
-  relay_pid=$!
-  RELAY_PIDS+=("$relay_pid")
-
-  sleep 2
-  if ! kill -0 "$relay_pid" 2>/dev/null; then
-    echo "[error] ${camera_key} relay가 바로 종료되었습니다."
-    echo "[relay log: ${camera_key}]"
-    sed -n '1,120p' "$relay_log" || true
-    return 1
-  fi
-
-  if wait_for_zmq_stream "$port" "$camera_name"; then
-    return 0
-  fi
-
-  echo "[error] ${camera_key} relay는 실행 중이지만 첫 프레임을 보내지 못했습니다."
-  echo "[relay log: ${camera_key}]"
-  sed -n '1,120p' "$relay_log" || true
-  return 1
-}
-
-wait_for_robot_cameras() {
-  if [[ "${ROBOT_CAMERAS:-}" != *"type: zmq"* ]]; then
-    return
-  fi
-
-  if [[ -n "$SELECTED_SIDE" ]]; then
-    echo "[info] ${SELECTED_SIDE} side ZMQ 카메라 스트림 준비 대기 중..."
-  else
-    echo "[info] ZMQ 카메라 스트림 준비 대기 중..."
-  fi
-  while IFS= read -r camera_key; do
-    [[ -n "$camera_key" ]] || continue
-    camera_name="$(zmq_var "$camera_key" "CAMERA_NAME" || true)"
-    port="$(zmq_var "$camera_key" "PORT" || true)"
-    if [[ -n "$camera_name" ]] && [[ -n "$port" ]] && [[ "${ROBOT_CAMERAS:-}" == *"camera_name: \"${camera_name}\""* ]]; then
-      ensure_zmq_stream "$camera_key" "$port" "$camera_name"
-    fi
-  done < <(zmq_camera_keys)
 }
 
 print_policy_preflight() {
@@ -828,7 +712,6 @@ final_park() {
 on_exit() {
   final_park
   cleanup_aux_camera_arm
-  cleanup_zmq_relays
 }
 trap on_exit EXIT
 trap abort_now INT TERM
@@ -920,7 +803,6 @@ echo
 echo "=== Camera preflight ==="
 validate_direct_camera_devices
 setup_aux_camera_arm
-wait_for_robot_cameras
 
 check_estop_or_exit "initial prep"
 echo
