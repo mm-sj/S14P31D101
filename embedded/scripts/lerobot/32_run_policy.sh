@@ -260,6 +260,10 @@ for name in "${COMMAND_OVERRIDE_NAMES[@]}"; do
   fi
 done
 
+# host.local.env 를 robot.env/EVAL_ENV 보다 먼저 적재 (source-time fallback 평가용).
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/lib/host_local_env.sh"
+
 set -a
 # shellcheck disable=SC1090
 source "$ROBOT_ENV"
