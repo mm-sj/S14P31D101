@@ -36,6 +36,7 @@ import logging
 # S14P31D101-307: BACKEND_HOST 환경변수로 default override 가능
 _BACKEND_HOST = os.getenv("BACKEND_HOST", "192.168.100.230")
 import threading
+import queue
 from datetime import datetime, timezone
 import requests
 import cv2
@@ -48,6 +49,77 @@ from vision.posture.dismiss_ipc import DismissWatcher
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("VisionPipeline")
+
+
+# ── BE frame upload (비동기 worker 분리) ──
+# 카메라 캡처 루프가 BE 응답을 기다리지 않도록, drop-latest 큐(maxsize=1) +
+# 데몬 worker thread 1개로 분리. BE 다운/지연시에도 캡처/YOLO/자세 분석은 무영향.
+_frame_upload_queue: queue.Queue | None = None
+
+
+def _upload_frame_to_be(be_url: str, camera_id: str, jpeg_bytes: bytes) -> None:
+    """BE POST /api/vision/upload/{camera_id}. 실패는 debug 만, raise 안 함."""
+    try:
+        resp = requests.post(
+            f"{be_url}/api/vision/upload/{camera_id}",
+            files={"file": (f"{camera_id}.jpg", jpeg_bytes, "image/jpeg")},
+            timeout=0.5,
+        )
+        if resp.status_code != 200:
+            logger.debug("BE frame upload 실패 (%s): status=%d", camera_id, resp.status_code)
+    except Exception as e:
+        logger.debug("BE frame upload 에러 (%s): %s", camera_id, e)
+
+
+def _frame_upload_worker_loop(be_url: str, q: queue.Queue) -> None:
+    """큐에서 (camera_id, jpeg) 받아 BE에 POST. 데몬 스레드 본체."""
+    while True:
+        camera_id, jpeg_bytes = q.get()
+        _upload_frame_to_be(be_url, camera_id, jpeg_bytes)
+
+
+def _start_frame_upload_worker(be_url: str) -> queue.Queue | None:
+    """전역 frame upload worker thread를 한 번만 시작. be_url 비어있으면 None."""
+    global _frame_upload_queue
+    if not be_url:
+        return None
+    if _frame_upload_queue is not None:
+        return _frame_upload_queue
+    q: queue.Queue = queue.Queue(maxsize=1)
+    threading.Thread(
+        target=_frame_upload_worker_loop,
+        args=(be_url, q),
+        daemon=True,
+        name="frame-upload-worker",
+    ).start()
+    _frame_upload_queue = q
+    logger.info("Frame upload worker thread 시작 (be_url=%s)", be_url)
+    return q
+
+
+def _enqueue_frame(q: queue.Queue | None, camera_id: str, frame_bgr) -> None:
+    """frame_bgr를 JPEG(quality=80)로 인코딩해 큐에 put. 가득차면 옛 거 버리고 최신만 유지."""
+    if q is None or frame_bgr is None:
+        return
+    try:
+        ok, jpeg = cv2.imencode(".jpg", frame_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+    except Exception as e:
+        logger.debug("JPEG 인코딩 실패 (%s): %s", camera_id, e)
+        return
+    if not ok:
+        return
+    item = (camera_id, jpeg.tobytes())
+    try:
+        q.put_nowait(item)
+    except queue.Full:
+        try:
+            q.get_nowait()
+        except queue.Empty:
+            pass
+        try:
+            q.put_nowait(item)
+        except queue.Full:
+            pass
 
 
 def _build_posture_for_ws(result) -> dict:
@@ -175,34 +247,45 @@ def _push_posture_to_be(be_url: str, payload: dict) -> None:
 
 
 def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_url: str = "") -> bool:
-    """D405Camera + PostureEngine을 데몬 스레드로 시작.
+    """D405Camera + (옵션) PostureEngine을 데몬 스레드로 시작.
+
+    PostureEngine import/init 실패해도 D405Camera만 연결되면 Front 영상 업로드는 계속됨
+    (FE 대시보드 Front 슬롯 살림). 자세 분석만 비활성화.
 
     posture_store[0]: WS용 dict (간략)
     posture_store[1]: BE용 dict (상세)
-    D405 연결 실패 시 False 반환 (best-effort).
+    Returns: PostureEngine 가동 성공 시 True (자세 BE push 가능). D405 자체가 안 잡히면 False.
     """
     try:
         from vision.vision_D405_camera import D405Camera
-        from vision.posture.engine import PostureEngine
     except ImportError as e:
-        logger.warning("PostureEngine 임포트 실패, 자세 전송 비활성화: %s", e)
+        logger.warning("D405Camera 임포트 실패, Front 영상/자세 모두 비활성화: %s", e)
         return False
 
     try:
         cam405 = D405Camera()
         cam405.start()
     except Exception as e:
-        logger.warning("D405 카메라 연결 실패, 자세 전송 비활성화: %s", e)
+        logger.warning("D405 카메라 연결 실패, Front 영상/자세 비활성화: %s", e)
         return False
 
-    engine = PostureEngine(cam405)
-    engine.start_calibration(time.monotonic())
-    logger.info("D405 PostureEngine 시작 (캘리브레이션 중...)")
-
-    policy = TriggerPolicy()
-    dismiss_watcher = DismissWatcher()
+    # PostureEngine은 best-effort — import/init 실패해도 frame upload는 살림
+    engine = None
+    policy = None
+    dismiss_watcher = None
+    try:
+        from vision.posture.engine import PostureEngine
+        engine = PostureEngine(cam405)
+        engine.start_calibration(time.monotonic())
+        policy = TriggerPolicy()
+        dismiss_watcher = DismissWatcher()
+        logger.info("D405 PostureEngine 시작 (캘리브레이션 중...)")
+    except Exception as e:
+        logger.warning("PostureEngine init 실패 (Front 영상 업로드만 계속): %s", e)
 
     def _loop():
+        last_upload_time = 0.0
+        upload_interval = 0.2  # 5fps
         try:
             while True:
                 frame = cam405.read()
@@ -210,6 +293,15 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
                     time.sleep(0.033)
                     continue
                 now = time.monotonic()
+
+                # Front 영상 업로드 (PostureEngine 가동 여부와 무관)
+                if now - last_upload_time >= upload_interval:
+                    _enqueue_frame(_frame_upload_queue, "front", getattr(frame, "color", None))
+                    last_upload_time = now
+
+                if engine is None:
+                    continue  # 자세 분석 비활성화 — frame upload만 진행
+
                 result = engine.process(frame, now)
                 if result is not None:
                     with posture_lock:
@@ -237,13 +329,14 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
                             policy.accumulated_min,
                         )
         except Exception as e:
-            logger.error("D405 posture loop 에러: %s", e)
+            logger.error("D405 loop 에러: %s", e)
         finally:
-            engine.close()
+            if engine is not None:
+                engine.close()
             cam405.stop()
 
-    threading.Thread(target=_loop, daemon=True, name="posture-d405").start()
-    return True
+    threading.Thread(target=_loop, daemon=True, name="d405-loop").start()
+    return engine is not None
 
 
 def main():
@@ -260,6 +353,9 @@ def main():
     be_url = args.be_url.rstrip("/")
     if not be_url:
         logger.warning("--be-url 미설정: BE posture push 비활성화. FE 실시간 그래프 미동작.")
+
+    # 0. BE frame upload worker 시작 (be_url 비어있으면 no-op)
+    _start_frame_upload_worker(be_url)
 
     # 1. 네트워크 클라이언트 시작
     logger.info(f"서버({args.server}) 연결 준비 중...")
@@ -313,12 +409,14 @@ def main():
 
             current_time = time.time()
 
-            # 객체 감지 결과 전송 (fps 제한)
+            # 객체 감지 결과 전송 + Top 영상 업로드 (fps 제한)
             if current_time - last_send_time >= send_interval:
                 if detections:
                     objects_data = [det.to_dict() for det in detections]
                     client.send_perception(objects_data)
                     logger.info(f"객체 전송 완료 (객체 수: {len(objects_data)})")
+                # Top 영상 업로드 (객체 감지 여부와 무관)
+                _enqueue_frame(_frame_upload_queue, "top", color_image)
                 last_send_time = current_time
 
             # 자세 데이터 주기 전송 (posture_interval마다, 객체 감지 여부와 무관)

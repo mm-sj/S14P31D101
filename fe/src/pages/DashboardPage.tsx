@@ -73,7 +73,7 @@ export default function DashboardPage() {
         {/* 메인 카메라 (1호기 탑뷰 + 정면) */}
         <div className="sc-panel flex-[3] min-h-0 grid grid-cols-2 gap-3" style={{ animationDelay: '0ms' }}>
           <CameraStream src="/api/vision/stream/top" label="Top View" />
-          <CameraStream src="/api/vision/stream/front" label="Front (D456)" />
+          <CameraStream src="/api/vision/stream/front" label="Front (D405)" />
         </div>
 
         {/* 손목 카메라 (2호기 양팔) */}
