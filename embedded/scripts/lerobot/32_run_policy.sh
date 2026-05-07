@@ -716,6 +716,11 @@ final_park() {
 on_exit() {
   final_park
   cleanup_aux_camera_arm
+  # 카메라 배턴 터치: wrist_to_server 가 점유권 양보로 일시 중지된 상태면 재기동
+  if [[ "${WRIST_SENDER_WAS_RUNNING:-false}" == "true" ]]; then
+    echo "[wrist] wrist_to_server 재기동"
+    ( cd "$ROOT_DIR" && nohup uv run python scripts/wrist_to_server.py > /tmp/wrist_to_server.log 2>&1 & )
+  fi
 }
 trap on_exit EXIT
 trap abort_now INT TERM
@@ -823,6 +828,14 @@ else
   echo "[safe] AUTO_REST_MOVES=false 이므로 초기 prep 이동을 건너뜁니다."
   echo "[safe] 필요하면 직접 실행하세요:"
   echo "       ./scripts/lerobot/14_rest_test.sh ${SELECTED_SIDE:+--side $SELECTED_SIDE }prep"
+fi
+
+# 카메라 배턴 터치: wrist_to_server 가 떠있다면 SIGTERM 후 0.5~1초 대기 (lerobot 점유 인계)
+WRIST_SENDER_WAS_RUNNING=false
+if pkill -SIGTERM -f "scripts/wrist_to_server.py" 2>/dev/null; then
+  WRIST_SENDER_WAS_RUNNING=true
+  echo "[wrist] wrist_to_server 일시 중지 (lerobot 카메라 점유 인계)"
+  sleep 1
 fi
 
 for ((i=1; i<=NUM_EPISODES; i++)); do

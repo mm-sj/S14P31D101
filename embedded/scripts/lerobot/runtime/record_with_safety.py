@@ -521,10 +521,73 @@ def _action_log(
         )
 
 
+# LeRobot camera key (config name) → BE camera_id 매핑
+# wrist_left/right 만 BE 로 보냄 (front 는 1호기 vision_to_server 가 따로 보냄)
+LEROBOT_TO_BE_CAMERA_ID = {
+    "wrist_left": "arm-left",
+    "wrist_right": "arm-right",
+}
+
+
+def apply_frame_upload_patch() -> None:
+    """LeRobot ACT policy 실행 중에도 wrist 카메라 frame 을 BE 로 업로드.
+
+    SOFollower.get_observation() 반환 dict 에 들어있는 wrist_left / wrist_right
+    frame 을 vision/be_uploader 의 drop-latest 큐로 enqueue. lerobot 내부 로직
+    무영향, BE 다운/지연 시에도 capture/추론 무영향.
+
+    Controlled by LEROBOT_FRAME_UPLOAD (default: true).
+    BE_URL 또는 BACKEND_HOST 필요 (없으면 patch 스킵).
+    """
+    if not _env_flag("LEROBOT_FRAME_UPLOAD", True):
+        return
+
+    be_url = os.environ.get("BE_URL", "").strip().rstrip("/")
+    if not be_url:
+        host = os.environ.get("BACKEND_HOST", "").strip()
+        if host:
+            be_url = f"http://{host}:8000"
+    if not be_url:
+        print("[frame_upload] BE_URL/BACKEND_HOST 미설정 — frame upload patch 스킵", flush=True)
+        return
+
+    # vision/be_uploader 가 embedded/ 트리에 있으므로 sys.path 보강
+    import sys
+    from pathlib import Path
+    embedded_root = Path(__file__).resolve().parents[3]  # runtime → lerobot → scripts → embedded
+    if str(embedded_root) not in sys.path:
+        sys.path.insert(0, str(embedded_root))
+
+    try:
+        from vision.be_uploader import enqueue_frame, start_upload_worker
+    except Exception as exc:  # noqa: BLE001
+        print(f"[frame_upload] vision.be_uploader import 실패: {exc}", flush=True)
+        return
+
+    upload_q = start_upload_worker(be_url)
+    if upload_q is None:
+        return
+
+    original_get_observation = SOFollower.get_observation
+
+    def patched_get_observation(self):
+        obs = original_get_observation(self)
+        if isinstance(obs, dict):
+            for lerobot_key, be_key in LEROBOT_TO_BE_CAMERA_ID.items():
+                frame = obs.get(lerobot_key)
+                if frame is not None:
+                    enqueue_frame(upload_q, be_key, frame)
+        return obs
+
+    SOFollower.get_observation = patched_get_observation
+    print(f"[frame_upload] SOFollower.get_observation patched (be_url={be_url})", flush=True)
+
+
 if __name__ == "__main__":
     apply_keep_torque_on_disconnect_patch()
     apply_goal_sync_on_enable_torque_patch()
     apply_gripper_safety_patch()
     apply_act_queue_fastpath_patch()
     apply_record_timing_patch()
+    apply_frame_upload_patch()
     lerobot_record.main()
