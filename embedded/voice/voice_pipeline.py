@@ -14,8 +14,8 @@
     from voice.voice_pipeline import VoicePipeline
 
     detector = MultiWakeWordDetector(
-        keyword_models={"jarvis": "jarvis_ko.onnx"},
-        thresholds={"jarvis": 0.6},
+        keyword_models={"jarvis": "hey_jarvis"},
+        thresholds={"jarvis": 0.5},
         cooldowns={"jarvis": 1.5},
     )
     stt = StreamingSTT()
