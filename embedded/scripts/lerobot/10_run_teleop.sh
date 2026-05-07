@@ -247,7 +247,7 @@ run_side() {
     uv
     run
     python
-    scripts/lerobot/runtime/teleoperate_with_zmq.py
+    scripts/lerobot/runtime/teleoperate_with_safety.py
     "--robot.type=${robot_type}"
     "--robot.port=${robot_port}"
     "--robot.id=${robot_id}"
