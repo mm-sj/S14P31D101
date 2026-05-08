@@ -98,3 +98,119 @@ POLICY_PUSH_TO_HUB=true
 
 SSH가 없으면 Jupyter UI에서 `training/lerobot_gpu` 폴더를 zip으로 업로드합니다.
 서버에서 git clone이 가능하다면 repo를 clone한 뒤 이 폴더만 사용해도 됩니다.
+
+---
+
+# 운영 흐름 (2026-05-08T19:24+09:00 업데이트)
+
+GPU 서버에서 실험을 반복적으로 돌리는 환경에 맞춰 정리된 현재 운영 흐름입니다.
+위쪽 "빠른 시작" 섹션은 LeRobot 자체 사용법이고, 이 섹션은 **이 팀이 실제로 어떻게 굴리는가**를 다룹니다.
+
+## 1. 운영 트래킹
+
+| 항목 | 값 |
+|---|---|
+| Long-running 브랜치 | `S14P31D101-333-chore-lerobot_gpu-001-em` |
+| Umbrella JIRA 티켓 | [S14P31D101-333](https://ssafy.atlassian.net/browse/S14P31D101-333) (parent: `S14P31D101-151` 모방학습) |
+| HF org | https://huggingface.co/ssafy-d101 |
+| wandb | entity `ssafy-d101`, project `javis` (또는 `jabis`) |
+| GPU host | `jupyter07` (jupyterhub) |
+
+이 브랜치/티켓은 머지하지 않고 계속 갱신합니다. 매 실험마다 새 브랜치/티켓 만들지 마세요.
+실험 결과는 JIRA-333 댓글에 누적합니다 (run, branch, commit, HF URL, metric).
+
+## 2. Local ↔ GPU push/pull 사이클
+
+```text
+[로컬 노트북]
+  1. 교시 데이터 수집
+  2. dataset → ssafy-d101/<name>  (HF dataset push)
+  3. <name>_train.env 작성  (configs/_example_train.env 복사 후 채우기)
+  4. git commit + push                                                    │
+                                                                          ▼
+                                              origin/S14P31D101-333-...
+                                                                          │
+[GPU 서버 jupyter07]                                                       ▼
+  5. git pull --ff-only
+  6. bash scripts/10_inspect_dataset.sh configs/<name>_train.env --update
+     → camera key, episodes/frames 자동 검증. OK 떠야 진행.
+  7. bash scripts/30_train.sh configs/<name>_train.env
+  8. bash scripts/41_upload_selected.sh configs/<name>_train.env <ep ...>
+     → 원하는 epoch만 HF에 별도 repo로 업로드 + 매칭 eval.env 생성
+  9. git commit + push (eval env들)                                       │
+                                                                          ▼
+                                              origin/S14P31D101-333-...
+                                                                          │
+[로컬]                                                                     ▼
+  10. git pull --ff-only
+  11. bash scripts/lerobot/32_run_policy.sh eval_<...>.env
+```
+
+## 3. Env 파일 컨벤션
+
+per-dataset 만들 파일:
+
+| 파일 | 만들기 | 용도 |
+|---|---|---|
+| `configs/<name>_train.env` | **항상** | 학습 설정. inspect/train 양쪽에 그대로 사용. |
+| `configs/<name>_smoke.env` | **선택** | LeRobot 버전·학습 코드·아키텍처가 바뀐 경우만. 평소 hyperparam 튜닝엔 불필요. |
+| `configs/<name>_inspect.env` | **만들지 마세요** | `train.env`로 대체 (10_inspect_dataset.sh가 같은 변수만 사용). |
+
+### `_train.env` 필수 변수
+
+`configs/_example_train.env`를 참고해 복사 후 수정. 핵심 변수:
+
+| 변수 | 설명 |
+|---|---|
+| `DATASET_REPO_ID` | HF dataset 위치 |
+| `EXPECTED_CAMERA_KEYS` | 학습이 기대하는 카메라 키 (예: `"front wrist_left"`) — inspect가 검증 |
+| `STEPS_PER_EPOCH` | **새로 추가**. 1 epoch에 해당하는 step 수. `41_upload_selected.sh`가 epoch ↔ step 매핑에 씀. ≈ ceil(total_frames / TRAIN_BATCH_SIZE) |
+| `TRAIN_STEPS` | 보통 `STEPS_PER_EPOCH * <원하는 총 epoch>` |
+| `TRAIN_SAVE_FREQ` | 저장 주기 (step). epoch 단위로 떨어지게 잡기 (예: `STEPS_PER_EPOCH * 1` 또는 `* 5`) |
+| `POLICY_REPO_ID` | `_ep<N>_` 패턴 필수. 41_upload가 N을 요청 epoch로 치환 |
+| `POLICY_PUSH_TO_HUB` | **`false` 권장**. 30_train의 자동 push가 우리 epoch별 repo 컨벤션과 충돌 |
+
+## 4. HuggingFace 업로드 컨벤션
+
+**한 epoch = 한 repo**. revision/branch로 분리하지 않습니다 (32_run_policy.sh가 revision 인자를 안 받기 때문).
+
+```text
+ssafy-d101/<dataset>_act_b64_ep5_cs80_as40_lr5e5    ← 5ep 모델
+ssafy-d101/<dataset>_act_b64_ep10_cs80_as40_lr5e5   ← 10ep
+ssafy-d101/<dataset>_act_b64_ep15_cs80_as40_lr5e5   ← 15ep
+ssafy-d101/<dataset>_act_b64_ep20_cs80_as40_lr5e5   ← 20ep
+```
+
+매 epoch 다 올리지 말고 보고 싶은 것만 선택 업로드:
+
+```bash
+# 가능한 epoch 먼저 확인
+bash scripts/41_upload_selected.sh configs/key_left_o1.env --list
+
+# 원하는 epoch만 업로드 (없는 epoch 요청 시 abort)
+bash scripts/41_upload_selected.sh configs/key_left_o1.env 5 10 15 20
+bash scripts/41_upload_selected.sh configs/key_left_o1.env 9 12 15      # 매칭 안 되면 abort
+```
+
+업로드되는 동시에 `embedded/config/lerobot/eval_<repo>.env`가 같은 디렉토리의 기존 eval 템플릿 기반으로 자동 생성됩니다 (POLICY_REPO_ID, EVAL_DATASET_PREFIX만 epoch에 맞춰 치환).
+
+> 주의: 새 dataset 시리즈에는 매칭 eval 템플릿이 없을 수 있음. 이 경우 첫 ep20을 수동으로 한 번 만든 뒤 41_upload_selected를 돌리면 그 이후부터 자동 생성됨.
+
+## 5. Commit / push
+
+GPU 서버에선 `~/.claude/skills/gpu-commit/SKILL.md` 컨벤션 따름:
+
+- 메시지: `[S14P31D101-333] <type>: <한글 제목>` (type: exp/eval/config/docs/chore/fix)
+- 항상 `S14P31D101-333-chore-lerobot_gpu-001-em` 브랜치 위에서만 commit
+- MR은 사용자 명시 시에만 (기본은 push까지). 머지하지 않고 계속 갱신.
+- `Closes <KEY>` 미사용 (umbrella 티켓이라 close 안 함)
+
+## 6. 운영 규칙 (위 "운영 규칙"과의 차이)
+
+기존 README의 "운영 규칙" 중 일부는 갱신됐습니다:
+
+- ~~smoke train이 통과하기 전에는 full train을 돌리지 않습니다~~ → **선택**. 코드/아키텍처 변경 시에만 권장.
+- `TRAIN_SAVE_FREQ`는 너무 크게 잡지 않기 (24h timeout 대비) — 유효
+- `POLICY_PUSH_TO_HUB=true`로 단일 자동 push하지 말기 — 권장은 **`false` 두고 41_upload_selected로 명시 업로드**
+- dataset 업로드는 로봇 PC에서 — 유효
+- `40_upload_policy.sh`는 단일 모델 수동 업로드용 (이전 컨벤션). 우리 epoch별 컨벤션엔 `41_upload_selected.sh` 사용.
