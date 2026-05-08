@@ -58,13 +58,19 @@ class VisionManager:
         return self.frames.get(camera_id, b"")
 
     async def get_frame_generator(self, camera_id: str):
-        """MJPEG 스트리밍을 위한 제너레이터 (카메라 없으면 빈 JPEG 송출)"""
+        """MJPEG 스트리밍을 위한 제너레이터.
+
+        timeout 시 회색을 매번 끼워넣으면 송신 측 jitter 만으로도 영상이 깜빡임.
+        한 번이라도 실제 frame 을 받은 카메라라면 마지막 frame 을 유지하고,
+        아직 한 번도 못 받은 카메라에 한해서만 NO_SIGNAL placeholder 를 송출.
+        """
         while True:
             try:
                 await asyncio.wait_for(self.events[camera_id].wait(), timeout=0.5)
                 frame = self.frames[camera_id]
             except asyncio.TimeoutError:
-                frame = _NO_SIGNAL_JPEG
+                # 직전 실제 frame 이 있으면 그대로 유지, 없으면 NO_SIGNAL
+                frame = self.frames[camera_id] or _NO_SIGNAL_JPEG
 
             if not frame:
                 continue

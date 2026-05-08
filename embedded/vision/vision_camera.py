@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import cv2
 
@@ -29,6 +31,11 @@ class RealsenseCamera:
 
         self._pipeline = rs.pipeline()
         self._config = rs.config()
+        # 같은 USB 버스에 D405 가 함께 붙어있으면 시리얼 미지정 시 D456 대신
+        # D405 가 잡혀 'Device or resource busy' 가 나므로 명시 매핑.
+        serial = os.getenv("D456_SERIAL", "248622302354")
+        if serial:
+            self._config.enable_device(serial)
         self._config.enable_stream(rs.stream.color, width, height, rs.format.bgr8, fps)
         self._config.enable_stream(rs.stream.depth, width, height, rs.format.z16, fps)
 

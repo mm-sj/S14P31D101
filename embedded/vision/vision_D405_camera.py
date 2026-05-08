@@ -98,6 +98,12 @@ class D405Camera:
 
         # config: 어떤 스트림을 어떤 포맷으로 받을지 설정
         self._config = rs.config()
+        # 같은 USB 버스에 D456 이 함께 붙어있으면 시리얼 미지정 시 D456 을
+        # 먼저 잡아 D456 측 init 이 'Device or resource busy' 로 실패하므로 명시 매핑.
+        import os as _os
+        _serial = _os.getenv("D405_SERIAL", "315122271117")
+        if _serial:
+            self._config.enable_device(_serial)
         # color stream: BGR8 (OpenCV 호환)
         self._config.enable_stream(
             rs.stream.color, width, height, rs.format.bgr8, fps

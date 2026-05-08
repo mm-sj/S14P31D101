@@ -72,6 +72,19 @@ async def websocket_endpoint(websocket: WebSocket):
     _clients.append(websocket)
     logger.info(f"[ws] FE 클라이언트 연결 (총 {len(_clients)}개)")
 
+    # 새로 연결된 FE 에게 이미 살아있는 카메라들의 "연결됨" 로그 재전송 — 첫 frame 도달
+    # 시점에 이 FE 가 아직 안 붙어있어 broadcast 가 유실됐을 경우를 보정.
+    try:
+        from app.api.vision import get_connected_camera_labels
+        for label in get_connected_camera_labels():
+            await websocket.send_text(json.dumps({
+                "type": "log",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "data": {"level": "info", "message": f"📷 {label} 연결됨"},
+            }))
+    except Exception as e:
+        logger.debug(f"[ws] 카메라 상태 replay 실패: {e}")
+
     try:
         while True:
             # FE에서 오는 메시지 수신 대기 (action-confirm 등 향후 확장용)

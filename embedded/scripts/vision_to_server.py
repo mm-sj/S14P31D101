@@ -333,12 +333,18 @@ def main():
 
             color_image, depth_colormap, depth_frame = frame_data
 
-            # YOLO 감지
-            detections = detector.detect(
-                color_image,
-                depth_frame=depth_frame,
-                depth_intrinsics=camera.depth_intrinsics,
-            )
+            # YOLO 감지 — 추론 실패해도 raw 영상 업로드는 계속되도록 best-effort 처리
+            try:
+                detections = detector.detect(
+                    color_image,
+                    depth_frame=depth_frame,
+                    depth_intrinsics=camera.depth_intrinsics,
+                )
+            except Exception as e:
+                if not getattr(main, "_yolo_warned", False):
+                    logger.warning("YOLO 추론 실패 (raw 영상 업로드는 계속): %s", e)
+                    main._yolo_warned = True  # 매 frame 마다 로그 폭주 방지
+                detections = []
             latest_detections = detections
 
             current_time = time.time()
