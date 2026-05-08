@@ -1,7 +1,7 @@
 #!/bin/bash
 # --- ⚙️ 장비 ON/OFF 설정 (on 또는 off 입력) ---
-L_ARM="off"
-R_ARM="off"
+L_ARM="on"
+R_ARM="on"
 L_ARM_CAM="on"
 R_ARM_CAM="on"
 # ----------------------------------------
