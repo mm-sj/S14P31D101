@@ -42,12 +42,20 @@ import cv2
 
 from vision.vision_camera import RealsenseCamera, draw_detections, np
 from vision.vision_detector import YoloDetector
-from network.client import JabisClient
 from vision.posture.trigger_policy import TriggerPolicy, AlertEvent
 from vision.posture.dismiss_ipc import DismissWatcher
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("VisionPipeline")
+
+# 시연용 콘솔 가독성 — frame upload 마다 200 로그 도배되는 urllib3 등 잡음 차단.
+for _noisy in ("urllib3", "urllib3.connectionpool", "matplotlib",
+               "matplotlib.font_manager", "asyncio", "websockets"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
+
+# network.client 가 import 시 basicConfig(DEBUG) 를 부르므로, 위 basicConfig(INFO) 와
+# silencing 적용 후로 import 를 미뤄 root logger level 이 DEBUG 로 덮이지 않게 한다.
+from network.client import JabisClient
 
 
 # BE frame upload — 공통 헬퍼 사용 (vision/be_uploader.py)

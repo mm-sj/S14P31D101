@@ -109,6 +109,11 @@ def main() -> int:
     )
     log = logging.getLogger("main")
 
+    # 시연용 콘솔 가독성 — 시끄러운 외부 모듈은 WARNING 이상만.
+    for noisy in ("urllib3", "urllib3.connectionpool", "matplotlib",
+                  "matplotlib.font_manager", "asyncio", "websockets"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
     # S14P31D101-312: 부팅 휘발 방지를 위해 운영 진입 시 mic gain 강제 (5/7, 0dB)
     _set_mic_gain()
 
@@ -169,6 +174,18 @@ def main() -> int:
 
     # BE SystemLog 용 heartbeat (LCD/Audio 연결 상태) — BACKEND_HOST 미설정 시 no-op
     start_heartbeat_thread(lcd_bridge)
+
+    # 모드 변경 → FE SystemLog. listener 는 set() 의 락 해제 후 호출되므로 deadlock 안전.
+    _SOURCE_LABEL = {"lcd_touch": "터치", "keyword": "음성", "llm": "AI"}
+    def _on_mode_change(old: str, new: str, source: str) -> None:
+        # post_event 는 동기 HTTP (timeout 0.5s) — listener 체인 블록 방지 위해 별도 스레드.
+        import threading
+        msg = f"🎚 모드 변경: {old} → {new} ({_SOURCE_LABEL.get(source, source)})"
+        threading.Thread(
+            target=lambda: __import__("system_heartbeat").post_event(msg),
+            daemon=True,
+        ).start()
+    MODE_STATE.subscribe(_on_mode_change)
 
     coord = Coordinator(
         detector=detector,
