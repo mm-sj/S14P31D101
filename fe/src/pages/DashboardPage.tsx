@@ -70,10 +70,16 @@ export default function DashboardPage() {
 
           <ObjectRegisterPopup />
 
-          <Canvas orthographic camera={{ position: [0, 1, 0.9], zoom: 700 }}>
+          <Canvas
+            orthographic
+            camera={{ position: [0, 1, 0.9], zoom: 700 }}
+            dpr={[1, 1.5]}
+            gl={{ antialias: true, powerPreference: 'high-performance' }}
+            performance={{ min: 0.5 }}
+          >
             <color attach="background" args={['#18181b']} />
             <ambientLight intensity={0.8} />
-            <directionalLight position={[0, 2, 2]} intensity={2.0} castShadow />
+            <directionalLight position={[0, 2, 2]} intensity={2.0} castShadow shadow-mapSize={[512, 512]} />
             <directionalLight position={[0, 2, -2]} intensity={0.5} />
             <Environment preset="city" />
 

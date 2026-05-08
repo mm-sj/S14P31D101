@@ -1,7 +1,4 @@
-// ──────────────────────────────────────────────
-// DeskEnv — 3D 환경 (책상 모델 로더)
-// ──────────────────────────────────────────────
-
+import { useEffect } from 'react';
 import { useGLTF } from '@react-three/drei';
 
 interface DeskEnvProps {
@@ -10,20 +7,22 @@ interface DeskEnvProps {
 }
 
 export function DeskEnv({ position, rotation }: DeskEnvProps) {
-  // src/assets 밖의 public 폴더에 접근하므로 절대 경로 사용
   const { scene } = useGLTF('/models/env/desk_1200x600x700.glb');
 
-  // 책상 메쉬 그림자 설정
-  scene.traverse((node: any) => {
-    if (node.isMesh) {
-      node.receiveShadow = true;
-      // 책상 본체도 그림자를 생성하려면 castShadow = true
-      node.castShadow = true;
-    }
-  });
+  // 정적 오브젝트 — 마운트 시 1회만 실행
+  useEffect(() => {
+    scene.traverse((node: any) => {
+      if (node.isMesh) {
+        node.castShadow = true;
+        node.receiveShadow = true;
+        // 위치가 변하지 않으므로 매 프레임 행렬 재계산 건너뜀
+        node.matrixAutoUpdate = false;
+        node.updateMatrix();
+      }
+    });
+  }, [scene]);
 
   return <primitive object={scene} position={position} rotation={rotation} />;
 }
 
-// 다음 렌더링 최적화를 위한 프리로드
 useGLTF.preload('/models/env/desk_1200x600x700.glb');
