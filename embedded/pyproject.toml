@@ -9,11 +9,11 @@ dependencies = [
     "lerobot[feetech] @ git+https://github.com/huggingface/lerobot@v0.4.4",
     # aarch64(Jetson)에는 PyPI 공식 wheel 없음 → 별도 설치 필요
     "mediapipe>=0.10.33; platform_machine == 'x86_64'",
-    "numpy>=2.0.0,<2.3.0",
+    "numpy>=1.26,<2",
     # aarch64(Jetson)에는 PyPI 공식 wheel 없음 → 소스 빌드 또는 별도 설치 필요
     "open3d>=0.19.0; platform_machine == 'x86_64'",
     # Jetson에서는 CUDA 최적화된 시스템 OpenCV 사용 권장
-    "opencv-python>=4.13.0.92; platform_machine == 'x86_64'",
+    "opencv-python>=4.10,<4.11; platform_machine == 'x86_64'",
     "pyzmq>=26.0.0",
     "pyrealsense2>=2.57.7.10387; sys_platform == 'linux'",
     "python-dotenv>=1.2.2",
@@ -48,6 +48,11 @@ dev = [
 
 [tool.uv]
 exclude-dependencies = ["opencv-python-headless"]
+# tflite-runtime / openwakeword (wake word) + mediapipe (PostureEngine) 가
+# numpy 1.x ABI 로 컴파일된 aarch64 wheel 만 제공하므로 numpy<2 강제.
+# lerobot 0.4.4 / opencv-python>=4.11 등 numpy>=2 요구 패키지는 override 로 풀어줌.
+# 1호기는 lerobot 사용 X(2호기 ACT 전용), opencv-python 은 platform marker 로 미설치.
+override-dependencies = ["numpy<2"]
 
 # torch cu126 인덱스 영구 등록 — Jetson Orin(SM_87) 호환 wheel 미러 사용.
 # 이전 SBSA wheel(download.pytorch.org/whl/cu126)은 SM_80/90만 빌드되어

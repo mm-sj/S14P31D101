@@ -123,6 +123,7 @@ def main() -> int:
         keyword_models=KEYWORD_MODELS,
         thresholds=THRESHOLDS,
         cooldowns=COOLDOWNS,
+        inference_framework="onnx",  # stop_ko.onnx + hey_jarvis(.onnx) 혼합 사용
     )
 
     hotwords = load_hotwords_from_env()
