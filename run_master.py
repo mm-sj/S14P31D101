@@ -30,7 +30,7 @@ def main():
     parser.add_argument("--backend-ip", default="127.0.0.1", help="백엔드 IP")
     
     # 🔌 1호기 장비 제어
-    parser.add_argument("--top-cam", choices=["on", "off"], default="on")
+    parser.add_argument("--top-cam", choices=["on", "off"], default="off")
     parser.add_argument("--front-cam", choices=["on", "off"], default="on")
     parser.add_argument("--touch-panel", choices=["on", "off"], default="on")
     parser.add_argument("--speaker-and-mic", choices=["on", "off"], default="on")
@@ -72,7 +72,7 @@ def main():
                 if args.touch_panel == "off": voice_cmd += " --lcd-port none"
                 processes.append(run_process("Voice-System", voice_cmd, cwd="embedded", env=common_env))
             
-            if args.top_cam == "on" or args.front_cam == "on":
+            if args.front_cam == "on":
                 vi_cmd = f"python scripts/vision_to_server.py --be-url http://{args.backend_ip}:8000"
                 processes.append(run_process("Vision-System", vi_cmd, cwd="embedded", env=common_env))
 
@@ -85,6 +85,11 @@ def main():
                 r_cmd = "python network/server.py"
                 # TODO: server.py에서 개별 팔 비활성화 인자를 지원하면 여기서 전달
                 processes.append(run_process("Robot-Server", r_cmd, cwd="embedded", env=common_env))
+
+            # Top 카메라 sender (D456 → BE MJPEG /api/vision/upload/top + YOLO)
+            if args.top_cam == "on":
+                t_cmd = f"python scripts/top_to_server.py --be-url http://{args.backend_ip}:8000"
+                processes.append(run_process("Top-Sender", t_cmd, cwd="embedded", env=common_env))
 
             # 손목 카메라 sender (BE MJPEG /api/vision/upload/arm-{left,right})
             if args.left_arm_cam == "on" or args.right_arm_cam == "on":
