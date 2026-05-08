@@ -522,8 +522,10 @@ def _action_log(
 
 
 # LeRobot camera key (config name) → BE camera_id 매핑
-# wrist_left/right 만 BE 로 보냄 (front 는 1호기 vision_to_server 가 따로 보냄)
+# ACT 가 카메라 점유한 동안 lerobot 이 읽은 frame 을 BE 로 미러 → FE 영상 끊김 방지.
+# front (D456) 는 commit 00c49f5 에서 1호기→2호기 이전 후 추가됨.
 LEROBOT_TO_BE_CAMERA_ID = {
+    "front": "top",
     "wrist_left": "arm-left",
     "wrist_right": "arm-right",
 }
@@ -568,15 +570,24 @@ def apply_frame_upload_patch() -> None:
     if upload_q is None:
         return
 
+    import time as _time
+
     original_get_observation = SOFollower.get_observation
+    last_upload: dict[str, float] = {}
+    upload_interval_s = 0.2  # 5fps — JPEG 인코딩이 매 obs(30Hz) 호출되면 CPU 낭비
 
     def patched_get_observation(self):
         obs = original_get_observation(self)
         if isinstance(obs, dict):
+            now = _time.monotonic()
             for lerobot_key, be_key in LEROBOT_TO_BE_CAMERA_ID.items():
                 frame = obs.get(lerobot_key)
-                if frame is not None:
-                    enqueue_frame(upload_q, be_key, frame)
+                if frame is None:
+                    continue
+                if now - last_upload.get(be_key, 0.0) < upload_interval_s:
+                    continue
+                enqueue_frame(upload_q, be_key, frame)
+                last_upload[be_key] = now
         return obs
 
     SOFollower.get_observation = patched_get_observation

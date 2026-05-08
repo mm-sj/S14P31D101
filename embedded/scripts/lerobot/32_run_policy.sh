@@ -721,6 +721,11 @@ on_exit() {
     echo "[wrist] wrist_to_server 재기동"
     ( cd "$ROOT_DIR" && nohup uv run python scripts/wrist_to_server.py > /tmp/wrist_to_server.log 2>&1 & )
   fi
+  # top_to_server 도 동일 — D456 release 후 직접 송출로 복귀
+  if [[ "${TOP_SENDER_WAS_RUNNING:-false}" == "true" ]]; then
+    echo "[top] top_to_server 재기동"
+    ( cd "$ROOT_DIR" && nohup uv run python scripts/top_to_server.py > /tmp/top_to_server.log 2>&1 & )
+  fi
 }
 trap on_exit EXIT
 trap abort_now INT TERM
@@ -835,6 +840,15 @@ WRIST_SENDER_WAS_RUNNING=false
 if pkill -SIGTERM -f "scripts/wrist_to_server.py" 2>/dev/null; then
   WRIST_SENDER_WAS_RUNNING=true
   echo "[wrist] wrist_to_server 일시 중지 (lerobot 카메라 점유 인계)"
+  sleep 1
+fi
+
+# 카메라 배턴 터치: top_to_server (D456) 도 동일 패턴. 00c49f5 에서 D456 이 2호기로
+# 이전된 후 추가 — 누락 시 lerobot 이 D456 을 EBUSY 로 못 열고 죽음.
+TOP_SENDER_WAS_RUNNING=false
+if pkill -SIGTERM -f "scripts/top_to_server.py" 2>/dev/null; then
+  TOP_SENDER_WAS_RUNNING=true
+  echo "[top] top_to_server 일시 중지 (lerobot D456 점유 인계)"
   sleep 1
 fi
 

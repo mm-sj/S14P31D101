@@ -16,6 +16,7 @@ D456 RealSense로 Top-down 영상을 캡처하고:
 from __future__ import annotations
 
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -60,6 +61,16 @@ def main():
     if os.getenv("MOCK_TOP_CAM", "false").lower() == "true":
         logger.info("MOCK_TOP_CAM=true — top_to_server 종료 (no-op)")
         return
+
+    # 32_run_policy.sh 의 baton-pass(SIGTERM 인계) 받으면 finally 블록까지
+    # 도달하도록 KeyboardInterrupt 로 변환. D456 release 보장 안 되면 lerobot
+    # 이 EBUSY 로 fail.
+    def _on_signal(signum, _frame):  # noqa: ARG001
+        logger.info("종료 신호 수신 (signal=%d) — D456 release 후 종료", signum)
+        raise KeyboardInterrupt()
+
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
 
     be_url = args.be_url.rstrip("/")
     if not be_url:
