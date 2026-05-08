@@ -106,14 +106,23 @@ class YoloDetector:
     def _load_model(self, mode: str) -> YOLO:
         if mode not in self._models:
             path = self._seg_model_path if mode == self.JARVIS else self._det_model_path
+            import os
+            if not os.path.exists(path):
+                raise FileNotFoundError(f"YOLO 모델 파일 없음: {path} (mode={mode})")
             self._models[mode] = YOLO(path)
         return self._models[mode]
 
     def set_mode(self, mode: str) -> None:
         if mode not in (self.NORMAL, self.JARVIS):
             raise ValueError(f"Unknown mode: {mode}")
-        self._mode = mode
-        self._model = self._load_model(mode)
+        old_mode = self._mode
+        try:
+            self._model = self._load_model(mode)
+            self._mode = mode
+        except Exception:
+            # 모델 로딩 실패 시 이전 모드 유지
+            self._mode = old_mode
+            raise
 
     @property
     def mode(self) -> str:
