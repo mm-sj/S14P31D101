@@ -165,9 +165,36 @@ def main() -> int:
     lcd_bridge = None
     if args.lcd_port.lower() != "none":
         log.info(f"LCD SerialBridge → {args.lcd_port}")
+
+        # LCD 터치 → 음성/FE 와 같은 BE 진입점(/api/robot/mode) 으로 통합.
+        # 단순 MODE_STATE.set 만으로는 BE 가 status 타입을 처리 안 해서 (server.py
+        # broadcast 분기 누락 → BE jetson_bridge.status 핸들러 dead code) DB 저장,
+        # ACT 트리거(run_mode_sequence), FE 모드 갱신이 전부 누락됨.
+        # MODE_STATE.set 은 즉각적 LCD 화면 피드백용으로 유지하고, 추가로 BE 호출.
+        _backend_host = os.environ.get("BACKEND_HOST", "192.168.10.2")
+        _be_mode_url = f"http://{_backend_host}:8000/api/robot/mode"
+
+        def _on_lcd_touch(mode: str) -> None:
+            MODE_STATE.set(mode, source="lcd_touch")  # 로컬 즉시 갱신 + 로컬 LCD 리스너 발동
+
+            def _post_to_be() -> None:
+                try:
+                    import httpx
+                    with httpx.Client(timeout=5.0) as client:
+                        resp = client.post(_be_mode_url, json={"mode": mode})
+                    if resp.status_code == 200:
+                        log.info(f"LCD 터치 → BE /api/robot/mode {mode} OK")
+                    else:
+                        log.warning(f"LCD 터치 → BE /api/robot/mode {mode} 실패 (status={resp.status_code})")
+                except Exception as e:
+                    log.warning(f"LCD 터치 → BE /api/robot/mode 에러: {e}")
+
+            import threading
+            threading.Thread(target=_post_to_be, daemon=True).start()
+
         lcd_bridge = SerialBridge(
             port=args.lcd_port,
-            on_touch_event=lambda mode: MODE_STATE.set(mode, source="lcd_touch"),
+            on_touch_event=_on_lcd_touch,
             on_estop=lambda: ws_publisher.send_estop(reason="LCD Touch E-Stop"),
             on_estop_resume=lambda: ws_publisher.send_estop_resume(),
         )
