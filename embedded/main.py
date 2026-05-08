@@ -38,13 +38,14 @@ from preflight import warm_start
 from voice.detector import MultiWakeWordDetector
 from voice.stt_whisper import WhisperSTT, load_hotwords_from_env
 
-# voice/test_wake_live.py 실측 기준 (145 Phase 2)
+# 웨이크워드: openWakeWord 내장 hey_jarvis (tflite, 영어, 고정밀)
+# jarvis_ko.onnx 대비 인식 속도·정확도 대폭 개선 (Jarvis 프로젝트 실측 확인)
 KEYWORD_MODELS = {
-    "jarvis": "jarvis_ko.onnx",
+    "jarvis": "hey_jarvis",   # 내장 tflite 모델 (확장자 없음 = 내장)
     "stop":   "stop_ko.onnx",
 }
 THRESHOLDS = {
-    "jarvis": 0.6,   # 무음 FP 0.578 차단
+    "jarvis": 0.5,   # hey_jarvis 내장 모델 권장값 (Jarvis 프로젝트 동일)
     "stop":   0.85,  # S14P31D101-311 임시 mitigation 잔존값.
                      # S14P31D101-312 측정(N=30): jarvis→stop 0/20 (311 가정 미재현),
                      # stop→jarvis 2/10 (신규 위험). stop→jarvis는 voice_pipeline.py

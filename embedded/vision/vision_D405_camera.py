@@ -141,19 +141,25 @@ class D405Camera:
     def stop(self) -> None:
         """파이프라인 종료."""
         if self._profile is not None:
-            self._pipeline.stop()
-            self._profile = None
+            try:
+                self._pipeline.stop()
+            except Exception:
+                pass
+            finally:
+                self._profile = None
 
     # ------------------------------------------------------------------
     # 프레임 획득
     # ------------------------------------------------------------------
-    def read(self) -> Optional[D405Frame]:
-        """프레임 한 쌍을 읽어 D405Frame으로 반환. 실패 시 None."""
+    def read(self, timeout_ms: int = 3000) -> Optional[D405Frame]:
+        """프레임 한 쌍을 읽어 D405Frame으로 반환. 실패/타임아웃 시 None."""
         if self._profile is None:
             raise RuntimeError("start()를 먼저 호출하세요")
 
-        # wait_for_frames: 블로킹 (기본 5초 타임아웃)
-        frames = self._pipeline.wait_for_frames()
+        try:
+            frames = self._pipeline.wait_for_frames(timeout_ms=timeout_ms)
+        except Exception:
+            return None
 
         # align: depth를 color 좌표계로 맞춤 → 같은 (u,v)가 같은 실제 지점
         aligned = self._align.process(frames)
