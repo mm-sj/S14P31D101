@@ -102,9 +102,11 @@ class JabisClient:
                     if data.get("type") == "heartbeat_ack":
                         logger.debug("Received heartbeat ACK")
                     else:
-                        logger.info(f"Received Server Response: {data}")
+                        # 2호기 server.py 가 perception broadcast 를 모든 클라이언트에 echo —
+                        # 1호기는 이 메시지를 소비하지 않으므로 DEBUG 로 낮춰 콘솔 도배 방지.
+                        logger.debug(f"Received Server Response: {data}")
                 except Exception:
-                    logger.info(f"Received raw message: {message}")
+                    logger.debug(f"Received raw message: {message}")
         except ConnectionClosed:
             logger.warning("Receiver task stopped: Connection closed.")
             
