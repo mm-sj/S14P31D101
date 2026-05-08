@@ -28,6 +28,7 @@ import sys
 
 from lcd.serial_bridge import SerialBridge
 from llm.prompt_v3 import SYSTEM_PROMPT_V3
+from system_heartbeat import start_heartbeat_thread
 from llm.reason import DEFAULT_HOST, DEFAULT_MODEL, DEFAULT_PORT, OllamaReasoner
 from mode.router import ModeRouter
 from mode.state import MODE_STATE
@@ -165,6 +166,9 @@ def main() -> int:
         )
     else:
         log.info("LCD 비활성화 (--lcd-port=none)")
+
+    # BE SystemLog 용 heartbeat (LCD/Audio 연결 상태) — BACKEND_HOST 미설정 시 no-op
+    start_heartbeat_thread(lcd_bridge)
 
     coord = Coordinator(
         detector=detector,
