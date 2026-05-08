@@ -99,6 +99,45 @@ PY
 - `desk_clear_keys_left_v2`를 record했는데 `desk_clear_keys_left_v1`을 push하면 v1이 다시 올라갑니다.
 - 5 episode인데 업로드 파일이 20개 넘게 보여도 정상일 수 있습니다. 예를 들어 5 episode, 카메라 3대면 `data parquet 5개 + video 15개 + meta 파일들`이 올라갑니다.
 
+위 `uv run python` 흐름을 자동화한 두 가지 wrapper가 `scripts/lerobot/`에 있습니다. 둘 다 같은 `lib/push_preflight.sh`를 거쳐 원격 repo 상태(존재 여부, episode 수, 인증)를 먼저 확인합니다.
+
+**(a) record 시점 자동 push** — `PUSH_TO_HUB=true`로 record를 시작하면 `20_record_pen.sh`가 record 직전에 preflight를 실행합니다. `26_record_left_no_wrist_right.sh`, `23_record_task_session.sh`가 결국 `20`을 호출하므로 이들도 자동으로 적용됩니다.
+
+```bash
+PUSH_TO_HUB=true ./scripts/lerobot/20_record_pen.sh
+# 또는 26_record_left_no_wrist_right.sh 등 상위 wrapper
+```
+
+preflight 분기:
+
+```text
+신규 repo:                 안내 후 통과
+원격 있음 + 로컬 == 원격:  통과 (record 후 차이만 덧씌워짐)
+원격 있음 + 로컬 > 원격:   통과 (갱신 push)
+원격 있음 + 로컬 < 원격:   abort  (원격 메타 오염 위험)
+HF 토큰 없음 / 401·403:    abort  (잘못된 repo 덮어쓰기 방지)
+```
+
+`config/lerobot/record.env`의 `PUSH_TO_HUB`은 기본 `false`입니다. 명령 앞에 `PUSH_TO_HUB=true`를 붙이거나 env 파일 한 줄을 수정해서 켭니다.
+
+위험 케이스를 의도적으로 우회해야 할 때만 `PUSH_PREFLIGHT_FORCE=true`를 추가합니다. 인증 실패는 force로도 통과되지 않습니다.
+
+**(b) 사후 업로드 wrapper** — record가 끝났는데 push만 따로 하고 싶을 때 씁니다.
+
+```bash
+DATASET_REPO_ID=ssafy-d101/desk_clear_keys_left_v2 \
+  ./scripts/lerobot/27_push_dataset_to_hub.sh
+```
+
+내부에서 같은 preflight를 거친 뒤 `LeRobotDataset(...).push_to_hub(private=True, push_videos=True)` 표준 path로 푸시합니다 (§2 위의 `uv run python` 한 줄짜리와 결과가 같고 v3.0 schema tag도 자동 처리됩니다). 옵션은 env 변수로 넘깁니다.
+
+```text
+DATASET_ROOT          기본: ~/.cache/huggingface/lerobot/<repo_id>
+PRIVATE               기본: true
+PUSH_VIDEOS           기본: true
+PUSH_PREFLIGHT_FORCE  기본: false
+```
+
 ## 3. GPU 서버에서 Dataset 사용
 
 GPU 서버에서 dataset을 직접 내려받는 명령을 따로 실행하지 않습니다. `DATASET_REPO_ID`를 env 파일에 적고 `10_inspect_dataset.sh`나 `30_train.sh`를 실행하면 LeRobot/HF cache로 자동 로드됩니다.
@@ -351,6 +390,23 @@ bash scripts/10_inspect_dataset.sh configs/keys_v2_inspect.env
 ```text
 원인: conda env가 활성화되지 않았거나 setup_env.sh가 끝까지 안 됨
 해결: source setup_env.sh, conda activate lerobot, bash scripts/00_check_env.sh 순서로 확인
+```
+
+`[preflight] ERROR — 로컬 < 원격. 메타 오염 위험.`
+
+```text
+원인: 같은 repo_id 의 원격 dataset 이 로컬 cache 보다 episode 가 많음
+     (다른 머신에서 이미 누적된 repo 에 빈 cache 로 push 하려는 상황)
+해결 1: 의도된 누적이면 snapshot_download 후 RESUME=true 로 record 재시작
+해결 2: 의도적 덮어쓰기면 PUSH_PREFLIGHT_FORCE=true
+```
+
+`[preflight] ERROR — HF Hub 인증 실패` 또는 `토큰이 없어 ... 구분할 수 없다`
+
+```text
+원인: huggingface-cli login 안 됨 / HF_TOKEN 미설정 / private repo 권한 없음
+해결: huggingface-cli login 또는 HF_TOKEN 설정 후 다시 실행
+주의: PUSH_PREFLIGHT_FORCE 로도 우회 불가 (잘못된 repo 덮어쓰기 방지)
 ```
 
 ## 10. 권장 순서

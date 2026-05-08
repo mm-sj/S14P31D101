@@ -111,6 +111,8 @@ class Coordinator:
         """STT 최종 텍스트 콜백. stt_whisper 워커 스레드에서 호출된다."""
         text = (text or "").strip()
         if not text:
+            logger.info("STT 결과 비어있음 → 못 알아들었다는 안내 재생")
+            self._speak("죄송합니다, 잘 못 알아들었어요. 다시 말씀해 주세요.")
             return
         logger.info(f"STT → {text!r}")
 

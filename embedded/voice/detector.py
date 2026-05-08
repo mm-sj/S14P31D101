@@ -1,15 +1,15 @@
 """openWakeWord 기반 멀티 키워드 감지기.
 
-여러 개의 openWakeWord ONNX 모델(자비스/멈춰/취소/응 등)을 병렬 추론하고,
+내장 모델(hey_jarvis 등, tflite)과 커스텀 ONNX 모델(stop_ko 등)을 혼합 사용하여
 키워드별 threshold/cooldown으로 트리거 이벤트를 방출한다.
 
 사용 예:
     from voice.detector import MultiWakeWordDetector
 
     detector = MultiWakeWordDetector(
-        keyword_models={"jarvis": "jarvis_ko.onnx"},
-        thresholds={"jarvis": 0.3},
-        cooldowns={"jarvis": 1.5},
+        keyword_models={"jarvis": "hey_jarvis", "stop": "stop_ko.onnx"},
+        thresholds={"jarvis": 0.5, "stop": 0.85},
+        cooldowns={"jarvis": 1.5, "stop": 0.0},
     )
     detector.stream(callback=lambda kw, score: print(kw, score))
 """
@@ -49,37 +49,51 @@ class MultiWakeWordDetector:
         melspec_model: Optional[Path] = None,
         embedding_model: Optional[Path] = None,
         models_dir: Optional[Path] = None,
+        inference_framework: str = "tflite",
     ):
         """
         Args:
-            keyword_models: {"jarvis": "jarvis_ko.onnx", ...}
-                값이 파일명(str)이면 models_dir 기준으로 해석, 절대/상대 Path면 그대로 사용.
+            keyword_models: {"jarvis": "hey_jarvis", "stop": "stop_ko.onnx", ...}
+                값이 .onnx 파일명이면 models_dir 기준으로 해석 (커스텀 모델).
+                확장자 없는 이름(예: "hey_jarvis")은 openWakeWord 내장 모델로 취급.
             thresholds: 키워드별 감지 임계값(0~1). 누락 키는 default_threshold.
             cooldowns: 키워드별 연속 트리거 억제 시간(초). 누락 키는 default_cooldown.
             default_threshold, default_cooldown: 키별 설정 누락 시 기본값.
             melspec_model, embedding_model: 공용 전처리 ONNX 경로.
             models_dir: keyword_models 값이 파일명일 때 기준 디렉토리.
+            inference_framework: openWakeWord 추론 프레임워크 ("tflite" 또는 "onnx").
+                내장 모델(hey_jarvis 등)은 tflite 권장. 커스텀 ONNX 모델은 자동으로 onnx로 로드.
         """
         self._base_dir = Path(models_dir) if models_dir else DEFAULT_MODELS_DIR
 
-        # openwakeword는 predict 결과 key로 ONNX 파일 stem을 사용하므로
-        # stem ↔ user-facing 키워드 이름 매핑을 유지한다.
-        self._keyword_to_path: dict[str, Path] = {}
+        # openwakeword predict 결과 key ↔ user-facing 키워드 이름 매핑.
+        # 내장 모델: 모델 이름이 key (예: "hey_jarvis")
+        # 커스텀 모델: ONNX 파일 stem이 key (예: "stop_ko")
+        self._keyword_to_model: dict[str, str] = {}  # keyword -> model name or file path
         self._stem_to_keyword: dict[str, str] = {}
+        self._builtin_keywords: set[str] = set()
+
         for keyword, path_or_name in keyword_models.items():
-            p = Path(path_or_name)
-            if not p.is_absolute() and not p.exists():
-                p = self._base_dir / p
-            if not p.exists():
-                raise FileNotFoundError(f"모델 파일 없음: {p} (키워드={keyword})")
-            self._keyword_to_path[keyword] = p
-            self._stem_to_keyword[p.stem] = keyword
+            name_str = str(path_or_name)
+            # 확장자가 없으면 내장 모델로 취급
+            if "." not in Path(name_str).name:
+                self._keyword_to_model[keyword] = name_str
+                self._stem_to_keyword[name_str] = keyword
+                self._builtin_keywords.add(keyword)
+            else:
+                p = Path(name_str)
+                if not p.is_absolute() and not p.exists():
+                    p = self._base_dir / p
+                if not p.exists():
+                    raise FileNotFoundError(f"모델 파일 없음: {p} (키워드={keyword})")
+                self._keyword_to_model[keyword] = str(p)
+                self._stem_to_keyword[p.stem] = keyword
 
         self._thresholds: dict[str, float] = {
-            k: (thresholds or {}).get(k, default_threshold) for k in self._keyword_to_path
+            k: (thresholds or {}).get(k, default_threshold) for k in self._keyword_to_model
         }
         self._cooldowns: dict[str, float] = {
-            k: (cooldowns or {}).get(k, default_cooldown) for k in self._keyword_to_path
+            k: (cooldowns or {}).get(k, default_cooldown) for k in self._keyword_to_model
         }
 
         self._melspec = Path(melspec_model) if melspec_model else DEFAULT_MELSPEC
@@ -90,17 +104,17 @@ class MultiWakeWordDetector:
 
         from openwakeword import Model
         self._model = Model(
-            wakeword_models=[str(p) for p in self._keyword_to_path.values()],
-            inference_framework="onnx",
+            wakeword_models=list(self._keyword_to_model.values()),
+            inference_framework=inference_framework,
             melspec_model_path=str(self._melspec),
             embedding_model_path=str(self._embedding),
         )
 
-        self._last_trigger: dict[str, float] = {k: 0.0 for k in self._keyword_to_path}
+        self._last_trigger: dict[str, float] = {k: 0.0 for k in self._keyword_to_model}
 
     @property
     def keywords(self) -> tuple[str, ...]:
-        return tuple(self._keyword_to_path)
+        return tuple(self._keyword_to_model)
 
     def predict(self, audio_int16: np.ndarray) -> dict[str, float]:
         """단일 청크 추론. 키워드별 score dict 반환 (cooldown 미적용)."""

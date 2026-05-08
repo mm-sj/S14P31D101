@@ -51,14 +51,20 @@ class RealsenseCamera:
         self._depth_intrinsics = depth_stream.as_video_stream_profile().get_intrinsics()
 
     def stop(self) -> None:
-        self._pipeline.stop()
+        try:
+            self._pipeline.stop()
+        except Exception:
+            pass
 
-    def read(self) -> tuple[np.ndarray, np.ndarray, object] | None:
+    def read(self, timeout_ms: int = 3000) -> tuple[np.ndarray, np.ndarray, object] | None:
         """프레임 한 쌍을 읽어 (color_image, depth_colormap, depth_frame) 반환.
 
-        프레임 드랍 시 None 반환.
+        프레임 드랍 또는 타임아웃 시 None 반환.
         """
-        frames = self._pipeline.wait_for_frames()
+        try:
+            frames = self._pipeline.wait_for_frames(timeout_ms=timeout_ms)
+        except Exception:
+            return None
         aligned = self._align.process(frames)
 
         color_frame = aligned.get_color_frame()
