@@ -153,7 +153,10 @@ build_direct_record_cameras() {
   if [[ -n "${RECORD_WRIST_LEFT_DEVICE:-}" ]]; then
     cameras+=", wrist_left: {type: opencv, index_or_path: \"${RECORD_WRIST_LEFT_DEVICE}\", width: ${RECORD_WRIST_LEFT_WIDTH:-640}, height: ${RECORD_WRIST_LEFT_HEIGHT:-480}, fps: ${RECORD_WRIST_LEFT_FPS:-30}, warmup_s: ${RECORD_WRIST_LEFT_WARMUP_S:-1}, fourcc: \"${RECORD_WRIST_LEFT_FOURCC:-MJPG}\", backend: ${RECORD_WRIST_LEFT_BACKEND:-200}}"
   fi
-  if [[ -n "${RECORD_WRIST_RIGHT_DEVICE:-}" ]]; then
+  # CAMERA_MODE=front_wrist_left 면 wrist_right 카메라를 dataset 에서 제외 (예: 26번 wrapper).
+  # right follower 가 camera_aux 자세로 받침대 역할만 하고 카메라 영상은 학습에 안 쓰는 경우.
+  # 32_run_policy.sh 의 분기와 의미 일치 (record 흐름은 AUX_ENABLE 과 무관, CAMERA_MODE 단독 판단).
+  if [[ -n "${RECORD_WRIST_RIGHT_DEVICE:-}" && "${CAMERA_MODE:-}" != "front_wrist_left" ]]; then
     cameras+=", wrist_right: {type: opencv, index_or_path: \"${RECORD_WRIST_RIGHT_DEVICE}\", width: ${RECORD_WRIST_RIGHT_WIDTH:-640}, height: ${RECORD_WRIST_RIGHT_HEIGHT:-480}, fps: ${RECORD_WRIST_RIGHT_FPS:-30}, warmup_s: ${RECORD_WRIST_RIGHT_WARMUP_S:-1}, fourcc: \"${RECORD_WRIST_RIGHT_FOURCC:-MJPG}\", backend: ${RECORD_WRIST_RIGHT_BACKEND:-200}}"
   fi
   cameras+="}"
@@ -278,6 +281,12 @@ fi
 : "${TELEOP_TYPE:?TELEOP_TYPE is required}"
 : "${TELEOP_PORT:?TELEOP_PORT is required}"
 : "${TELEOP_ID:?TELEOP_ID is required}"
+
+if [[ "${PUSH_TO_HUB,,}" == "true" ]]; then
+  # shellcheck source=/dev/null
+  source "$ROOT_DIR/scripts/lerobot/lib/push_preflight.sh"
+  preflight_push_target "$DATASET_REPO_ID" "$(dataset_total_episodes)" || exit $?
+fi
 
 RECORD_EPISODE_TIME_S="$EPISODE_TIME_S"
 case "${EPISODE_TIME_S,,}" in
