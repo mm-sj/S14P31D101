@@ -22,6 +22,30 @@ logger = logging.getLogger("system_heartbeat")
 _HEARTBEAT_INTERVAL_SEC = 2.0  # BE 측 timeout 6s 와 호흡 — 3 ticks 마진
 
 
+def _be_url() -> Optional[str]:
+    host = os.getenv("BACKEND_HOST", "").strip()
+    return f"http://{host}:8000" if host else None
+
+
+def post_event(message: str, level: str = "info") -> None:
+    """BE `/api/system/event` 로 1회성 SystemLog 메시지 push.
+
+    voice 파이프라인(wake/STT/E-Stop) 등 stateless 이벤트 알림용. BE 호출 실패는
+    silent — 1호기 동작에 영향 없음. BACKEND_HOST 미설정 시 no-op.
+    """
+    be_url = _be_url()
+    if not be_url:
+        return
+    try:
+        requests.post(
+            f"{be_url}/api/system/event",
+            json={"level": level, "message": message},
+            timeout=0.5,
+        )
+    except Exception as e:
+        logger.debug("event POST 실패 (%s): %s", message[:40], e)
+
+
 def _audio_present() -> bool:
     """Jabra mic/speaker 가 input 또는 output 으로 보이면 True."""
     try:
@@ -61,12 +85,11 @@ def start_heartbeat_thread(lcd_bridge) -> Optional[threading.Thread]:
 
     BACKEND_HOST 비어있으면 시작 안 함 (1호기 단독 동작 모드).
     """
-    host = os.getenv("BACKEND_HOST", "").strip()
-    if not host:
+    be_url = _be_url()
+    if not be_url:
         logger.info("BACKEND_HOST 미설정 — system heartbeat 비활성화")
         return None
 
-    be_url = f"http://{host}:8000"
     th = threading.Thread(
         target=_loop, args=(be_url, lcd_bridge), daemon=True, name="system-heartbeat",
     )

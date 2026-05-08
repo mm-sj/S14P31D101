@@ -14,6 +14,7 @@ import logging
 import time
 
 from fastapi import APIRouter
+from pydantic import BaseModel
 
 from app.core.device_manager import device_manager
 from app.core.jetson_bridge import broadcast_to_fe
@@ -40,6 +41,30 @@ def get_connected_device_labels() -> list[str]:
 # 1Hz 정도의 heartbeat 가정. jitter / 일시 네트워크 지연 흡수 위해 timeout 6s.
 _LIVENESS_TIMEOUT_SEC = 6.0
 _LIVENESS_CHECK_INTERVAL_SEC = 1.0
+
+
+class SystemEvent(BaseModel):
+    level: str = "info"
+    message: str
+
+
+@router.post("/event")
+async def system_event(event: SystemEvent):
+    """1호기 voice 파이프라인 등 stateless 이벤트를 FE SystemLog 로 broadcast.
+
+    state 저장 없음 — 1회성. wake/STT/E-Stop 같은 voice 이벤트용.
+    level 은 클라이언트에서 받지만 message 만 신뢰 — UI 표시용 텍스트.
+    """
+    if event.level not in ("info", "warn", "error"):
+        event.level = "info"
+    try:
+        await broadcast_to_fe({
+            "type": "log",
+            "data": {"level": event.level, "message": event.message},
+        })
+    except Exception as e:
+        logger.debug("system event broadcast 실패: %s", e)
+    return {"status": "ok"}
 
 
 @router.post("/heartbeat/{device_id}")
