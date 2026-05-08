@@ -110,11 +110,15 @@ def setup(app):
     async def _start_background_tasks():
         # 실제 로봇 연결 브릿지 시작
         asyncio.create_task(jetson_bridge.run_bridge())
-        
+
         # FE 테스트를 위한 가짜 데이터 시뮬레이션 시작
         asyncio.create_task(mock_gen.run_simulation())
-        
+
         # 하트비트 시작
         asyncio.create_task(_heartbeat_loop())
-        
-        logger.info("[ws] 브릿지, 시뮬레이터, heartbeat 백그라운드 태스크 시작")
+
+        # 카메라 liveness watchdog — 끊김 감지 시 SystemLog 발송
+        from app.api.vision import camera_liveness_watchdog
+        asyncio.create_task(camera_liveness_watchdog())
+
+        logger.info("[ws] 브릿지, 시뮬레이터, heartbeat, 카메라 watchdog 백그라운드 태스크 시작")

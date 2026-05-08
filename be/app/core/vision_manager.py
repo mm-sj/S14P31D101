@@ -1,4 +1,5 @@
 import asyncio
+import time
 from typing import Dict
 
 # NO SIGNAL 대체용 최소 JPEG (1x1 검정 픽셀, cv2 없이 동작)
@@ -47,10 +48,19 @@ class VisionManager:
             "arm-left": asyncio.Event(),
             "arm-right": asyncio.Event()
         }
+        # liveness watchdog — 카메라 별 마지막 frame 도달 시각 (monotonic).
+        # 0.0 = 아직 한 번도 받은 적 없음.
+        self.last_frame_time: Dict[str, float] = {
+            "top": 0.0,
+            "front": 0.0,
+            "arm-left": 0.0,
+            "arm-right": 0.0,
+        }
 
     def update_frame(self, camera_id: str, frame_bytes: bytes):
         if camera_id in self.frames:
             self.frames[camera_id] = frame_bytes
+            self.last_frame_time[camera_id] = time.monotonic()
             self.events[camera_id].set()
             self.events[camera_id].clear()
 
