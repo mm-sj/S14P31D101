@@ -49,15 +49,14 @@ dev = [
 [tool.uv]
 exclude-dependencies = ["opencv-python-headless"]
 
-# S14P31D101-328: torch cu126 인덱스 영구 등록.
-# 136 핵심 발견 #4 follow-up — `uv run`/`uv sync` 시마다 PyPI default 인덱스의 CPU torch로
-# 회귀하던 문제를 sources 매핑으로 영구 차단. ACT 트랙 진입 전 환경 일원화 목적.
-# 주의 (136 핵심 발견 #3): cu126 wheel은 SBSA 타겟이라 Jetson Orin(compute 8.7) kernel 호출 시
-# `cudaErrorNoKernelImageForDevice` 발생 가능. 메모리 할당/`cuda.is_available()` 수준은 OK.
-# 실 ACT 모델 추론은 Jetson 전용 wheel(JP v61 등) 별도 트랙에서 처리.
+# torch cu126 인덱스 영구 등록 — Jetson Orin(SM_87) 호환 wheel 미러 사용.
+# 이전 SBSA wheel(download.pytorch.org/whl/cu126)은 SM_80/90만 빌드되어
+# Jetson Orin 에서 `cudaErrorNoKernelImageForDevice` 발생.
+# dustynv (jetson-ai-lab.io) 미러는 JetPack 6 + CUDA 12.6 + Orin(SM_87) 빌드 wheel 제공.
+# torch 2.10.0 / torchvision 0.25.0 / torchaudio 2.10.0 (cp310 aarch64) 호환 확인.
 [[tool.uv.index]]
 name = "pytorch-cu126"
-url = "https://download.pytorch.org/whl/cu126"
+url = "https://pypi.jetson-ai-lab.io/jp6/cu126/+simple/"
 explicit = true
 
 [tool.uv.sources]
