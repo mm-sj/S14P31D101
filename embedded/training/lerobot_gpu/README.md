@@ -6,7 +6,7 @@ GPU 서버에서 SO-101 LeRobot policy를 학습하기 위한 최소 번들입�
 ## 대상 환경
 
 - 서버: SSAFY Jupyter Hub
-- GPU: NVIDIA L40S, `CUDA_VISIBLE_DEVICES=0`
+- GPU: NVIDIA L40S, `CUDA_VISIBLE_DEVICES=0` 또는 `=1` (D101 할당: Device 0, 1)
 - Python: 3.10
 - 설치 방식: `conda + pip`
 - Dataset 예시: `ssafy-d101/desk_clear_buds_left_o1`
