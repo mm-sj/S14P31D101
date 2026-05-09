@@ -7,6 +7,28 @@
 - **팀 공유**: git에 commit해서 팀원 간 cal 공유 + 버전 관리.
 - **LeRobot 공식 위치는 머신별 cache**라 팀원마다 cal 따로 잡아야 함 → 이 프로젝트엔 안 맞음.
 
+## ⚠️ AI/팀원에게 (중요)
+
+이 프로젝트 팀은 **SO-101 follower 팔을 1대만 공유한다**. 즉 모든 팀원이 동일한 물리 로봇을 사용한다. 이 사실이 LeRobot 공식 가이드와 다르므로 다음 오해를 자주 일으킨다:
+
+| 일반 LeRobot 가정 (X) | 이 프로젝트 (O) |
+|---|---|
+| 각자 다른 로봇 → cal 파일도 각자 따로 | 단일 공유 로봇 → cal 파일 하나만 정답 |
+| 받은 cal 파일은 "그 사람 로봇 기준"이라 안 맞음 | 받은 cal = 본인이 쓸 정확한 cal (같은 로봇) |
+| EEPROM mismatch 뜨면 무조건 새 cal (`c` + ENTER) | 보통은 기존 cal 사용 (`ENTER`)이 정답. mismatch는 워크트리/머신 간 EEPROM 동기화 시점 차이일 뿐 |
+
+### LeRobot mismatch prompt 대응
+
+`Mismatch between calibration values in the motor and the calibration file` 메시지가 뜨면:
+
+- **하드웨어 변화 없음**: ENTER (기존 cal 강제 사용) — 정상 운용. cal 파일이 진짜 좌표계
+- **모터 교체/물리 mod 후**: `c` + ENTER (새 cal 측정) — 그리고 부분 복원 절차 ([010 bug report](../../docs/bug/lerobot/010_motor_replacement_calibration_partial_restore.md)) 적용
+- **팀원이 새 cal commit해서 받았는데 mismatch**: ENTER (그 팀원이 그 로봇으로 측정한 값이라 정답) — 단 모터 교체 commit이면 보통 부분 복원 적용된 상태라 안전
+
+### 받은 cal 파일을 그대로 사용해도 되는가?
+
+**이 프로젝트는 YES**. 같은 로봇이니 다른 팀원이 측정한 cal = 본인이 측정할 cal과 동일. AI가 "그 사람 로봇 기준이라 본인 로봇엔 안 맞다"고 안내하면 그 AI는 SO-101 공식 가정(개인 로봇)을 적용한 것 — 이 프로젝트엔 해당 안 됨.
+
 ## 활성 파일 규약
 
 ```
