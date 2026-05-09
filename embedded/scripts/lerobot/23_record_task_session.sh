@@ -295,15 +295,12 @@ case "$RECORD_SESSION_MODE" in
 esac
 
 if [[ "$RECORD_SESSION_MODE" == "batch" ]]; then
-  RESET_TIME_S="$(prompt_choice "episode 사이 정비 시간(기록 안 함, 초)" "${RESET_TIME_S:-5}" 3 5 8 12 custom)"
+  RESET_TIME_S="$(prompt_default "episode 사이 정비 시간(기록 안 함, 0~10초 정수, 예: 3/5/8)" "${RESET_TIME_S:-5}")"
 else
-  RESET_TIME_S="$(prompt_choice "episode 사이 정비 시간(초)" "${RESET_TIME_S:-8}" 5 8 12 custom)"
+  RESET_TIME_S="$(prompt_default "episode 사이 정비 시간(0~10초 정수, 예: 5/8/10)" "${RESET_TIME_S:-8}")"
 fi
-if [[ "$RESET_TIME_S" == "custom" ]]; then
-  RESET_TIME_S="$(prompt_default "custom 정비 시간(초)" "5")"
-fi
-if ! [[ "$RESET_TIME_S" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-  echo "[error] RESET_TIME_S는 숫자여야 합니다: $RESET_TIME_S"
+if ! [[ "$RESET_TIME_S" =~ ^[0-9]+$ ]] || (( RESET_TIME_S < 0 || RESET_TIME_S > 10 )); then
+  echo "[error] RESET_TIME_S는 0~10 정수여야 합니다: $RESET_TIME_S"
   exit 2
 fi
 
