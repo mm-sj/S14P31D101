@@ -113,7 +113,7 @@ GPU 서버에서 실험을 반복적으로 돌리는 환경에 맞춰 정리된 
 | Long-running 브랜치 | `S14P31D101-333-chore-lerobot_gpu-001-em` |
 | Umbrella JIRA 티켓 | [S14P31D101-333](https://ssafy.atlassian.net/browse/S14P31D101-333) (parent: `S14P31D101-151` 모방학습) |
 | HF org | https://huggingface.co/ssafy-d101 |
-| wandb | entity `ssafy-d101`, project `javis` (또는 `jabis`) |
+| wandb | entity `ssafy-d101`, project `jabis` |
 | GPU host | `jupyter07` (jupyterhub) |
 
 이 브랜치/티켓은 머지하지 않고 계속 갱신합니다. 매 실험마다 새 브랜치/티켓 만들지 마세요.
