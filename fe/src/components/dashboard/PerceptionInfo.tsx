@@ -20,6 +20,7 @@ const POSTURE_CONFIG: Record<
   warning:      { label: '주의', color: 'text-amber-400',   bg: 'bg-amber-400/10' },
   turtle_neck:  { label: '거북목', color: 'text-red-400',   bg: 'bg-red-400/10' },
   posture_lean: { label: '기울어짐', color: 'text-amber-400', bg: 'bg-amber-400/10' },
+  invalid:      { label: '측정 불가', color: 'text-gray-400', bg: 'bg-gray-400/10' },
 };
 
 export function PerceptionInfo() {

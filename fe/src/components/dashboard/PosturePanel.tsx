@@ -6,6 +6,7 @@ const STATUS_CONFIG: Record<PostureMainStatus, { label: string; color: string; b
   warning:      { label: '주의',    color: 'text-amber-400',   bg: 'bg-amber-400/10 border-amber-400/20' },
   turtle_neck:  { label: '거북목',  color: 'text-red-400',     bg: 'bg-red-400/10 border-red-400/20' },
   posture_lean: { label: '기울어짐', color: 'text-orange-400', bg: 'bg-orange-400/10 border-orange-400/20' },
+  invalid:      { label: '측정 불가', color: 'text-gray-400',  bg: 'bg-gray-400/10 border-gray-400/20' },
 };
 
 function Metric({ label, value, unit, warn }: {

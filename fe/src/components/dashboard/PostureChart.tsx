@@ -13,12 +13,14 @@ const STATUS_COLOR: Record<PostureMainStatus, string> = {
   warning:      '#fbbf24',
   turtle_neck:  '#f87171',
   posture_lean: '#fb923c',
+  invalid:      '#9ca3af',
 };
 const STATUS_LABEL: Record<PostureMainStatus, string> = {
   normal:       '정상',
   warning:      '주의',
   turtle_neck:  '거북목',
   posture_lean: '기울어짐',
+  invalid:      '측정 불가',
 };
 
 function fmtTime(ms: number) {
