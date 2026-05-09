@@ -81,3 +81,4 @@ LeRobot 도메인(`scripts/lerobot/`, `config/lerobot/`, `calibration/lerobot/`,
 | [007](./007_three_camera_30fps_instability.md) | 3개 카메라 30fps 운용 시 record/eval loop가 30Hz를 안정적으로 못 맞춤 | 부분 해결 (direct + Rerun preview 표준화, 재학습 검증 대기) |
 | [008](./008_record_with_safety_silent_exit.md) | record_with_safety.py 자식이 stdout/stderr 0줄로 즉사 (32/23 공통, Rerun 검은 화면) | ✅ 해결 (LOG_PIPE 제거 + setsid + ESTOP polling 분리, calibration push 병행) |
 | [009](./009_host_local_camera_paths.md) | 머신 의존 wrist 카메라 by-path 가 *.env 에 hard-code 되어 호스트 옮길 때마다 깨짐 | ✅ 해결 (host.local.env 패턴 + lib/host_local_env.sh) |
+| [010](./010_motor_replacement_calibration_partial_restore.md) | shoulder_lift 모터 교체와 calibration 부분 복원 절차 (legacy `follower_*.json` 잔재 + 백업 누적 정리) | ✅ 해결 (부분 복원 절차 확립 + 활성/백업 폴더 cleanup) |
