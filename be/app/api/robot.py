@@ -305,7 +305,11 @@ async def set_mode(body: ModeSwitch, session: Session = Depends(get_session)):
     이전 코드는 _current_mode 캐시만 갱신했지만, 그러면 lerobot 정책이 안 돌아 시연 시
     "외출 클릭 → 로봇 무동작" 결함. /command 라우트 (action=mode_switch) 와 같은 패턴으로
     history DB 저장 + jetson_bridge.send_message + mock fallback + e_stop 차단 적용.
-    mode_change FE broadcast 는 jetson_bridge 가 server.py status 회신 받아서 처리 (중복 방지).
+
+    FE mode_change broadcast 는 여기서 직접 송출. 과거에는 jetson_bridge 가 2호기 server.py
+    의 status 회신을 받아서 처리한다고 가정했지만, server.py 의 run_mode_sequence 는
+    task_status 만 broadcast 하고 status 는 안 보내므로 회신이 영영 안 옴 →
+    LCD 터치/`/mode` 경로의 FE 가 침묵하던 결함. /command 라우트와 동일 패턴으로 직접 broadcast.
     """
     import logging
     import os as _os
@@ -360,4 +364,9 @@ async def set_mode(body: ModeSwitch, session: Session = Depends(get_session)):
         logger.info("⚠️ [/mode] Jetson 미연결이나 mock 모드라 캐시 갱신 후 진행")
 
     _current_mode = body.mode
+    state_manager.update_state({"mode": body.mode})
+    await broadcast(json.dumps({
+        "type": "mode_change",
+        "data": {"mode": body.mode}
+    }))
     return {"code": 0, "message": "ok", "data": {"mode": _current_mode}}
