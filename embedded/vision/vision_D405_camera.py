@@ -21,11 +21,14 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Optional
 
 import cv2
 import numpy as np
+
+logger = logging.getLogger("D405Camera")
 
 
 @dataclass
@@ -126,6 +129,16 @@ class D405Camera:
         self._depth_intrinsics = None  # type: Optional[object]
         self._depth_scale = None       # type: Optional[float]  # depth unit → meter
 
+        # USB EPIPE / control stall 등으로 wait_for_frames 가 None 만 반환하면
+        # 영영 None 만 받게 되는 결함 (vision_to_server 가 read() None 시 sleep+continue 만 함).
+        # 일정 횟수 연속 None 이면 pipeline 재초기화로 자동 복구.
+        # 재초기화 자체가 stall 일 수 있으므로 cooldown 두고, 실패해도 다음 호출에서 또 시도.
+        self._consecutive_nones = 0
+        self._reinit_after_n_nones = 30        # ≈ wait_for_frames 30회 실패
+        self._reinit_cooldown_s = 5.0          # 재초기화 시도 간 최소 간격
+        self._reinit_backoff_s = 0.7           # stop() 후 start() 사이 대기 (USB teardown)
+        self._last_reinit_at = 0.0
+
     # ------------------------------------------------------------------
     # 라이프사이클
     # ------------------------------------------------------------------
@@ -154,17 +167,55 @@ class D405Camera:
             finally:
                 self._profile = None
 
+    def _try_reinit(self) -> bool:
+        """USB EPIPE 등 누적된 stall 후 pipeline 재초기화.
+
+        cooldown 안에 재시도하지 않도록 가드. 실패해도 다음 호출에서 다시 시도.
+        Returns: 재초기화 성공 여부.
+        """
+        import time as _time
+        now = _time.monotonic()
+        if now - self._last_reinit_at < self._reinit_cooldown_s:
+            return False
+        self._last_reinit_at = now
+
+        try:
+            self.stop()
+        except Exception:
+            pass
+        _time.sleep(self._reinit_backoff_s)
+
+        # pipeline 객체는 재사용 가능 (librealsense API 보장).
+        # config 도 동일하게 enable_device(시리얼) + 두 스트림 enable 상태 유지.
+        try:
+            self.start()
+            logger.warning("D405 pipeline 자동 재초기화 성공 (연속 None %d 회 후)", self._consecutive_nones)
+            self._consecutive_nones = 0
+            return True
+        except Exception as e:
+            # 다음 read() 에서 또 시도. 카운터는 초기화 안 함 → 즉시 재시도 차단되지만 cooldown 후 재진입.
+            logger.warning("D405 pipeline 재초기화 실패: %s (cooldown 후 재시도)", e)
+            return False
+
     # ------------------------------------------------------------------
     # 프레임 획득
     # ------------------------------------------------------------------
     def read(self, timeout_ms: int = 3000) -> Optional[D405Frame]:
-        """프레임 한 쌍을 읽어 D405Frame으로 반환. 실패/타임아웃 시 None."""
+        """프레임 한 쌍을 읽어 D405Frame으로 반환. 실패/타임아웃 시 None.
+
+        N회 연속 None 누적 시 자동으로 pipeline 재초기화 시도 (cooldown 적용).
+        """
         if self._profile is None:
-            raise RuntimeError("start()를 먼저 호출하세요")
+            # 재초기화 실패 후 _profile 이 None 인 상태에서 호출되면 다시 start 시도.
+            if not self._try_reinit():
+                return None
 
         try:
             frames = self._pipeline.wait_for_frames(timeout_ms=timeout_ms)
         except Exception:
+            self._consecutive_nones += 1
+            if self._consecutive_nones >= self._reinit_after_n_nones:
+                self._try_reinit()
             return None
 
         # align: depth를 color 좌표계로 맞춤 → 같은 (u,v)가 같은 실제 지점
@@ -174,7 +225,13 @@ class D405Camera:
         depth_frame = aligned.get_depth_frame()
 
         if not color_frame or not depth_frame:
+            self._consecutive_nones += 1
+            if self._consecutive_nones >= self._reinit_after_n_nones:
+                self._try_reinit()
             return None
+
+        # 정상 프레임 — 카운터 초기화
+        self._consecutive_nones = 0
 
         # numpy 배열로 변환
         color = np.asanyarray(color_frame.get_data())        # (H, W, 3) BGR uint8

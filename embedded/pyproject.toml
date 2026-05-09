@@ -7,8 +7,11 @@ requires-python = ">=3.10,<3.13"
 dependencies = [
     "edge-tts>=6.1.0",
     "lerobot[feetech] @ git+https://github.com/huggingface/lerobot@v0.4.4",
-    # aarch64(Jetson)에는 PyPI 공식 wheel 없음 → 별도 설치 필요
+    # x86_64 는 최신 사용. aarch64(Jetson)는 0.10.14 까지만 PyPI 공식 wheel 존재 →
+    # PostureEngine 동작 위해 0.10.14 핀. 0.10.14 는 protobuf 3.x ABI 로 빌드돼있어
+    # 함께 핀한 protobuf>=3.20,<4 와 같이 써야 TaskRunner.create() 호환.
     "mediapipe>=0.10.33; platform_machine == 'x86_64'",
+    "mediapipe==0.10.14; platform_machine == 'aarch64'",
     "numpy>=1.26,<2",
     # aarch64(Jetson)에는 PyPI 공식 wheel 없음 → 소스 빌드 또는 별도 설치 필요
     "open3d>=0.19.0; platform_machine == 'x86_64'",
@@ -33,6 +36,11 @@ dependencies = [
     # 버전 범위는 lerobot v0.4.4 제약(torch <2.11, torchvision <0.26)과 정합.
     "torch>=2.2.1,<2.11.0",
     "torchvision>=0.21.0,<0.26.0",
+    "protobuf>=3.20,<4",
+    # torch 2.10 (dustynv) 가 libcudss.so.0 동적링크. JetPack apt 에 미포함 →
+    # PyPI nvidia-cudss-cu12 wheel 이 .venv/.../nvidia/cu12/lib/ 에 설치.
+    # j1.sh 가 이 경로를 LD_LIBRARY_PATH 에 추가. 명시 핀 안 하면 uv sync 가 청소.
+    "nvidia-cudss-cu12>=0.7,<0.8; platform_machine == 'aarch64'",
 ]
 
 # S14P31D101-314: STT 측정 도구 (tasks/stt_s1_*.py) 전용 의존성.
@@ -52,7 +60,15 @@ exclude-dependencies = ["opencv-python-headless"]
 # numpy 1.x ABI 로 컴파일된 aarch64 wheel 만 제공하므로 numpy<2 강제.
 # lerobot 0.4.4 / opencv-python>=4.11 등 numpy>=2 요구 패키지는 override 로 풀어줌.
 # 1호기는 lerobot 사용 X(2호기 ACT 전용), opencv-python 은 platform marker 로 미설치.
-override-dependencies = ["numpy<2"]
+override-dependencies = [
+    "numpy<2",
+    # mediapipe 0.10.14 metadata 가 protobuf>=4.25,<5 를 요구하지만 실제 ABI 는
+    # protobuf 3.x 로 빌드돼있어 4/5/6 와 함께 쓰면 TaskRunner.create() 가
+    # "incompatible function arguments" 로 거부 (FaceLandmarker init 실패).
+    # Jetson aarch64 wheel 은 0.10.14 까지만 존재해 업그레이드 불가 → metadata 무시하고 3.20 강제.
+    # 주의: override-dependencies 는 platform marker 무효 → x86_64 개발 환경에도 protobuf<4 적용됨.
+    "protobuf<4",
+]
 
 # torch cu126 인덱스 영구 등록 — Jetson Orin(SM_87) 호환 wheel 미러 사용.
 # 이전 SBSA wheel(download.pytorch.org/whl/cu126)은 SM_80/90만 빌드되어

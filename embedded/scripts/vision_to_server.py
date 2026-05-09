@@ -44,11 +44,18 @@ _frame_upload_queue = None
 
 
 def _build_posture_for_ws(result) -> dict:
-    """PostureResult → 2호기 WS perception.posture 필드."""
+    """PostureResult → 2호기 WS perception.posture 필드.
+
+    fo.get(key, default) 는 키가 None 인 경우 default 를 안 쓴다 — compute_forward_offset
+    이 거리 계산 실패 시 dict 에 None 으로 채우므로 명시적 None→0.0 변환 필요.
+    """
     fo = result.forward_offset_metrics or {}
     fm = result.face_metrics
+    fo_value = fo.get("forward_offset")
+    if fo_value is None:
+        fo_value = 0.0
     return {
-        "forward_offset_m": round(float(fo.get("forward_offset", 0.0)), 4),
+        "forward_offset_m": round(float(fo_value), 4),
         "neck_duration_min": 0,
         "main_status": result.main_status,
         "cva_mp_mean_deg": round(float(result.cva_mp_mean_deg or 0.0), 2),
@@ -77,6 +84,13 @@ def _build_posture_for_be(result) -> dict:
 def _handle_alert(event: AlertEvent, be_url: str) -> None:
     """알림 단계별 처리 — TTS 재생 + 2단계 이상은 BE 팔 액션 요청."""
     logger.warning("자세 알림 발동 (level=%d): %s", event.level, event.message)
+
+    # FE SystemLog 알림 — wake/E-Stop/모드변경과 동일 패턴(post_event → BE → WS broadcast).
+    try:
+        from system_heartbeat import post_event
+        post_event(f"[거북목 알림] (level={event.level}): {event.message}", level="warn")
+    except Exception:
+        pass
 
     try:
         import asyncio
@@ -119,6 +133,13 @@ def _handle_drowsy_tap(event: AlertEvent, be_url: str) -> None:
         return
 
     logger.warning("졸음 tap 트리거 발동: %s", event.message)
+
+    # FE SystemLog 알림 — _handle_alert 와 동일 패턴.
+    try:
+        from system_heartbeat import post_event
+        post_event(f"[졸음 감지] (level={event.level}): {event.message}", level="warn")
+    except Exception:
+        pass
 
     try:
         import asyncio
@@ -237,7 +258,7 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
                     if logger.isEnabledFor(logging.DEBUG):
                         logger.debug("posture=%s 누적=%.1f분", result.main_status, policy.accumulated_min)
         except Exception as e:
-            logger.error("D405 loop 에러: %s", e)
+            logger.error("D405 loop 에러: %s", e, exc_info=True)
         finally:
             if engine is not None:
                 engine.close()
