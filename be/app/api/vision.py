@@ -54,6 +54,7 @@ async def camera_liveness_watchdog():
                 if now - last > _LIVENESS_TIMEOUT_SEC:
                     label = _CAMERA_LABEL.get(camera_id, camera_id)
                     _seen_cameras.discard(camera_id)
+                    vision_manager.mark_disconnected(camera_id)
                     try:
                         await broadcast_to_fe({
                             "type": "log",

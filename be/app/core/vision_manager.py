@@ -64,6 +64,18 @@ class VisionManager:
             self.events[camera_id].set()
             self.events[camera_id].clear()
 
+    def mark_disconnected(self, camera_id: str):
+        """워치독이 끊김을 감지했을 때 호출 — 즉시 NO_SIGNAL 로 전환해 FE 화면을 검정으로 떨어뜨림.
+
+        last_frame_time=0.0 으로 되돌려 워치독이 같은 카메라에 재발송하지 않게 함.
+        다음 update_frame() 호출 시 정상 시각으로 복귀.
+        """
+        if camera_id in self.frames:
+            self.frames[camera_id] = _NO_SIGNAL_JPEG
+            self.last_frame_time[camera_id] = 0.0
+            self.events[camera_id].set()
+            self.events[camera_id].clear()
+
     def get_latest_frame(self, camera_id: str) -> bytes:
         return self.frames.get(camera_id, b"")
 
