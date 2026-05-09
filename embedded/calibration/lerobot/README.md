@@ -1,0 +1,64 @@
+# Calibration 위치 — LeRobot 공식과 다름
+
+이 프로젝트는 LeRobot calibration을 **공식 default 위치(`~/.cache/huggingface/lerobot/calibration/`)가 아니라 이 디렉토리(`embedded/calibration/lerobot/shared/`)에서 관리**한다.
+
+## 왜 다른가
+
+- **팀 공유**: git에 commit해서 팀원 간 cal 공유 + 버전 관리.
+- **LeRobot 공식 위치는 머신별 cache**라 팀원마다 cal 따로 잡아야 함 → 이 프로젝트엔 안 맞음.
+
+## 활성 파일 규약
+
+```
+shared/robots/so_follower/<id>.json        # follower (로봇팔)
+shared/teleoperators/so_leader/<id>.json   # leader (조작팔)
+```
+
+- `<id>` = `--robot.id` / `--teleop.id` 인자값
+- `teleop.env`의 `ARM_LEFT_ROBOT_ID=left` → `shared/robots/so_follower/left.json` 활성
+- `<id>.json` 만 활성 파일. **`follower_left.json` 같은 옛 명칭은 모두 legacy** (LeRobot은 안 읽음)
+
+## 어떻게 작동하나
+
+모든 entry script (`10_run_teleop.sh`, `13_capture_rest_pose.sh`, `14_rest_test.sh`, `20_record_pen.sh`, `27_push_dataset_to_hub.sh`, `31_replay_pen.sh`, `32_run_policy.sh`, `40_calibrate_side.sh` 등)가 다음과 같이 환경변수를 강제 export한다:
+
+```bash
+export HF_LEROBOT_CALIBRATION="${HF_LEROBOT_CALIBRATION:-$ROOT_DIR/calibration/lerobot/shared}"
+```
+
+→ LeRobot이 이 위치를 읽어 `<id>.json`을 로드한다 (`lerobot/robots/robot.py:53`).
+
+## 직접 lerobot CLI 호출 시 (entry script 안 거침)
+
+entry script 안 거치고 `lerobot-record` 같은 CLI를 직접 치면 위 export가 안 된다. 그땐 수동으로:
+
+```bash
+HF_LEROBOT_CALIBRATION=/home/<user>/project/<worktree>/embedded/calibration/lerobot/shared \
+  lerobot-record ...
+```
+
+또는 본인 머신 `~/.bashrc`에 한 번 export 박아두거나, 심링크 옵션(아래) 사용.
+
+## 옵션: 심링크 setup (개인 머신)
+
+LeRobot 공식 위치에서도 같은 cal 읽히게 하고 싶으면:
+
+```bash
+ln -sfn ~/project/1_em/embedded/calibration/lerobot/shared \
+        ~/.cache/huggingface/lerobot/calibration
+```
+
+워크트리 3개(`1_em`/`2_em`/`3_em`) 중 하나(예: `1_em`)를 정본으로 가리킨다. git tracked라 commit/pull 후엔 워크트리 3개의 cal이 동일하므로 어느 워크트리를 가리켜도 같은 결과.
+
+## 백업 폴더
+
+`backups/` 에 캘리브 시점 자동 백업이 누적된다.
+
+- 자동 형식: `<id>.<TS>.json` (예: `left.20260509_201305.json`) — `40_calibrate_side.sh --force` 실행 시 자동
+- 사람 식별 prefix: `<id>.<RAW_LABEL>_<TS>.json` (예: `left.PRE_PARTIAL_RESTORE_20260509_202321.json`)
+- 옛 명칭 잔재: `follower_1.*`, `leader_1.*`, `left_follower.*`, `right_follower.*`, `side_name_migration_*/` 등은 마이그레이션 전 이력 (S14P31D101-157로 `<id>.json` 형식으로 통일됨)
+
+## 관련 문서
+
+- 부분 복원 절차 (모터 교체 시): [`docs/bug/lerobot/010_motor_replacement_calibration_partial_restore.md`](../../docs/bug/lerobot/010_motor_replacement_calibration_partial_restore.md)
+- LeRobot 본체 calibration 로딩 코드: `lerobot/robots/robot.py:48-56`
