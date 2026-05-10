@@ -56,17 +56,34 @@ def _camera_capture_loop(
     stop_event 가 set 되면 cap.release() 후 정상 종료.
     """
     if device_path:
-        cap = cv2.VideoCapture(device_path, cv2.CAP_V4L2)
         cap_repr = device_path
     elif camera_index >= 0:
-        cap = cv2.VideoCapture(camera_index)
         cap_repr = f"index={camera_index}"
     else:
         logger.warning("%s: device 경로/인덱스 모두 미설정 — capture 스킵", camera_id)
         return
 
-    if not cap.isOpened():
-        logger.warning("%s: cv2.VideoCapture(%s) 열기 실패", camera_id, cap_repr)
+    # LeRobot이 카메라를 막 해제한 직후 재시작하는 경우 device가 아직 busy일 수 있음.
+    # 최대 5초간 0.5초 간격으로 재시도.
+    cap = None
+    for attempt in range(10):
+        if stop_event.is_set():
+            return
+        if device_path:
+            cap = cv2.VideoCapture(device_path, cv2.CAP_V4L2)
+        else:
+            cap = cv2.VideoCapture(camera_index)
+        if cap.isOpened():
+            break
+        cap.release()
+        cap = None
+        if attempt == 0:
+            logger.warning("%s: cv2.VideoCapture(%s) 열기 실패 — 재시도 중", camera_id, cap_repr)
+        stop_event.wait(0.5)
+    if cap is None or not cap.isOpened():
+        logger.error("%s: cv2.VideoCapture(%s) 5초 내 열기 실패 — capture 포기", camera_id, cap_repr)
+        if cap:
+            cap.release()
         return
 
     try:

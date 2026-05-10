@@ -17,6 +17,8 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import time
+import collections
 
 import cv2
 import requests
@@ -25,19 +27,48 @@ logger = logging.getLogger(__name__)
 
 _upload_queue: queue.Queue | None = None
 
+# 카메라별 프레임 도달 시각 기록 (최근 30개) — 실효 fps 계산용
+_frame_times: dict[str, collections.deque] = collections.defaultdict(
+    lambda: collections.deque(maxlen=30)
+)
+_last_fps_log: dict[str, float] = collections.defaultdict(float)
+_FPS_LOG_INTERVAL = 5.0  # 5초마다 실효 fps 출력
+
 
 def _upload_frame_to_be(be_url: str, camera_id: str, jpeg_bytes: bytes) -> None:
-    """BE POST /api/vision/upload/{camera_id}. 실패는 debug 만, raise 안 함."""
+    """BE POST /api/vision/upload/{camera_id}. 실패는 warn 로그, raise 안 함."""
+    t0 = time.monotonic()
+    ok = False
+    elapsed = 0.0
     try:
         resp = requests.post(
             f"{be_url}/api/vision/upload/{camera_id}",
             files={"file": (f"{camera_id}.jpg", jpeg_bytes, "image/jpeg")},
             timeout=0.5,
         )
+        elapsed = time.monotonic() - t0
         if resp.status_code != 200:
-            logger.debug("BE frame upload 실패 (%s): status=%d", camera_id, resp.status_code)
+            logger.warning("BE frame upload 실패 (%s): status=%d %.3fs", camera_id, resp.status_code, elapsed)
+        else:
+            ok = True
+            logger.debug("upload OK (%s) %.3fs %dB", camera_id, elapsed, len(jpeg_bytes))
     except Exception as e:
-        logger.debug("BE frame upload 에러 (%s): %s", camera_id, e)
+        elapsed = time.monotonic() - t0
+        logger.warning("BE frame upload 에러 (%s) %.3fs: %s", camera_id, elapsed, e)
+
+    # 성공/실패 무관하게 실효 fps 계산 (5초마다 INFO 로그)
+    now = time.monotonic()
+    _frame_times[camera_id].append(now)
+    if now - _last_fps_log[camera_id] >= _FPS_LOG_INTERVAL:
+        times = _frame_times[camera_id]
+        if len(times) >= 2:
+            span = times[-1] - times[0]
+            fps = (len(times) - 1) / span if span > 0 else 0.0
+            logger.info(
+                "[FPS] %s 실효 %.1f fps | HTTP %.3fs | payload %dB | %s",
+                camera_id, fps, elapsed, len(jpeg_bytes), "OK" if ok else "FAIL",
+            )
+        _last_fps_log[camera_id] = now
 
 
 def _worker_loop(be_url: str, q: queue.Queue) -> None:

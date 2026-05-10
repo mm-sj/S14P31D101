@@ -23,6 +23,39 @@ def _env_flag(name: str, default: bool) -> bool:
     return raw.strip().lower() not in {"0", "false", "no", "n", "off", ""}
 
 
+def apply_calibration_auto_accept_patch() -> None:
+    """Auto-accept calibration mismatch prompt for headless launch.
+
+    LeRobot's SOFollower.calibrate() calls input() when cal file exists
+    but motor EEPROM mismatches it. server.py spawns this script as a
+    subprocess without a TTY, so input() blocks forever. This patch
+    short-circuits the prompt: cal file exists → write it to motor EEPROM
+    and return. Equivalent to the user pressing ENTER on the prompt.
+
+    cal 파일이 아예 없는 경우는 원본 동작(새 calibration 측정) 그대로
+    유지하므로, 단독 CLI 에서 직접 새 cal 측정하는 경로엔 영향 없음.
+
+    Controlled by SO101_AUTO_ACCEPT_CAL (default: true).
+    """
+    if not _env_flag("SO101_AUTO_ACCEPT_CAL", True):
+        return
+
+    original_calibrate = SOFollower.calibrate
+
+    def patched_calibrate(self):
+        if self.calibration:
+            print(
+                f"[auto-accept-cal] Skipping mismatch prompt for id={self.id}, "
+                "writing calibration file to motors",
+                flush=True,
+            )
+            self.bus.write_calibration(self.calibration)
+            return
+        return original_calibrate(self)
+
+    SOFollower.calibrate = patched_calibrate
+
+
 def apply_keep_torque_on_disconnect_patch() -> None:
     """Prevent torque from being disabled when the robot disconnects.
 
@@ -595,6 +628,7 @@ def apply_frame_upload_patch() -> None:
 
 
 if __name__ == "__main__":
+    apply_calibration_auto_accept_patch()
     apply_keep_torque_on_disconnect_patch()
     apply_goal_sync_on_enable_torque_patch()
     apply_gripper_safety_patch()

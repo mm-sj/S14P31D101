@@ -49,6 +49,12 @@ def main():
         args.top_cam = args.front_cam = args.touch_panel = args.speaker_and_mic = "off"
         args.left_arm = args.right_arm = args.left_arm_cam = args.right_arm_cam = "off"
 
+    policy_daemon_enabled = os.getenv("POLICY_DAEMON", "off").lower() == "on"
+    if policy_daemon_enabled:
+        args.top_cam = "off"
+        args.left_arm_cam = "off"
+        args.right_arm_cam = "off"
+
     # 백엔드 시뮬레이터에 전달할 환경 변수
     common_env = {
         "BACKEND_HOST": args.backend_ip,
@@ -59,7 +65,8 @@ def main():
         "MOCK_LEFT_ARM": "true" if args.left_arm == "off" else "false",
         "MOCK_RIGHT_ARM": "true" if args.right_arm == "off" else "false",
         "MOCK_LEFT_ARM_CAM": "true" if args.left_arm_cam == "off" else "false",
-        "MOCK_RIGHT_ARM_CAM": "true" if args.right_arm_cam == "off" else "false"
+        "MOCK_RIGHT_ARM_CAM": "true" if args.right_arm_cam == "off" else "false",
+        "POLICY_DAEMON": "on" if policy_daemon_enabled else "off",
     }
 
     processes = []
@@ -82,6 +89,10 @@ def main():
             
             # 하나라도 실제 팔을 쓴다면 로봇 서버 가동
             if args.left_arm == "on" or args.right_arm == "on":
+                if common_env["POLICY_DAEMON"].lower() == "on":
+                    d_cmd = "python scripts/lerobot/runtime/policy_daemon.py"
+                    processes.append(run_process("Policy-Daemon", d_cmd, cwd="embedded", env=common_env))
+
                 r_cmd = "python network/server.py"
                 # TODO: server.py에서 개별 팔 비활성화 인자를 지원하면 여기서 전달
                 processes.append(run_process("Robot-Server", r_cmd, cwd="embedded", env=common_env))

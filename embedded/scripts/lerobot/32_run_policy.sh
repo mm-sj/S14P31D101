@@ -12,6 +12,20 @@ SELECTED_SIDE=""
 
 cd "$ROOT_DIR"
 
+VENV_DIR="$ROOT_DIR/.venv"
+PYTHON_BIN="$VENV_DIR/bin/python"
+# Fast path for robot eval: bypass `uv run` dependency checks during hot mode switches.
+# VIRTUAL_ENV/PATH preserve the important activation side effects; PYTHONPATH is left unchanged.
+# Fallback keeps CLI diagnostics usable if the repo venv has not been created yet.
+if [[ ! -x "$PYTHON_BIN" ]]; then
+  echo "[warn] repo venv python not found: $PYTHON_BIN" >&2
+  echo "[warn] falling back to PATH python; run ./scripts/bootstrap.sh to recreate .venv." >&2
+  PYTHON_BIN="$(command -v python3 || command -v python || true)"
+else
+  export VIRTUAL_ENV="$VENV_DIR"
+  export PATH="$VENV_DIR/bin:$PATH"
+fi
+
 # === Profile selection helpers ===
 list_eval_profiles() {
   local f
@@ -148,9 +162,9 @@ fi
 export EVAL_ENV
 echo "[eval] EVAL_ENV=$EVAL_ENV"
 
-if ! command -v uv >/dev/null 2>&1; then
-  echo "uv command not found."
-  echo "먼저 ./scripts/bootstrap.sh 를 실행하세요."
+if [[ -z "$PYTHON_BIN" || ! -x "$PYTHON_BIN" ]]; then
+  echo "python interpreter not found."
+  echo "먼저 ./scripts/bootstrap.sh 를 실행해 .venv 를 생성하세요."
   exit 1
 fi
 
@@ -300,7 +314,7 @@ resolve_realsense_serial() {
     return 0
   fi
 
-  uv run python - <<'PY'
+  "$PYTHON_BIN" - <<'PY'
 import sys
 import pyrealsense2 as rs
 
@@ -504,7 +518,7 @@ fi
 
 goto_rest() {
   local mode="$1"
-  uv run python scripts/lerobot/calibration/internal/goto_rest.py \
+  "$PYTHON_BIN" scripts/lerobot/calibration/internal/goto_rest.py \
     --mode="$mode" \
     --leader-rest-pose "$LEADER_REST_POSE" \
     --follower-rest-pose "$FOLLOWER_REST_POSE"
@@ -557,7 +571,7 @@ setup_aux_camera_arm() {
   fi
 
   local -a aux_cmd=(
-    uv run python scripts/lerobot/calibration/internal/goto_follower_pose.py
+    "$PYTHON_BIN" scripts/lerobot/calibration/internal/goto_follower_pose.py
     --pose "$pose_path"
   )
   if [[ "${AUX_CAMERA_ARM_HOLD:-true}" == "true" ]]; then
@@ -580,7 +594,7 @@ setup_aux_camera_arm() {
 }
 
 print_policy_preflight() {
-  uv run python - "$POLICY_REPO_ID" <<'PY'
+  "$PYTHON_BIN" - "$POLICY_REPO_ID" <<'PY'
 from __future__ import annotations
 
 import json
@@ -714,18 +728,17 @@ final_park() {
   goto_rest park || echo "[warn] final park 실패 (무시하고 종료)"
 }
 on_exit() {
-  final_park
-  cleanup_aux_camera_arm
-  # 카메라 배턴 터치: wrist_to_server 가 점유권 양보로 일시 중지된 상태면 재기동
+  # 카메라를 먼저 돌려줌 — final_park 블로킹 전에 FE 영상 복구
   if [[ "${WRIST_SENDER_WAS_RUNNING:-false}" == "true" ]]; then
     echo "[wrist] wrist_to_server 재기동"
-    ( cd "$ROOT_DIR" && nohup uv run python scripts/wrist_to_server.py > /tmp/wrist_to_server.log 2>&1 & )
+    ( cd "$ROOT_DIR" && nohup .venv/bin/python scripts/wrist_to_server.py > /tmp/wrist_to_server.log 2>&1 & )
   fi
-  # top_to_server 도 동일 — D456 release 후 직접 송출로 복귀
   if [[ "${TOP_SENDER_WAS_RUNNING:-false}" == "true" ]]; then
     echo "[top] top_to_server 재기동"
-    ( cd "$ROOT_DIR" && nohup uv run python scripts/top_to_server.py > /tmp/top_to_server.log 2>&1 & )
+    ( cd "$ROOT_DIR" && nohup .venv/bin/python scripts/top_to_server.py > /tmp/top_to_server.log 2>&1 & )
   fi
+  final_park
+  cleanup_aux_camera_arm
 }
 trap on_exit EXIT
 trap abort_now INT TERM
@@ -743,9 +756,7 @@ export LEROBOT_ACTION_RAW_LOG_FILE="$RUN_RAW_LOG_FILE"
 export PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}"
 
 BASE_CMD=(
-  uv
-  run
-  python
+  "$PYTHON_BIN"
   scripts/lerobot/runtime/record_with_safety.py
   "--robot.type=${ROBOT_TYPE}"
   "--robot.port=${ROBOT_PORT}"
