@@ -120,6 +120,19 @@ ls embedded/config/lerobot/eval_*<dataset_short>* 2>/dev/null || echo "템플릿
 
 ---
 
+## ⚠️ epoch 개념 (먼저 읽기)
+
+`lerobot-train`은 **step 기반**입니다. `--epochs` 인자가 없고 `--steps=N`만 받음. "epoch"은 사람이 프레임 수로 환산한 **가상 단위**예요.
+
+- `STEPS_PER_EPOCH = ceil(total_frames / TRAIN_BATCH_SIZE)` ← env 작성 시 사람이 직접 계산해서 박음
+- `TRAIN_STEPS = STEPS_PER_EPOCH × 원하는 epoch` ← env에서 곱해서 박음
+- `TRAIN_SAVE_FREQ`는 `STEPS_PER_EPOCH`의 배수로 설정 (epoch 경계에 저장 떨어지게)
+- `30_train.sh`는 `STEPS_PER_EPOCH`을 **읽지 않음**. `41_upload_selected.sh`만 사용 — 저장된 step 체크포인트를 `step / STEPS_PER_EPOCH`으로 epoch 번호 역매핑.
+
+따라서 dataset 프레임 수 / batch가 바뀌면 `STEPS_PER_EPOCH`을 다시 계산해서 env에 반영해야 epoch ↔ step 매핑이 맞습니다.
+
+---
+
 ## 핵심 변수 빠른 참조
 
 | 변수 | 설명 | 주의 |
