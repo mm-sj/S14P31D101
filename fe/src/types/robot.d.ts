@@ -74,7 +74,9 @@ export type PostureMainStatus =
   | 'warning'
   | 'turtle_neck'
   | 'posture_lean'
-  | 'invalid';
+  | 'invalid'
+  | 'yaw_invalid'
+  | 'distance_invalid';
 
 /** 자세 분석 결과 (posture) — 백엔드 api_contract.md §8.3 / posture.py */
 export interface PostureState {
