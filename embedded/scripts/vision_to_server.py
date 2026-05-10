@@ -109,11 +109,18 @@ def _handle_alert(event: AlertEvent, be_url: str) -> None:
     # 2단계 이상: BE에 물병 밀기 액션 요청
     if event.level >= 2 and be_url:
         try:
-            requests.post(
+            resp = requests.post(
                 f"{be_url}/api/robot/command",
                 json={"action": "push_bottle", "target": "bottle", "params": {}},
                 timeout=3.0,
             )
+            if resp.status_code == 200:
+                logger.info("자세 알림 BE 액션 요청 성공 (status=200)")
+            else:
+                logger.warning(
+                    "자세 알림 BE 액션 요청 비정상 응답: status=%d body=%s",
+                    resp.status_code, resp.text[:200],
+                )
         except Exception as e:
             logger.warning("자세 알림 BE 액션 요청 실패: %s", e)
 
@@ -146,7 +153,7 @@ def _handle_drowsy_tap(event: AlertEvent, be_url: str) -> None:
     # BE에 tap 액션 직접 요청 (LLM 우회)
     if be_url:
         try:
-            requests.post(
+            resp = requests.post(
                 f"{be_url}/api/robot/command",
                 json={
                     "action": "tap",
@@ -156,6 +163,13 @@ def _handle_drowsy_tap(event: AlertEvent, be_url: str) -> None:
                 },
                 timeout=3.0,
             )
+            if resp.status_code == 200:
+                logger.info("졸음 tap BE 요청 성공 (status=200)")
+            else:
+                logger.warning(
+                    "졸음 tap BE 요청 비정상 응답: status=%d body=%s",
+                    resp.status_code, resp.text[:200],
+                )
         except Exception as e:
             logger.warning("졸음 tap BE 요청 실패: %s", e)
 

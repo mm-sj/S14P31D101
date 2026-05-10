@@ -175,7 +175,7 @@ WSL2 Ubuntu 22.04라면 이 저장소의 설치 흐름을 네이티브 Ubuntu와
 ## 참고
 
 - `scripts/lerobot/`, `config/lerobot/`, `calibration/lerobot/` 아래에 LeRobot 운영 자산을 모읍니다.
-- `calibration/lerobot/shared/` 는 팀 공용으로 확정된 값을 둡니다.
+- `calibration/lerobot/shared/` 는 팀 공용으로 확정된 값을 둡니다. **LeRobot 공식 default 위치(`~/.cache/huggingface/lerobot/calibration/`)와 다르므로** 자세한 규약은 [`calibration/lerobot/README.md`](calibration/lerobot/README.md) 참조.
 - `calibration/lerobot/local/` 는 개인/임시 장비 값을 두는 곳이며 git 추적에서 제외됩니다.
 - `ros2_ws/` 는 팀이 커밋하는 오버레이 워크스페이스 루트이고, 기본적으로 `src/`만 추적합니다.
 - `install_ros2_humble.sh` 는 Ubuntu 22.04 (`jammy`) + ROS2 Humble 기준으로 작성되어 있습니다.
