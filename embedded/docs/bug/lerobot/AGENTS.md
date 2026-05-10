@@ -82,3 +82,5 @@ LeRobot 도메인(`scripts/lerobot/`, `config/lerobot/`, `calibration/lerobot/`,
 | [008](./008_record_with_safety_silent_exit.md) | record_with_safety.py 자식이 stdout/stderr 0줄로 즉사 (32/23 공통, Rerun 검은 화면) | ✅ 해결 (LOG_PIPE 제거 + setsid + ESTOP polling 분리, calibration push 병행) |
 | [009](./009_host_local_camera_paths.md) | 머신 의존 wrist 카메라 by-path 가 *.env 에 hard-code 되어 호스트 옮길 때마다 깨짐 | ✅ 해결 (host.local.env 패턴 + lib/host_local_env.sh) |
 | [010](./010_motor_replacement_calibration_partial_restore.md) | shoulder_lift 모터 교체와 calibration 부분 복원 절차 (legacy `follower_*.json` 잔재 + 백업 누적 정리) | ✅ 해결 (부분 복원 절차 확립 + 활성/백업 폴더 cleanup) |
+| [011](./011_dataset_episodes_self_ref_corruption.md) | `buds_left_o1_plus_fix` 의 `meta/episodes` self-reference(`file_index`) 손상으로 `aggregate_datasets` FileNotFoundError | 부분 해결 (회피 적용·영구 fix 미실행) |
+| [012](./012_record_video_encoding_truncated_png.md) | record episode 종료 시 `encode_video_frames` 의 `PIL.Image.open` 이 image_writer 가 partial flush 한 PNG 에 'image file is truncated' raise → 해당 episode 유실 | 조사 중 (회피 후보 식별) |
