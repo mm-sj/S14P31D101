@@ -13,12 +13,18 @@ const STATUS_COLOR: Record<PostureMainStatus, string> = {
   warning:      '#fbbf24',
   turtle_neck:  '#f87171',
   posture_lean: '#fb923c',
+  invalid:      '#9ca3af',
+  yaw_invalid:  '#9ca3af',
+  distance_invalid: '#9ca3af',
 };
 const STATUS_LABEL: Record<PostureMainStatus, string> = {
   normal:       '정상',
   warning:      '주의',
   turtle_neck:  '거북목',
   posture_lean: '기울어짐',
+  invalid:      '측정 불가',
+  yaw_invalid:  '측정 불가',
+  distance_invalid: '측정 불가',
 };
 
 function fmtTime(ms: number) {
@@ -47,7 +53,7 @@ export function PostureChart() {
   const posture = usePerceptionStore((s) => s.posture);
 
   const currentStatus = posture.mainStatus;
-  const currentColor  = STATUS_COLOR[currentStatus];
+  const currentColor  = STATUS_COLOR[currentStatus] ?? STATUS_COLOR.invalid;
 
   // pitchDeg가 없는 포인트는 차트에서 제외
   const data = history.filter((p) => p.pitchDeg !== null);
@@ -61,7 +67,7 @@ export function PostureChart() {
           className="text-xs px-2 py-0.5 rounded-full"
           style={{ background: currentColor + '22', color: currentColor }}
         >
-          {STATUS_LABEL[currentStatus]}
+          {STATUS_LABEL[currentStatus] ?? STATUS_LABEL.invalid}
           {posture.pitchDeg !== null && ` · ${posture.pitchDeg.toFixed(1)}°`}
         </span>
       </div>

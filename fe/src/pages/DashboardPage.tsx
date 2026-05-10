@@ -19,16 +19,16 @@ import { usePosturePolling } from '@/hooks/usePosturePolling';
 import type { PosturePoint } from '@/types/robot';
 
 function generateMockPostureHistory(): PosturePoint[] {
-  const now    = Date.now();
+  const now = Date.now();
   const points: PosturePoint[] = [];
   for (let i = 59; i >= 0; i--) {
-    const t        = now - i * 3000; // 3초 간격, 약 3분치
+    const t = now - i * 3000; // 3초 간격, 약 3분치
     const progress = 1 - i / 59;    // 0→1 (뒤로 갈수록 피로도 증가)
-    const base     = -8 - progress * 18; // -8° → -26°
+    const base = -8 - progress * 18; // -8° → -26°
     const pitchDeg = base + (Math.random() - 0.5) * 4;
     const status: PosturePoint['status'] =
       pitchDeg < -22 ? 'turtle_neck' :
-      pitchDeg < -15 ? 'warning'     : 'normal';
+        pitchDeg < -15 ? 'warning' : 'normal';
     points.push({ t, pitchDeg, status });
   }
   return points;
@@ -37,15 +37,15 @@ function generateMockPostureHistory(): PosturePoint[] {
 // [DEV ONLY] bbox 테스트용 mock 주입 — Jetson 연결 후 제거
 // size3d.h 다양한 케이스 검증: 5cm / 10cm / 20cm / null(fallback 8cm)
 const MOCK_DETECTIONS = [
-  { objectId: 'obj_001', name: 'pen',      confidence: 0.95, position3d: { x: -0.18, y: 0.10, z: 0.50 }, isDisplaced: false, size3d: { h: 0.05 }, bbox: [20, 20, 80, 80] as [number, number, number, number] },
-  { objectId: 'obj_002', name: 'cup',      confidence: 0.92, position3d: { x: -0.06, y: 0.05, z: 0.45 }, isDisplaced: false, size3d: { h: 0.10 }, bbox: [100, 30, 180, 130] as [number, number, number, number] },
-  { objectId: 'obj_003', name: 'bottle',   confidence: 0.88, position3d: { x:  0.06, y: 0.00, z: 0.35 }, isDisplaced: true,  size3d: { h: 0.20 }, bbox: [200, 10, 280, 200] as [number, number, number, number] },
-  { objectId: 'obj_004', name: 'scissors', confidence: 0.78, position3d: { x:  0.18, y: -0.05, z: 0.55 }, isDisplaced: false, /* size3d 없음 → 8cm fallback */ bbox: [300, 80, 380, 160] as [number, number, number, number] },
+  { objectId: 'obj_001', name: 'pen', confidence: 0.95, position3d: { x: -0.18, y: 0.10, z: 0.50 }, isDisplaced: false, size3d: { h: 0.05 }, bbox: [20, 20, 80, 80] as [number, number, number, number] },
+  { objectId: 'obj_002', name: 'cup', confidence: 0.92, position3d: { x: -0.06, y: 0.05, z: 0.45 }, isDisplaced: false, size3d: { h: 0.10 }, bbox: [100, 30, 180, 130] as [number, number, number, number] },
+  { objectId: 'obj_003', name: 'bottle', confidence: 0.88, position3d: { x: 0.06, y: 0.00, z: 0.35 }, isDisplaced: true, size3d: { h: 0.20 }, bbox: [200, 10, 280, 200] as [number, number, number, number] },
+  { objectId: 'obj_004', name: 'scissors', confidence: 0.78, position3d: { x: 0.18, y: -0.05, z: 0.55 }, isDisplaced: false, /* size3d 없음 → 8cm fallback */ bbox: [300, 80, 380, 160] as [number, number, number, number] },
 ];
 
 export default function DashboardPage() {
-  const setDetections   = usePerceptionStore((s) => s.setDetections);
-  const mode            = useRobotStore((s) => s.mode);
+  const setDetections = usePerceptionStore((s) => s.setDetections);
+  const mode = useRobotStore((s) => s.mode);
   const bboxIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   usePosturePolling();
 

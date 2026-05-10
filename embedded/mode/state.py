@@ -10,8 +10,8 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 
-VALID_MODES = frozenset({"focus", "outing", "movie", "game"})
-DEFAULT_MODE = "focus"
+VALID_MODES = frozenset({"idle", "focus", "outing", "movie", "game"})
+DEFAULT_MODE = "idle"
 
 ModeListener = Callable[[str, str, str], None]
 

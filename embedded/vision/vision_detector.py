@@ -171,7 +171,7 @@ class YoloDetector:
             depth_frame: pyrealsense2 depth frame (있으면 3D 좌표 계산)
             depth_intrinsics: rs2 intrinsics (depth_frame과 함께 사용)
         """
-        results = self._model(color_image, conf=self._confidence, verbose=False)
+        results = self._model(color_image, conf=self._confidence, verbose=False, device=0)
         self._last_results = results
         detections: list[DetectedObject] = []
         matched_ids: set[str] = set()
@@ -237,7 +237,7 @@ class YoloDetector:
             return None
         results = self._last_results
         if results is None:
-            results = self._model(color_image, conf=self._confidence, verbose=False)
+            results = self._model(color_image, conf=self._confidence, verbose=False, device=0)
         if results and results[0].masks is not None:
             return [mask.cpu().numpy() for mask in results[0].masks.data]
         return None

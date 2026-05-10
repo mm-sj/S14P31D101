@@ -299,11 +299,74 @@ def get_mode():
 
 
 @router.post("/mode")
-def set_mode(body: ModeSwitch):
+async def set_mode(body: ModeSwitch, session: Session = Depends(get_session)):
+    """모드 전환 — 2호기 server.py 의 MODE_STEPS 시퀀스 (예: outing → buds_left ACT) 까지 트리거.
+
+    이전 코드는 _current_mode 캐시만 갱신했지만, 그러면 lerobot 정책이 안 돌아 시연 시
+    "외출 클릭 → 로봇 무동작" 결함. /command 라우트 (action=mode_switch) 와 같은 패턴으로
+    history DB 저장 + jetson_bridge.send_message + mock fallback + e_stop 차단 적용.
+
+    FE mode_change broadcast 는 여기서 직접 송출. 과거에는 jetson_bridge 가 2호기 server.py
+    의 status 회신을 받아서 처리한다고 가정했지만, server.py 의 run_mode_sequence 는
+    task_status 만 broadcast 하고 status 는 안 보내므로 회신이 영영 안 옴 →
+    LCD 터치/`/mode` 경로의 FE 가 침묵하던 결함. /command 라우트와 동일 패턴으로 직접 broadcast.
+    """
+    import logging
+    import os as _os
+    logger = logging.getLogger("app.api.robot")
     global _current_mode
+
+    # e_stop 상태에서 mode_switch 차단 (idle 전환만 허용 — 안전성)
+    if state_manager.get_state().get("e_stopped") and body.mode != "idle":
+        logger.warning(f"⚠️ [/mode] e_stop active — mode_switch '{body.mode}' blocked")
+        return {"code": 4002, "message": "e_stop active — mode switch blocked", "data": None}
+
+    task_id = f"mode_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"
+    logger.info(f"📬 [/mode] mode_switch 수신: {body.mode} (task_id={task_id})")
+
+    # 1. History DB 저장 (mode_switch 도 이력으로 추적)
+    new_history = History(
+        task_id=task_id,
+        action="mode_switch",
+        target=body.mode,
+        arm="auto",
+        status="pending",
+        timestamp=datetime.now(timezone.utc),
+    )
+    session.add(new_history)
+    session.commit()
+
+    # 2. 2호기 server.py 로 mode_switch 명령 송출 (run_mode_sequence 트리거)
+    success = await jetson_bridge.send_message({
+        "type": "command",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "data": {
+            "task_id": task_id,
+            "action": "mode_switch",
+            "target": body.mode,
+            "arm": "auto",
+            "params": {},
+        },
+    })
+
+    # 3. 실연결 실패 시 mock 모드 아니면 FE 롤백 유도 (4xx)
+    if not success:
+        mock_arm = (
+            _os.getenv("MOCK_LEFT_ARM", "false").lower() == "true"
+            or _os.getenv("MOCK_RIGHT_ARM", "false").lower() == "true"
+        )
+        if not mock_arm:
+            new_history.status = "failed"
+            new_history.error_message = "Failed to send mode_switch to Jetson"
+            session.commit()
+            logger.warning(f"❌ [/mode] Jetson 미연결 + mock 아님 — code:4001 반환")
+            return {"code": 4001, "message": "Jetson connection error", "data": None}
+        logger.info("⚠️ [/mode] Jetson 미연결이나 mock 모드라 캐시 갱신 후 진행")
+
     _current_mode = body.mode
-    return {
-        "code": 0,
-        "message": "ok",
-        "data": {"mode": _current_mode}
-    }
+    state_manager.update_state({"mode": body.mode})
+    await broadcast(json.dumps({
+        "type": "mode_change",
+        "data": {"mode": body.mode}
+    }))
+    return {"code": 0, "message": "ok", "data": {"mode": _current_mode}}

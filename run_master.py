@@ -30,7 +30,7 @@ def main():
     parser.add_argument("--backend-ip", default="127.0.0.1", help="백엔드 IP")
     
     # 🔌 1호기 장비 제어
-    parser.add_argument("--top-cam", choices=["on", "off"], default="on")
+    parser.add_argument("--top-cam", choices=["on", "off"], default="off")
     parser.add_argument("--front-cam", choices=["on", "off"], default="on")
     parser.add_argument("--touch-panel", choices=["on", "off"], default="on")
     parser.add_argument("--speaker-and-mic", choices=["on", "off"], default="on")
@@ -38,8 +38,8 @@ def main():
     # 🦾 2호기 장비 제어 (좌우 개별)
     parser.add_argument("--left-arm", choices=["on", "off"], default="on")
     parser.add_argument("--right-arm", choices=["on", "off"], default="on")
-    parser.add_argument("--left-wrist-cam", choices=["on", "off"], default="on")
-    parser.add_argument("--right-wrist-cam", choices=["on", "off"], default="on")
+    parser.add_argument("--left-arm-cam", choices=["on", "off"], default="on")
+    parser.add_argument("--right-arm-cam", choices=["on", "off"], default="on")
     
     parser.add_argument("--mock-all", action="store_true", help="전체 시뮬레이션 모드")
     
@@ -47,7 +47,13 @@ def main():
 
     if args.mock_all:
         args.top_cam = args.front_cam = args.touch_panel = args.speaker_and_mic = "off"
-        args.left_arm = args.right_arm = args.left_wrist_cam = args.right_wrist_cam = "off"
+        args.left_arm = args.right_arm = args.left_arm_cam = args.right_arm_cam = "off"
+
+    policy_daemon_enabled = os.getenv("POLICY_DAEMON", "off").lower() == "on"
+    if policy_daemon_enabled:
+        args.top_cam = "off"
+        args.left_arm_cam = "off"
+        args.right_arm_cam = "off"
 
     # 백엔드 시뮬레이터에 전달할 환경 변수
     common_env = {
@@ -58,8 +64,9 @@ def main():
         "MOCK_VOICE": "true" if args.speaker_and_mic == "off" else "false",
         "MOCK_LEFT_ARM": "true" if args.left_arm == "off" else "false",
         "MOCK_RIGHT_ARM": "true" if args.right_arm == "off" else "false",
-        "MOCK_LEFT_WRIST": "true" if args.left_wrist_cam == "off" else "false",
-        "MOCK_RIGHT_WRIST": "true" if args.right_wrist_cam == "off" else "false"
+        "MOCK_LEFT_ARM_CAM": "true" if args.left_arm_cam == "off" else "false",
+        "MOCK_RIGHT_ARM_CAM": "true" if args.right_arm_cam == "off" else "false",
+        "POLICY_DAEMON": "on" if policy_daemon_enabled else "off",
     }
 
     processes = []
@@ -72,7 +79,7 @@ def main():
                 if args.touch_panel == "off": voice_cmd += " --lcd-port none"
                 processes.append(run_process("Voice-System", voice_cmd, cwd="embedded", env=common_env))
             
-            if args.top_cam == "on" or args.front_cam == "on":
+            if args.front_cam == "on":
                 vi_cmd = f"python scripts/vision_to_server.py --be-url http://{args.backend_ip}:8000"
                 processes.append(run_process("Vision-System", vi_cmd, cwd="embedded", env=common_env))
 
@@ -82,10 +89,24 @@ def main():
             
             # 하나라도 실제 팔을 쓴다면 로봇 서버 가동
             if args.left_arm == "on" or args.right_arm == "on":
+                if common_env["POLICY_DAEMON"].lower() == "on":
+                    d_cmd = "python scripts/lerobot/runtime/policy_daemon.py"
+                    processes.append(run_process("Policy-Daemon", d_cmd, cwd="embedded", env=common_env))
+
                 r_cmd = "python network/server.py"
                 # TODO: server.py에서 개별 팔 비활성화 인자를 지원하면 여기서 전달
                 processes.append(run_process("Robot-Server", r_cmd, cwd="embedded", env=common_env))
-            
+
+            # Top 카메라 sender (D456 → BE MJPEG /api/vision/upload/top + YOLO)
+            if args.top_cam == "on":
+                t_cmd = f"python scripts/top_to_server.py --be-url http://{args.backend_ip}:8000"
+                processes.append(run_process("Top-Sender", t_cmd, cwd="embedded", env=common_env))
+
+            # 손목 카메라 sender (BE MJPEG /api/vision/upload/arm-{left,right})
+            if args.left_arm_cam == "on" or args.right_arm_cam == "on":
+                w_cmd = f"python scripts/wrist_to_server.py --be-url http://{args.backend_ip}:8000"
+                processes.append(run_process("Wrist-Sender", w_cmd, cwd="embedded", env=common_env))
+
             fe_env = {**common_env, "VITE_LOCAL": "true"}
             processes.append(run_process("Frontend", "npm run dev", cwd="fe", env=fe_env, use_uv=False))
 

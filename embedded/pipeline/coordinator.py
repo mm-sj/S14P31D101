@@ -116,6 +116,12 @@ class Coordinator:
             return
         logger.info(f"STT → {text!r}")
 
+        try:
+            from system_heartbeat import post_event
+            post_event(f'🎤 STT: "{text}"')
+        except Exception:
+            pass
+
         if self._ws_publisher is not None:
             self._ws_publisher.send_stt_command(text)
 
@@ -165,6 +171,12 @@ class Coordinator:
         TTS 재생 중이라도 RESPONDING 상태는 _speak finally에서 정리되므로 건드리지 않는다.
         """
         logger.warning(f"E-Stop 감지: keyword={keyword!r} score={score:.3f}")
+
+        try:
+            from system_heartbeat import post_event
+            post_event(f"🛑 E-Stop 감지 ({keyword}, score={score:.2f})", level="warn")
+        except Exception:
+            pass
 
         if self._ws_publisher is not None:
             self._ws_publisher.send_estop(reason=f"Voice E-Stop ({keyword}, score={score:.2f})")

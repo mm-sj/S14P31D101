@@ -60,7 +60,6 @@ class WSPublisher:
         self._queue: queue.Queue = queue.Queue(maxsize=QUEUE_MAXSIZE)
         self._thread: Optional[threading.Thread] = None
         self._running = False
-        self._subscribed = False
         self._perception_bus = perception_bus
         self._on_robot_moving: Optional[Callable[[], None]] = None
         self._on_task_status: Optional[Callable[[str, str], None]] = None
@@ -69,16 +68,11 @@ class WSPublisher:
         if self._running:
             return
         self._running = True
-        self._state.subscribe(self._on_mode_change)
-        self._subscribed = True
         self._thread = threading.Thread(target=self._run_loop, daemon=True, name="ws-publisher")
         self._thread.start()
 
     def stop(self) -> None:
         self._running = False
-        if self._subscribed:
-            self._state.unsubscribe(self._on_mode_change)
-            self._subscribed = False
         try:
             self._queue.put_nowait(None)  # sentinel
         except queue.Full:
@@ -86,18 +80,10 @@ class WSPublisher:
         if self._thread is not None:
             self._thread.join(timeout=5.0)
 
-    def _on_mode_change(self, old: str, new: str, source: str) -> None:
-        msg = {
-            "type": "status",
-            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-            "mode": new,
-            "previous_mode": old,
-            "source": source,
-        }
-        try:
-            self._queue.put_nowait(msg)
-        except queue.Full:
-            logger.warning("ws_publisher queue full, dropping message")
+    # NOTE: 과거 _on_mode_change 가 status 메시지를 server.py 로 보냈으나,
+    # server.py 의 분기에 status 핸들러가 없어 broadcast 안 됨 → BE jetson_bridge
+    # status 핸들러도 dead code 였음. 모드 변경 BE 진입점은 음성/FE/LCD 모두
+    # /api/robot/command(/mode) REST 로 통일됨. status WS 송출 제거.
 
     def set_on_robot_moving(self, callback: Callable[[], None]) -> None:
         """2호기 arm_state "moving" 감지 시 호출될 콜백 등록. LCD bridge용."""
@@ -113,11 +99,15 @@ class WSPublisher:
         self._on_task_status = callback
 
     def send_estop(self, reason: str = "Voice E-Stop") -> None:
-        """E-Stop 이벤트를 2호기로 즉시 발행. 음성 "멈춰" 키워드 핸들러에서 호출."""
+        """E-Stop 이벤트를 2호기로 즉시 발행. 음성 "멈춰" 키워드 핸들러에서 호출.
+
+        FE useJabisWebSocket 은 data.eStopped(camelCase) 로 게이팅하므로 source 에서 박아둠.
+        BE 의 snakeToCamel 변환은 어차피 통과시키지만, 모든 consumer 에게 self-describing payload 보장.
+        """
         msg = {
             "type": "e_stop",
             "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-            "data": {"reason": reason},
+            "data": {"eStopped": True, "reason": reason},
         }
         try:
             self._queue.put_nowait(msg)
@@ -125,10 +115,14 @@ class WSPublisher:
             logger.warning("ws_publisher queue full, dropping e_stop")
 
     def send_estop_resume(self) -> None:
-        """E-Stop 해제를 2호기로 발행. LCD 터치 Resume에서 호출."""
+        """E-Stop 해제를 2호기로 발행. LCD 터치 Resume에서 호출.
+
+        send_estop 과 대칭으로 data.eStopped=False 명시 — FE 가 같은 게이트 사용.
+        """
         msg = {
             "type": "e_stop_resume",
             "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "data": {"eStopped": False},
         }
         try:
             self._queue.put_nowait(msg)

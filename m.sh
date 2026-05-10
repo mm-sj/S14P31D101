@@ -7,12 +7,12 @@ SPEAKER_AND_MIC="off"
 
 L_ARM="off"
 R_ARM="off"
-L_WRIST="off"
-R_WRIST="off"
+L_ARM_CAM="off"
+R_ARM_CAM="off"
 # ---------------------------------------------------
 
 echo "💻 PC 통합 시뮬레이션 가동 (Individual Mock Mode)"
 uv run python run_master.py --node all \
     --top-cam $TOP_CAM --front-cam $FRONT_CAM --touch-panel $TOUCH_PANEL --speaker-and-mic $SPEAKER_AND_MIC \
     --left-arm $L_ARM --right-arm $R_ARM \
-    --left-wrist-cam $L_WRIST --right-wrist-cam $R_WRIST
+    --left-arm-cam $L_ARM_CAM --right-arm-cam $R_ARM_CAM

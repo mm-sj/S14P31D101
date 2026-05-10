@@ -2,10 +2,13 @@ import { usePerceptionStore } from '@/stores/usePerceptionStore';
 import type { PostureMainStatus } from '@/types/robot';
 
 const STATUS_CONFIG: Record<PostureMainStatus, { label: string; color: string; bg: string }> = {
-  normal:       { label: '정상',    color: 'text-emerald-400', bg: 'bg-emerald-400/10 border-emerald-400/20' },
-  warning:      { label: '주의',    color: 'text-amber-400',   bg: 'bg-amber-400/10 border-amber-400/20' },
-  turtle_neck:  { label: '거북목',  color: 'text-red-400',     bg: 'bg-red-400/10 border-red-400/20' },
-  posture_lean: { label: '기울어짐', color: 'text-orange-400', bg: 'bg-orange-400/10 border-orange-400/20' },
+  normal:           { label: '정상',    color: 'text-emerald-400', bg: 'bg-emerald-400/10 border-emerald-400/20' },
+  warning:          { label: '주의',    color: 'text-amber-400',   bg: 'bg-amber-400/10 border-amber-400/20' },
+  turtle_neck:      { label: '거북목',  color: 'text-red-400',     bg: 'bg-red-400/10 border-red-400/20' },
+  posture_lean:     { label: '기울어짐', color: 'text-orange-400', bg: 'bg-orange-400/10 border-orange-400/20' },
+  invalid:          { label: '측정 불가', color: 'text-gray-400',  bg: 'bg-gray-400/10 border-gray-400/20' },
+  yaw_invalid:      { label: '측정 불가', color: 'text-gray-400',  bg: 'bg-gray-400/10 border-gray-400/20' },
+  distance_invalid: { label: '측정 불가', color: 'text-gray-400',  bg: 'bg-gray-400/10 border-gray-400/20' },
 };
 
 function Metric({ label, value, unit, warn }: {
@@ -23,7 +26,7 @@ function Metric({ label, value, unit, warn }: {
 
 export function PosturePanel() {
   const posture = usePerceptionStore((s) => s.posture);
-  const cfg     = STATUS_CONFIG[posture.mainStatus];
+  const cfg     = STATUS_CONFIG[posture.mainStatus] ?? STATUS_CONFIG['invalid'];
 
   return (
     <div className="w-full h-full flex flex-col p-4 gap-3 min-h-0">
