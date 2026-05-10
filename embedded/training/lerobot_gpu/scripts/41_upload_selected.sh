@@ -108,16 +108,34 @@ fi
 PRIVATE_FLAG=()
 [[ "${POLICY_PRIVATE:-true}" == "true" ]] && PRIVATE_FLAG=(--private)
 
-CONFIG_DIR="$ROOT_DIR/../config/lerobot"
+CONFIG_DIR="$ROOT_DIR/../../config/lerobot"
 [[ -d "$CONFIG_DIR" ]] || die "config dir not found: $CONFIG_DIR" 1
 
-# === eval template 찾기 (같은 시리즈의 ep20 또는 첫 번째 eval) ===
-REPO_BASE=$(echo "$POLICY_REPO_ID" | sed -E 's/_ep[0-9]+_/_/' | sed 's|.*/||')
-TEMPLATE=$(ls "$CONFIG_DIR"/eval_*"$REPO_BASE"*.env 2>/dev/null | head -1)
+# === eval template 찾기 (같은 시리즈의 ep* 매칭, 없으면 첫 번째 eval) ===
+# REPO_BASE_GLOB: POLICY_REPO_ID에서 _ep<N>_을 _ep*_로 치환하면 같은 시리즈의 어느
+# epoch 템플릿이든 매치됨 (예: card_left_o1_act_b64_ep*_cs80_as40_lr5e5).
+REPO_BASE_GLOB=$(echo "$POLICY_REPO_ID" | sed -E 's/_ep[0-9]+_/_ep*_/' | sed 's|.*/||')
+
+shopt -s nullglob
+_candidates=("$CONFIG_DIR"/eval_${REPO_BASE_GLOB}.env)
+TEMPLATE="${_candidates[0]:-}"
 if [[ -z "$TEMPLATE" ]]; then
-  TEMPLATE=$(ls "$CONFIG_DIR"/eval_*.env 2>/dev/null | grep -v "^${CONFIG_DIR}/eval_buds_left.env$" | head -1)
+  _all=("$CONFIG_DIR"/eval_*.env)
+  for f in "${_all[@]}"; do
+    [[ "$(basename "$f")" == "eval_buds_left.env" ]] && continue
+    TEMPLATE="$f"
+    break
+  done
 fi
+shopt -u nullglob
 [[ -n "$TEMPLATE" && -f "$TEMPLATE" ]] || err "[warn] eval template 못 찾음 → eval.env 생성 스킵"
+
+# 템플릿을 메모리에 보관 — 루프에서 같은 파일을 덮어쓸 수 있어서 매번 디스크에서
+# 읽으면 두 번째 epoch부터 빈 파일을 읽게 됨 (chicken-and-egg).
+TEMPLATE_CONTENT=""
+if [[ -n "$TEMPLATE" && -f "$TEMPLATE" ]]; then
+  TEMPLATE_CONTENT=$(cat "$TEMPLATE")
+fi
 
 UPLOADED=()
 EVAL_CREATED=()
@@ -137,15 +155,16 @@ for ep in "${EPOCHS[@]}"; do
     --commit-message "$TRAIN_JOB_NAME ${ep}ep (step $step)"
   UPLOADED+=("$REPO")
 
-  # eval.env 생성
-  if [[ -n "$TEMPLATE" && -f "$TEMPLATE" ]]; then
+  # eval.env 생성 — 메모리에 담긴 TEMPLATE_CONTENT를 awk에 stdin으로 흘려보내야
+  # ep20 같은 같은-경로 덮어쓰기에 안전함.
+  if [[ -n "$TEMPLATE_CONTENT" ]]; then
     EVAL_FILE="$CONFIG_DIR/eval_${REPO_LOCAL}.env"
     awk -v repo="$REPO" -v eval_prefix="ssafy-d101/eval_${REPO_LOCAL}" -v ep="$ep" -v step="$step" '
       /^POLICY_REPO_ID=/ { print "POLICY_REPO_ID=" repo; next }
       /^EVAL_DATASET_PREFIX=/ { print "EVAL_DATASET_PREFIX=" eval_prefix; next }
-      /^# .*policy inference/ { print "# " repo " (ep" ep "/step" step ") policy inference 설정."; next }
+      !header_done && /^# .*policy inference 설정\./ { print "# " repo " (ep" ep "/step" step ") policy inference 설정."; header_done=1; next }
       { print }
-    ' "$TEMPLATE" > "$EVAL_FILE"
+    ' <<< "$TEMPLATE_CONTENT" > "$EVAL_FILE"
     echo "  ✅ eval env: $EVAL_FILE"
     EVAL_CREATED+=("$EVAL_FILE")
   fi
@@ -170,7 +189,7 @@ $(printf '  - %s\n' "${EVAL_CREATED[@]}")
 다음 단계 (gpu-commit 흐름):
   cd $(realpath --relative-to="$PWD" "$ROOT_DIR/..") && \\
     git add config/lerobot/ && \\
-    git commit -m "[S14P31D101-333] eval: ${REPO_BASE} 선택 epoch (${EPOCHS[*]}) eval 프로파일 추가" && \\
+    git commit -m "[S14P31D101-333] eval: $(echo "$POLICY_REPO_ID" | sed -E 's/_ep[0-9]+_/_/' | sed 's|.*/||') 선택 epoch (${EPOCHS[*]}) eval 프로파일 추가" && \\
     git push origin S14P31D101-333-chore-lerobot_gpu-001-em
 DONE
 fi

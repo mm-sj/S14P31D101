@@ -23,6 +23,39 @@ def _env_flag(name: str, default: bool) -> bool:
     return raw.strip().lower() not in {"0", "false", "no", "n", "off", ""}
 
 
+def apply_calibration_auto_accept_patch() -> None:
+    """Auto-accept calibration mismatch prompt for headless launch.
+
+    LeRobot's SOFollower.calibrate() calls input() when cal file exists
+    but motor EEPROM mismatches it. server.py spawns this script as a
+    subprocess without a TTY, so input() blocks forever. This patch
+    short-circuits the prompt: cal file exists → write it to motor EEPROM
+    and return. Equivalent to the user pressing ENTER on the prompt.
+
+    cal 파일이 아예 없는 경우는 원본 동작(새 calibration 측정) 그대로
+    유지하므로, 단독 CLI 에서 직접 새 cal 측정하는 경로엔 영향 없음.
+
+    Controlled by SO101_AUTO_ACCEPT_CAL (default: true).
+    """
+    if not _env_flag("SO101_AUTO_ACCEPT_CAL", True):
+        return
+
+    original_calibrate = SOFollower.calibrate
+
+    def patched_calibrate(self):
+        if self.calibration:
+            print(
+                f"[auto-accept-cal] Skipping mismatch prompt for id={self.id}, "
+                "writing calibration file to motors",
+                flush=True,
+            )
+            self.bus.write_calibration(self.calibration)
+            return
+        return original_calibrate(self)
+
+    SOFollower.calibrate = patched_calibrate
+
+
 def apply_keep_torque_on_disconnect_patch() -> None:
     """Prevent torque from being disabled when the robot disconnects.
 
@@ -521,10 +554,85 @@ def _action_log(
         )
 
 
+# LeRobot camera key (config name) → BE camera_id 매핑
+# ACT 가 카메라 점유한 동안 lerobot 이 읽은 frame 을 BE 로 미러 → FE 영상 끊김 방지.
+# front (D456) 는 commit 00c49f5 에서 1호기→2호기 이전 후 추가됨.
+LEROBOT_TO_BE_CAMERA_ID = {
+    "front": "top",
+    "wrist_left": "arm-left",
+    "wrist_right": "arm-right",
+}
+
+
+def apply_frame_upload_patch() -> None:
+    """LeRobot ACT policy 실행 중에도 wrist 카메라 frame 을 BE 로 업로드.
+
+    SOFollower.get_observation() 반환 dict 에 들어있는 wrist_left / wrist_right
+    frame 을 vision/be_uploader 의 drop-latest 큐로 enqueue. lerobot 내부 로직
+    무영향, BE 다운/지연 시에도 capture/추론 무영향.
+
+    Controlled by LEROBOT_FRAME_UPLOAD (default: true).
+    BE_URL 또는 BACKEND_HOST 필요 (없으면 patch 스킵).
+    """
+    if not _env_flag("LEROBOT_FRAME_UPLOAD", True):
+        return
+
+    be_url = os.environ.get("BE_URL", "").strip().rstrip("/")
+    if not be_url:
+        host = os.environ.get("BACKEND_HOST", "").strip()
+        if host:
+            be_url = f"http://{host}:8000"
+    if not be_url:
+        print("[frame_upload] BE_URL/BACKEND_HOST 미설정 — frame upload patch 스킵", flush=True)
+        return
+
+    # vision/be_uploader 가 embedded/ 트리에 있으므로 sys.path 보강
+    import sys
+    from pathlib import Path
+    embedded_root = Path(__file__).resolve().parents[3]  # runtime → lerobot → scripts → embedded
+    if str(embedded_root) not in sys.path:
+        sys.path.insert(0, str(embedded_root))
+
+    try:
+        from vision.be_uploader import enqueue_frame, start_upload_worker
+    except Exception as exc:  # noqa: BLE001
+        print(f"[frame_upload] vision.be_uploader import 실패: {exc}", flush=True)
+        return
+
+    upload_q = start_upload_worker(be_url)
+    if upload_q is None:
+        return
+
+    import time as _time
+
+    original_get_observation = SOFollower.get_observation
+    last_upload: dict[str, float] = {}
+    upload_interval_s = 0.2  # 5fps — JPEG 인코딩이 매 obs(30Hz) 호출되면 CPU 낭비
+
+    def patched_get_observation(self):
+        obs = original_get_observation(self)
+        if isinstance(obs, dict):
+            now = _time.monotonic()
+            for lerobot_key, be_key in LEROBOT_TO_BE_CAMERA_ID.items():
+                frame = obs.get(lerobot_key)
+                if frame is None:
+                    continue
+                if now - last_upload.get(be_key, 0.0) < upload_interval_s:
+                    continue
+                enqueue_frame(upload_q, be_key, frame)
+                last_upload[be_key] = now
+        return obs
+
+    SOFollower.get_observation = patched_get_observation
+    print(f"[frame_upload] SOFollower.get_observation patched (be_url={be_url})", flush=True)
+
+
 if __name__ == "__main__":
+    apply_calibration_auto_accept_patch()
     apply_keep_torque_on_disconnect_patch()
     apply_goal_sync_on_enable_torque_patch()
     apply_gripper_safety_patch()
     apply_act_queue_fastpath_patch()
     apply_record_timing_patch()
+    apply_frame_upload_patch()
     lerobot_record.main()

@@ -200,14 +200,35 @@ export function useJabisWebSocket() {
             break;
           }
 
-          // 태스크 상태 변경 → 완료/실패 시 알림 자동 제거
+          // 태스크 상태 변경 → status 별로 분기 (executing 은 진행중 표시만,
+          // complete/failed 일 때만 pendingAction 제거)
           case 'task_status': {
-            const d = msg.data as { taskId: string; result?: string };
-            removePendingAction(d.taskId);
-            addLog({
-              level: 'info',
-              message: `[작업 완료] ${d.taskId}${d.result ? ` — ${d.result}` : ''}`,
-            });
+            const d = msg.data as {
+              taskId: string;
+              status?: 'executing' | 'complete' | 'failed';
+              target?: string;
+              result?: string;
+            };
+            const detail = d.target ?? d.result;
+
+            if (d.status === 'executing') {
+              addLog({
+                level: 'info',
+                message: `[진행중] ${d.taskId}${detail ? ` — ${detail}` : ''}`,
+              });
+            } else if (d.status === 'failed') {
+              removePendingAction(d.taskId);
+              addLog({
+                level: 'warn',
+                message: `[작업 실패] ${d.taskId}${detail ? ` — ${detail}` : ''}`,
+              });
+            } else {
+              removePendingAction(d.taskId);
+              addLog({
+                level: 'info',
+                message: `[작업 완료] ${d.taskId}${detail ? ` — ${detail}` : ''}`,
+              });
+            }
             break;
           }
 

@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import logging
+import os
+
 import numpy as np
 import cv2
 
 from vision.vision_detector import YoloDetector, DetectedObject
+
+logger = logging.getLogger("RealsenseCamera")
 
 
 class RealsenseCamera:
@@ -29,6 +34,11 @@ class RealsenseCamera:
 
         self._pipeline = rs.pipeline()
         self._config = rs.config()
+        # 같은 USB 버스에 D405 가 함께 붙어있으면 시리얼 미지정 시 D456 대신
+        # D405 가 잡혀 'Device or resource busy' 가 나므로 명시 매핑.
+        serial = os.getenv("D456_SERIAL", "248622302354")
+        if serial:
+            self._config.enable_device(serial)
         self._config.enable_stream(rs.stream.color, width, height, rs.format.bgr8, fps)
         self._config.enable_stream(rs.stream.depth, width, height, rs.format.z16, fps)
 
@@ -37,6 +47,15 @@ class RealsenseCamera:
 
         self._profile = None
         self._depth_intrinsics = None
+
+        # USB EPIPE / control stall 등으로 wait_for_frames 가 None 만 반환하면
+        # top_to_server 가 read() None 시 continue 만 해서 영영 None 만 받게 되는 결함.
+        # 일정 횟수 연속 None 이면 pipeline 재초기화로 자동 복구. D405Camera 와 동일 패턴.
+        self._consecutive_nones = 0
+        self._reinit_after_n_nones = 30
+        self._reinit_cooldown_s = 5.0
+        self._reinit_backoff_s = 0.7
+        self._last_reinit_at = 0.0
 
     def start(self) -> None:
         self._profile = self._pipeline.start(self._config)
@@ -48,15 +67,47 @@ class RealsenseCamera:
             self._pipeline.stop()
         except Exception:
             pass
+        finally:
+            self._profile = None
+
+    def _try_reinit(self) -> bool:
+        """USB EPIPE 등 누적된 stall 후 pipeline 재초기화. cooldown 가드."""
+        import time as _time
+        now = _time.monotonic()
+        if now - self._last_reinit_at < self._reinit_cooldown_s:
+            return False
+        self._last_reinit_at = now
+
+        try:
+            self.stop()
+        except Exception:
+            pass
+        _time.sleep(self._reinit_backoff_s)
+
+        try:
+            self.start()
+            logger.warning("D456 pipeline 자동 재초기화 성공 (연속 None %d 회 후)", self._consecutive_nones)
+            self._consecutive_nones = 0
+            return True
+        except Exception as e:
+            logger.warning("D456 pipeline 재초기화 실패: %s (cooldown 후 재시도)", e)
+            return False
 
     def read(self, timeout_ms: int = 3000) -> tuple[np.ndarray, np.ndarray, object] | None:
         """프레임 한 쌍을 읽어 (color_image, depth_colormap, depth_frame) 반환.
 
-        프레임 드랍 또는 타임아웃 시 None 반환.
+        프레임 드랍 또는 타임아웃 시 None 반환. N회 연속 None 누적 시 자동 재초기화.
         """
+        if self._profile is None:
+            if not self._try_reinit():
+                return None
+
         try:
             frames = self._pipeline.wait_for_frames(timeout_ms=timeout_ms)
         except Exception:
+            self._consecutive_nones += 1
+            if self._consecutive_nones >= self._reinit_after_n_nones:
+                self._try_reinit()
             return None
         aligned = self._align.process(frames)
 
@@ -64,7 +115,13 @@ class RealsenseCamera:
         depth_frame = aligned.get_depth_frame()
 
         if not color_frame or not depth_frame:
+            self._consecutive_nones += 1
+            if self._consecutive_nones >= self._reinit_after_n_nones:
+                self._try_reinit()
             return None
+
+        # 정상 프레임 — 카운터 초기화
+        self._consecutive_nones = 0
 
         color_image = np.asanyarray(color_frame.get_data())
         depth_colormap = np.asanyarray(self._colorizer.colorize(depth_frame).get_data())

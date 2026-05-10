@@ -37,6 +37,9 @@ _ws_connection = None
 # 최신 YOLO 인식 결과를 저장할 메모리 버퍼
 LATEST_PERCEPTION = {}
 
+# joint_state 첫 도달 시 1회만 알림 (재접속 시 reset)
+_seen_first_joint = False
+
 
 def set_broadcast(fn):
     """ws.py가 시작될 때 broadcast 함수를 여기에 등록"""
@@ -75,27 +78,61 @@ async def send_message(message: dict):
         return False
 
 
+async def _heartbeat_sender(ws, interval_s: float = 5.0):
+    """server.py 의 watchdog (10초 timeout) 회피용 heartbeat 송신.
+
+    BE 가 5초마다 {"type":"heartbeat"} 보냄 → server.py 가 manager.update_heartbeat
+    호출 → last_heartbeats 갱신 → watchdog 이 .estop 자동 생성 안 함.
+    connection 끊기면 task 자동 종료.
+    """
+    import datetime as _dt
+    while True:
+        await asyncio.sleep(interval_s)
+        try:
+            await ws.send(json.dumps({
+                "type": "heartbeat",
+                "timestamp": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+            }))
+        except Exception:
+            return  # connection closed — task 종료
+
+
 async def run_bridge():
     """
     2호기 WS 서버에 접속하여 메시지를 수신하고 FE로 릴레이.
     연결이 끊기면 5초 후 자동 재접속.
     """
-    global _ws_connection, LATEST_PERCEPTION
-    
+    global _ws_connection, LATEST_PERCEPTION, _seen_first_joint
+
     url = settings.jetson_ws_url
     while True:
+        hb_task = None
         try:
             logger.info(f"[bridge] 2호기 연결 시도: {url}")
             async with websockets.connect(url) as ws:
                 logger.info("[bridge] 2호기 연결 성공 ✅")
                 _ws_connection = ws
                 state_manager.update_state({"connection": "connected", "real_connection": True})
+                await broadcast_to_fe({
+                    "type": "log",
+                    "data": {"level": "info", "message": "🔌 2호기 perception bridge 연결됨"}
+                })
+                # heartbeat 송신 task 시작 (server.py watchdog 회피)
+                hb_task = asyncio.create_task(_heartbeat_sender(ws))
                 async for raw in ws:
                     try:
                         msg = json.loads(raw)
                         msg_type = msg.get("type", "unknown")
                         logger.debug(f"[bridge] 수신: {msg_type}")
-                        
+
+                        # joint_state 첫 도달 시 1회만 알림
+                        if msg_type == "joint_state" and not _seen_first_joint:
+                            _seen_first_joint = True
+                            await broadcast_to_fe({
+                                "type": "log",
+                                "data": {"level": "info", "message": "🦾 로봇팔 관절 상태 수신 시작"}
+                            })
+
                         # perception 타입이면 최신 상태 메모리에 저장
                         if msg_type == "perception":
                             LATEST_PERCEPTION = msg
@@ -130,11 +167,24 @@ async def run_bridge():
 
         except ConnectionClosed:
             logger.warning("[bridge] 2호기 연결 종료, 재접속 대기...")
+            if hb_task is not None:
+                hb_task.cancel()
             _ws_connection = None
+            _seen_first_joint = False
             state_manager.update_state({"connection": "disconnected", "real_connection": False})
+            try:
+                await broadcast_to_fe({
+                    "type": "log",
+                    "data": {"level": "warn", "message": "⚠️ 2호기 perception bridge 끊김 (재접속 대기)"}
+                })
+            except Exception:
+                pass
         except Exception as e:
             logger.warning(f"[bridge] 연결 실패: {e}, 5초 후 재시도")
+            if hb_task is not None:
+                hb_task.cancel()
             _ws_connection = None
+            _seen_first_joint = False
             state_manager.update_state({"connection": "disconnected", "real_connection": False})
 
         await asyncio.sleep(5)  # 재접속 대기

@@ -3,7 +3,6 @@ import logging
 import time
 import asyncio
 import os
-import subprocess
 from pathlib import Path
 from typing import List, Optional
 from contextlib import asynccontextmanager
@@ -12,7 +11,7 @@ from pydantic import BaseModel
 
 from gpu.arbiter import GpuArbiter
 from gpu.monitor import GpuMonitor
-from gpu.policy_runner import run_policy
+from gpu.policy_runner import policy_preload_status, run_policy
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -20,6 +19,7 @@ logger = logging.getLogger("Jabis2_Server")
 
 # embedded/ 루트 경로 (network/server.py 기준 두 단계 위)
 EMBEDDED_ROOT = Path(__file__).parent.parent
+POLICY_DAEMON_SOCKET = Path("/tmp/policy_daemon.sock")
 
 # =============================================================
 # 🦾 모드별 순차 Policy 정의
@@ -64,8 +64,48 @@ MODE_STEPS: dict[str, list[tuple[str, str]]] = {
 
 
 async def _run_policy_step(profile: str, step_name: str, task_id: str) -> bool:
-    """32_run_policy.sh <profile> 을 비동기로 실행하고 성공 여부를 반환."""
+    """policy daemon 으로 정책 1 step 실행. POLICY_DAEMON=on(기본) 일 때 bash fallback 없음.
+
+    데몬 모드에서 bash fallback은 orphan 프로세스를 만들어 Ctrl+C 후에도 로봇이
+    계속 움직이는 사고를 일으켰음. 데몬이 죽었으면 그냥 실패 반환 — 운영자가 데몬을
+    살린 뒤 다시 시도해야 함. 명시적 POLICY_DAEMON=off 일 때만 legacy bash 경로 사용.
+    """
     logger.info(f"🦾 [{step_name}] profile={profile} 시작")
+
+    daemon_enabled = os.environ.get("POLICY_DAEMON", "on").strip().lower() not in {"0", "false", "no", "n", "off"}
+
+    if daemon_enabled:
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_unix_connection(str(POLICY_DAEMON_SOCKET)),
+                timeout=1.0,
+            )
+            request = {
+                "action": "run",
+                "policy_name": profile,
+                "step_name": step_name,
+                "task_id": task_id,
+            }
+            writer.write(json.dumps(request, ensure_ascii=False).encode() + b"\n")
+            await writer.drain()
+            raw = await asyncio.wait_for(reader.readline(), timeout=360.0)
+            writer.close()
+            await writer.wait_closed()
+
+            response = json.loads(raw.decode())
+            status = response.get("status")
+            if status == "done":
+                logger.info(f"✅ [{step_name}] daemon 완료")
+                return True
+            if status == "estop":
+                logger.error(f"🛑 [{step_name}] daemon E-STOP 감지")
+                return False
+            logger.error("❌ [%s] daemon 응답 실패: %s (bash fallback 비활성화)", step_name, response)
+            return False
+        except (FileNotFoundError, ConnectionRefusedError, TimeoutError, asyncio.TimeoutError, OSError, json.JSONDecodeError) as exc:
+            logger.error("❌ [%s] daemon 사용 불가: %s (bash fallback 비활성화 — POLICY_DAEMON=off 로 강제 우회 가능)", step_name, exc)
+            return False
+
     try:
         proc = await asyncio.create_subprocess_exec(
             "bash",
@@ -202,6 +242,14 @@ async def lifespan(app: FastAPI):
     logger.info("Starting GPU monitor (136)...")
     gpu_monitor = GpuMonitor(gpu_arbiter)
     await gpu_monitor.start()
+
+    preload = policy_preload_status()
+    if not preload["feasible"]:
+        # TODO(policy-preload): keep this disabled until gpu.policy_runner is an
+        # in-process persistent ACT runtime. Starting 32_run_policy.sh here would
+        # block startup, seize camera/motor devices, and still not warm the first
+        # outing request because each request launches a new process.
+        logger.info("Policy preload disabled: %s", preload["reason"])
 
     yield
 

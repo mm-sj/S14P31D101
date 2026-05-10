@@ -2,6 +2,12 @@
 
 docs/04_모방학습_팔제어.md 4절 POLICY_MAP 구현체.
 server.py command 핸들러에서 호출한다.
+
+TODO(policy-preload): this module is still a subprocess launcher around
+32_run_policy.sh/record_with_safety.py. It has no in-process ACT runtime,
+camera handles, or robot session to keep warm between requests. A real
+preload needs a persistent LeRobot eval runtime that owns model, cameras,
+robot.connect(), pause/resume, and E-STOP cleanup in one process.
 """
 from __future__ import annotations
 
@@ -27,6 +33,17 @@ POLICY_MAP: dict[tuple[str, Optional[str]], tuple[str, str]] = {
 }
 
 EVAL_ENV_DIR = ROOT_DIR / "config" / "lerobot"
+
+
+def policy_preload_status() -> dict[str, str | bool]:
+    """Return whether server startup can warm ACT/cameras with today's runner."""
+    return {
+        "feasible": False,
+        "reason": (
+            "gpu.policy_runner currently shells out to 32_run_policy.sh per request; "
+            "there is no persistent ACT/camera/robot runtime to preload safely."
+        ),
+    }
 
 
 def resolve_policy(action: str, target: Optional[str]) -> tuple[str, str] | None:
