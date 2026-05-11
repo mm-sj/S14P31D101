@@ -162,8 +162,7 @@ export function useJabisWebSocket() {
             break;
           }
 
-          // 졸음 감지 결과
-          // ⚠ 백엔드는 현재 이 메시지를 브로드캐스트하지 않음 (Jetson 직송 예정)
+          // 졸음 감지 결과 — Jetson → BE → WS 브로드캐스트 경로 확인 필요
           case 'drowsiness': {
             const d = msg.data as DrowsinessState | null;
             if (d && typeof d.isDrowsy === 'boolean') setDrowsiness(d);
