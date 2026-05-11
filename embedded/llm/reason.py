@@ -26,7 +26,8 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any, Iterable, Optional
+import re
+from typing import Any, Callable, Iterable, Optional
 
 import httpx
 
@@ -52,6 +53,26 @@ def _coerce_keep_alive(v: Any) -> Any:
     if isinstance(v, str) and v.lstrip("-").isdigit():
         return int(v)
     return v
+
+
+# S14P31D101-317: streaming 응답에서 tts_text 필드가 완성되는 즉시 TTS 조기 시작용.
+# 닫는 따옴표 도달 = JSON escape 고려 정규식 매칭 성공.
+_TTS_TEXT_RE = re.compile(r'"tts_text"\s*:\s*"((?:\\.|[^"\\])*)"')
+
+
+def try_extract_tts_text(content: str) -> Optional[str]:
+    """누적 streaming content 에서 tts_text 값이 완성됐으면 unescape 해서 반환.
+
+    완성되지 않았거나 (닫는 따옴표 미도달) JSON 디코드 실패 시 None.
+    bench_interactive 의 _try_extract_tts_text 와 동일 동작 (S14P31D101-317).
+    """
+    m = _TTS_TEXT_RE.search(content)
+    if not m:
+        return None
+    try:
+        return json.loads(f'"{m.group(1)}"')
+    except json.JSONDecodeError:
+        return None
 
 # S14P31D101-319/323: STT 환각 패턴. 314 Phase 2A/2B + 324 Phase 5 outlier 관찰.
 # 정확 일치 매칭만 사용 (부분 일치는 정상 명령 false positive 위험. e.g. "고맙다는 말 전해줘")
@@ -83,6 +104,7 @@ __all__ = [
     "HALLUCINATION_PATTERNS",
     "HALLUCINATION_FALLBACK_RESPONSE",
     "is_hallucination",
+    "try_extract_tts_text",
     "VALID_ACTIONS",
     "VALID_ARMS",
     "VALID_MODE_DESTINATIONS",
@@ -124,6 +146,7 @@ class OllamaReasoner:
         known_objects: Optional[Iterable[str]] = None,
         max_retries: int = 1,
         think: bool = False,
+        on_tts_text: Optional[Callable[[str], None]] = None,
     ) -> dict[str, Any]:
         """command + context → action dict. command_text=None이면 자율 트리거.
 
@@ -154,6 +177,17 @@ class OllamaReasoner:
 
         command = {"source": "stt", "text": command_text} if command_text else None
         user_payload = json.dumps({"context": context, "command": command}, ensure_ascii=False)
+
+        # S14P31D101-317: on_tts_text 콜백 있으면 스트리밍 분기 (TTS 조기 시작용).
+        # length_retry 와의 충돌 회피를 위해 처음부터 num_predict=200 으로 시작
+        # → done_reason="length" + np<200 조건 자체가 발생하지 않음 → 잘린 tts_text 재생 위험 제거.
+        if on_tts_text is not None:
+            return self._reason_streaming(
+                user_payload=user_payload,
+                known_objects=known_objects,
+                think=think,
+                on_tts_text=on_tts_text,
+            )
 
         payload = {
             "model": self._model,
@@ -201,6 +235,78 @@ class OllamaReasoner:
 
         print(f"[llm.reason] 재요청 소진, FALLBACK 반환")
         return last_obj
+
+    def _reason_streaming(
+        self,
+        user_payload: str,
+        known_objects: Optional[Iterable[str]],
+        think: bool,
+        on_tts_text: Callable[[str], None],
+    ) -> dict[str, Any]:
+        """스트리밍 응답 + tts_text 완성 즉시 콜백 1회 호출 (S14P31D101-317).
+
+        설계 메모:
+        - num_predict=200 고정 → length_retry 트리거 조건 회피.
+          (기존 reason() 의 length_retry 는 np<200 일 때만 발동)
+        - 콜백은 최대 1회만 호출. 호출자(Coordinator)는 이 시점 이후 자체 _speak()
+          호출을 스킵하여 이중 재생을 피해야 한다.
+        - 콜백 예외는 무시 (TTS 시작 실패가 LLM 흐름을 막지 않도록).
+        - 스트림이 tts_text 완성 전에 끊기면 콜백 미발화 → 호출자는 평소처럼
+          전체 응답으로 _speak() 진행 (안전한 fallback).
+        """
+        payload = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": self._system_prompt},
+                {"role": "user", "content": user_payload},
+            ],
+            "stream": True,
+            "format": "json",
+            "options": {
+                "temperature": 0.1,
+                "num_predict": 200,
+                "num_ctx": int(os.getenv("LLM_NUM_CTX", "8192")),
+            },
+            "keep_alive": _coerce_keep_alive(os.getenv("LLM_KEEP_ALIVE", "-1")),
+            "think": think,
+        }
+
+        content = ""
+        fired = False
+        try:
+            with httpx.Client(timeout=self._timeout) as client:
+                with client.stream("POST", self._url, json=payload) as resp:
+                    resp.raise_for_status()
+                    for line in resp.iter_lines():
+                        if not line:
+                            continue
+                        try:
+                            chunk = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        delta = chunk.get("message", {}).get("content", "")
+                        if delta:
+                            content += delta
+                            if not fired:
+                                extracted = try_extract_tts_text(content)
+                                if extracted:
+                                    fired = True
+                                    try:
+                                        on_tts_text(extracted)
+                                    except Exception as e:
+                                        logger.warning(f"[stream-tts] 콜백 예외: {e}")
+                        if chunk.get("done"):
+                            break
+        except Exception as e:
+            print(f"[llm.reason] 스트리밍 호출 실패: {e}")
+            return dict(FALLBACK_RESPONSE)
+
+        obj, is_valid = validate_response_with_status(content, known_objects=known_objects)
+        if is_valid:
+            return obj
+        print(f"[llm.reason] 스트리밍 스키마 검증 실패 | raw={content!r}")
+        return obj
+
     def reason_with_hint(
         self,
         command_text: Optional[str],
