@@ -1,9 +1,9 @@
 """Jabis 1호기 음성 파이프라인 진입점.
 
 부품 조립:
-    MultiWakeWordDetector(jarvis + stop)
+    MultiWakeWordDetector(jarvis tflite)
         + WhisperSTT(faster-whisper small CPU int8)
-        + OllamaReasoner(prompt_v3 → 2호기 11434)
+        + OllamaReasoner(prompt_v4 → 2호기 11434)
         + ModeRouter(reasoner)
         + WSPublisher(2호기 9000/ws)
         + SerialBridge(ESP32 LCD)
@@ -25,9 +25,10 @@ import os
 import signal
 import subprocess
 import sys
+from typing import Optional
 
 from lcd.serial_bridge import SerialBridge
-from llm.prompt_v3 import SYSTEM_PROMPT_V3
+from llm.prompt_v4 import SYSTEM_PROMPT_V4
 from system_heartbeat import start_heartbeat_thread
 from llm.reason import DEFAULT_HOST, DEFAULT_MODEL, DEFAULT_PORT, OllamaReasoner
 from mode.router import ModeRouter
@@ -39,24 +40,41 @@ from preflight import warm_start
 from voice.detector import MultiWakeWordDetector
 from voice.stt_whisper import WhisperSTT, load_hotwords_from_env
 
-# 웨이크워드: openWakeWord 내장 hey_jarvis (tflite, 영어, 고정밀)
-# jarvis_ko.onnx 대비 인식 속도·정확도 대폭 개선 (Jarvis 프로젝트 실측 확인)
+# 웨이크워드: openWakeWord 내장 hey_jarvis (tflite 원본, 영어, 고정밀)
+# Jarvis 레퍼런스 프로젝트와 동일 설정 — ONNX 변환본 대비 score 0.5~0.9 안정적 트리거.
+# stop_ko.onnx는 한 detector에서 tflite/onnx 혼합 불가로 일시 제거 (별도 백로그):
+#   - stop_ko를 tflite로 재학습/변환, 또는
+#   - jarvis(tflite) + stop_ko(onnx) 두 detector 병렬 운영
+# 그동안 E-Stop은 LCD 터치 경로(on_estop)로 유지.
 KEYWORD_MODELS = {
     "jarvis": "hey_jarvis",   # 내장 tflite 모델 (확장자 없음 = 내장)
-    "stop":   "stop_ko.onnx",
 }
 THRESHOLDS = {
     "jarvis": 0.5,   # hey_jarvis 내장 모델 권장값 (Jarvis 프로젝트 동일)
-    "stop":   0.85,  # S14P31D101-311 임시 mitigation 잔존값.
-                     # S14P31D101-312 측정(N=30): jarvis→stop 0/20 (311 가정 미재현),
-                     # stop→jarvis 2/10 (신규 위험). stop→jarvis는 voice_pipeline.py
-                     # 의 inline cross-suppression으로 차단. bimodal 미스 패턴은
-                     # 학습 데이터 재수집 별도 백로그(시연 후).
 }
 COOLDOWNS = {
     "jarvis": 1.5,
-    "stop":   0.0,   # E-Stop 스팸 허용 (handler idempotent)
 }
+
+
+def _find_jabra_alsa_card() -> Optional[int]:
+    """/proc/asound/cards 에서 Jabra 카드 인덱스 동적 탐색.
+
+    USB enumeration 순서/연결 포트에 따라 카드 번호가 바뀌므로 (1호기 실측 card 2)
+    하드코딩 대신 이름 기반 매칭 필요.
+    """
+    try:
+        with open("/proc/asound/cards", encoding="utf-8") as f:
+            for line in f:
+                # 형식: " 2 [USB            ]: USB-Audio - Jabra SPEAK 410 USB"
+                if "Jabra" not in line:
+                    continue
+                stripped = line.lstrip()
+                idx_str = stripped.split(" ", 1)[0]
+                return int(idx_str)
+    except Exception:
+        pass
+    return None
 
 
 def _set_mic_gain() -> None:
@@ -68,17 +86,21 @@ def _set_mic_gain() -> None:
     경고만 남기고 진행 (운영자가 수동 점검).
     """
     log = logging.getLogger("main")
+    card = _find_jabra_alsa_card()
+    if card is None:
+        log.warning("Jabra ALSA 카드를 찾지 못함 — mic gain 설정 스킵 (수동 확인 필요)")
+        return
     try:
         subprocess.run(
-            ["amixer", "-c", "0", "sset", "Mic", "5"],
+            ["amixer", "-c", str(card), "sset", "Mic", "5"],
             check=True, capture_output=True, text=True,
         )
-        log.info("Jabra mic capture volume set to 5/7 (0dB)")
+        log.info(f"Jabra mic capture volume set to 5/7 (0dB) on card {card}")
     except FileNotFoundError:
         log.warning("amixer not found — mic gain 설정 스킵 (수동 확인 필요)")
     except subprocess.CalledProcessError as e:
         msg = (e.stderr or e.stdout or "").strip()
-        log.warning(f"amixer 실패 (rc={e.returncode}): {msg}")
+        log.warning(f"amixer 실패 card={card} (rc={e.returncode}): {msg}")
     except Exception as e:
         log.warning(f"mic gain 설정 실패: {e}")
 
@@ -118,12 +140,12 @@ def main() -> int:
     # S14P31D101-312: 부팅 휘발 방지를 위해 운영 진입 시 mic gain 강제 (5/7, 0dB)
     _set_mic_gain()
 
-    log.info("detector 로딩 (openWakeWord)")
+    log.info("detector 로딩 (openWakeWord, tflite hey_jarvis)")
     detector = MultiWakeWordDetector(
         keyword_models=KEYWORD_MODELS,
         thresholds=THRESHOLDS,
         cooldowns=COOLDOWNS,
-        inference_framework="onnx",  # stop_ko.onnx + hey_jarvis(.onnx) 혼합 사용
+        inference_framework="tflite",  # Jarvis 레퍼런스와 동일 — 원본 tflite hey_jarvis
     )
 
     hotwords = load_hotwords_from_env()
@@ -146,7 +168,7 @@ def main() -> int:
         host=args.ollama_host,
         port=args.ollama_port,
         model=args.ollama_model,
-        system_prompt=SYSTEM_PROMPT_V3,
+        system_prompt=SYSTEM_PROMPT_V4,
     )
 
     # S14P31D101-324: STT/LLM/TTS cold-start 흡수. WARMSTART=0 으로 비활성화 가능.
