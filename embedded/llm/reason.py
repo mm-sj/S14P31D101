@@ -161,7 +161,7 @@ class OllamaReasoner:
                 "num_predict": 100,
                 "num_ctx": int(os.getenv("LLM_NUM_CTX", "8192")),
             },
-            "keep_alive": os.getenv("LLM_KEEP_ALIVE", "30m"),
+            "keep_alive": os.getenv("LLM_KEEP_ALIVE", "-1"),
             "think": think,
         }
 
@@ -227,7 +227,7 @@ class OllamaReasoner:
                     "num_predict": 100,
                     "num_ctx": int(os.getenv("LLM_NUM_CTX", "8192")),
                 },
-                "keep_alive": os.getenv("LLM_KEEP_ALIVE", "30m"),
+                "keep_alive": os.getenv("LLM_KEEP_ALIVE", "-1"),
             }
 
             try:

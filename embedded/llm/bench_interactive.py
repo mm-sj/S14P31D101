@@ -47,7 +47,7 @@ REPL
     > :think on              # qwen3 thinking on/off
     > :np 50                 # num_predict
     > :model qwen3:0.6b      # Ollama 모델
-    > :prompt v1|v2|v3       # 시스템 프롬프트 버전
+    > :prompt v1|v2|v3|v4       # 시스템 프롬프트 버전
     > :llm local|remote      # local=127.0.0.1 / remote=192.168.100.230(2호기)
     > :fixture pp1           # action_utterances.json 텍스트로 LLM만 측정 (mic 우회)
     > :ctx pp1               # 다음 호출의 context를 fixture에서 로드
@@ -76,6 +76,7 @@ import numpy as np
 from llm.prompt_v1 import SYSTEM_PROMPT_V1
 from llm.prompt_v2 import SYSTEM_PROMPT_V2
 from llm.prompt_v3 import SYSTEM_PROMPT_V3
+from llm.prompt_v4_lite import SYSTEM_PROMPT_V4_LITE
 from llm.validation import validate_response_with_status
 
 SAMPLE_RATE = 16000
@@ -88,7 +89,12 @@ DEFAULT_PROMPT = "v1"
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "action_utterances.json"
 
-PROMPTS = {"v1": SYSTEM_PROMPT_V1, "v2": SYSTEM_PROMPT_V2, "v3": SYSTEM_PROMPT_V3}
+PROMPTS = {
+    "v1": SYSTEM_PROMPT_V1,
+    "v2": SYSTEM_PROMPT_V2,
+    "v3": SYSTEM_PROMPT_V3,
+    "v4": SYSTEM_PROMPT_V4_LITE,
+}
 
 # 기본 context (fixture pp1 와 동일 — 컵 1개)
 DEFAULT_CONTEXT: dict[str, Any] = {
@@ -185,7 +191,8 @@ class Settings:
     think: bool = False
     num_predict: int = 100
     prompt_version: str = DEFAULT_PROMPT
-    keep_alive: str = os.getenv("LLM_KEEP_ALIVE", "30m")
+    keep_alive: str = os.getenv("LLM_KEEP_ALIVE", "-1")
+    tts: bool = os.getenv("BENCH_TTS", "0") == "1"
     timeout: float = 60.0
     context: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_CONTEXT))
     context_id: str = "default"
@@ -259,7 +266,8 @@ def _stat_block(vals: list[float]) -> dict[str, float]:
 # ────────────────────────────────────────────────────────────────────
 
 def fmt_ms(v: float) -> str:
-    return f"{v:7.1f}ms"
+    # 초 단위 표시 (소수점 2자리). v는 밀리초.
+    return f"{v/1000.0:6.2f}s"
 
 
 def print_separator(char: str = "─", width: int = 78) -> None:
@@ -271,7 +279,7 @@ def print_settings_banner(s: Settings) -> None:
         f"{C.BOLD}llm={s.llm_target}({s.host}){C.RESET} "
         f"model={s.model} prompt={s.prompt_version} "
         f"think={'on' if s.think else 'off'} num_predict={s.num_predict} "
-        f"ctx={s.context_id}"
+        f"tts={'on' if s.tts else 'off'} ctx={s.context_id}"
     )
     print(line)
 
@@ -580,8 +588,9 @@ HELP_TEXT = f"""{C.BOLD}슬래시 커맨드{C.RESET}
   {C.CYAN}:llm local|remote{C.RESET}     LLM 호스트 (local=127.0.0.1 / remote={REMOTE_HOST})
   {C.CYAN}:model <name>{C.RESET}         Ollama 모델 (예: qwen3:1.7b-q4_K_M)
   {C.CYAN}:think on|off{C.RESET}         qwen3 thinking
+  {C.CYAN}:tts on|off{C.RESET}           응답 tts_text 스피커 재생
   {C.CYAN}:np <n>{C.RESET}                num_predict
-  {C.CYAN}:prompt v1|v2|v3{C.RESET}      시스템 프롬프트 버전
+  {C.CYAN}:prompt v1|v2|v3|v4{C.RESET}      시스템 프롬프트 버전
   {C.CYAN}:fixture <id>{C.RESET}         fixture 텍스트를 mic 우회로 LLM 호출 (예: pp1)
   {C.CYAN}:ctx <id>|reset{C.RESET}       다음 호출 context 를 fixture 로 교체 / 기본 복귀
   {C.CYAN}:fixtures{C.RESET}              fixture ID 목록
@@ -616,6 +625,8 @@ def process_command(line: str, s: Settings, stats: Stats, fixtures: FixtureStore
         s.model = args[0]; print_settings_banner(s); return None
     if cmd == ":think" and args:
         s.think = (args[0] == "on"); print_settings_banner(s); return None
+    if cmd == ":tts" and args:
+        s.tts = (args[0] == "on"); print_settings_banner(s); return None
     if cmd == ":np" and args and args[0].isdigit():
         s.num_predict = int(args[0]); print_settings_banner(s); return None
     if cmd == ":prompt" and args and args[0] in PROMPTS:
@@ -664,6 +675,16 @@ def run_cycle(text: str, mic_ms: float, stt_ms: float,
     print_response(text, obj, is_valid, raw=raw)
     print_timings(t)
     stats.add(t)
+    if s.tts and is_valid:
+        tts_text = obj.get("tts_text") or ""
+        if tts_text:
+            try:
+                from tts.engine.player import speak
+                t_tts0 = time.perf_counter()
+                speak(tts_text)
+                print(f"{C.DIM}[tts] '{tts_text}' 재생 {time.perf_counter()-t_tts0:.2f}s{C.RESET}")
+            except Exception as e:
+                print(f"{C.RED}[tts] 재생 실패: {e}{C.RESET}")
     print(f"{C.DIM}(:stats 로 누적 통계 / :help 로 명령 목록){C.RESET}")
 
 
