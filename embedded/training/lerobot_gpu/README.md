@@ -214,3 +214,29 @@ GPU 서버에선 `~/.claude/skills/gpu-commit/SKILL.md` 컨벤션 따름:
 - `POLICY_PUSH_TO_HUB=true`로 단일 자동 push하지 말기 — 권장은 **`false` 두고 41_upload_selected로 명시 업로드**
 - dataset 업로드는 로봇 PC에서 — 유효
 - `40_upload_policy.sh`는 단일 모델 수동 업로드용 (이전 컨벤션). 우리 epoch별 컨벤션엔 `41_upload_selected.sh` 사용.
+
+## 7. 2026-05-10 업데이트 (card_left_o1 한 사이클 완료)
+
+실제 운영 중 발견된 사항을 추가합니다. 즉시 실행 가능한 체크리스트와 함정 정리는
+**`embedded/docs/handoff_LeRobot_GPU_학습.md`** 에 별도 정리되어 있습니다 (새 dataset 작업 시 그 문서부터 보세요).
+
+### 7.1 wandb project name 통일 → `jabis`
+
+이전까지 `javis` (오타), `team_em_lerobot`, `jabis`가 혼용되어 wandb run이 세 project에 분산됐습니다.
+2026-05-10 커밋 `c07a791`로 `configs/*.env` 18개 + `_example_train.env` 전부 `jabis`로 통일했습니다.
+새 env 파일은 `_example_train.env`를 복사하면 `jabis`가 기본값으로 들어갑니다.
+
+### 7.2 41_upload_selected.sh 버그 4종 수정 완료
+
+`41_upload_selected.sh`에서 발견된 버그 (epoch ↔ step 매핑 오류, `--list` 옵션 미동작, eval.env 경로 오류, `_ep<N>_` 치환 실패 케이스) 4종이 수정됐습니다. 수정 커밋 이후 버전 기준으로 동작합니다.
+
+### 7.3 새 dataset 시리즈 — eval 템플릿 수동 선준비 필요
+
+`41_upload_selected.sh`가 `eval_<repo>.env`를 자동 생성할 때 같은 dataset 이름 패턴의 기존 eval 템플릿을 복사합니다.
+**dataset 이름이 처음 등장하는 시리즈**는 템플릿이 없어 자동 생성이 실패합니다.
+첫 업로드 전에 `embedded/config/lerobot/` 안에 eval 템플릿이 있는지 확인하고, 없으면 ep20 기준으로 수동 생성 후 커밋하세요.
+
+### 7.4 wandb.Api()로 학습 곡선 직접 분석 가능
+
+`~/.netrc`에 `ssafy-d101` wandb credential이 있어 wandb UI를 거치지 않고 Python에서 직접 run 히스토리를 가져올 수 있습니다.
+`reference_wandb_api.md` 메모리 파일에 스니펫이 있습니다. milestone epoch 선정 시 활용하세요.
