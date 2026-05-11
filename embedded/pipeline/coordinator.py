@@ -20,13 +20,12 @@ v2 (S14P31D101-263): LCD SerialBridge 연동
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
+import threading
 from typing import Optional
 
 # [START] BE Integration: 추가된 라이브러리
-import os
 import httpx
 # [END] BE Integration
 
@@ -153,8 +152,13 @@ class Coordinator:
         )
 
         # [START] BE Integration: 판단 결과(Action)를 백엔드로 비동기 전송
+        # STT 콜백은 워커 스레드 → asyncio 이벤트 루프 없음. 동기 호출을 데몬 스레드로 위임.
         if result.action not in ("speak_only", "unknown"):
-            asyncio.create_task(self._relay_action_to_backend(result))
+            threading.Thread(
+                target=self._relay_action_to_backend,
+                args=(result,),
+                daemon=True,
+            ).start()
         # [END] BE Integration
 
         if result.tts_text:
@@ -218,30 +222,31 @@ class Coordinator:
 
     # [소연 수정 START] BE Integration: 액션 릴레이 함수 추가
     # BE로 판단된 액션 전송
-    async def _relay_action_to_backend(self, result) -> None:
-        """판단된 액션을 백엔드 API로 전송 (비동기)"""
+    def _relay_action_to_backend(self, result) -> None:
+        """판단된 액션을 백엔드 API로 전송 (동기, 데몬 스레드에서 실행)."""
         backend_host = os.getenv("BACKEND_HOST", "192.168.100.230")
         url = f"http://{backend_host}:8000/api/robot/command"
-        
+
+        target = "unknown"
+        if result.llm_response:
+            target = result.llm_response.get("target_object") or "unknown"
         payload = {
             "action": result.action,
-            "target": result.match.target or "unknown",
+            "target": target,
             "params": {
                 "description": f"Voice command: {result.tts_text}"
             }
         }
-        
-        # 만약 mode_switch라면 목적지 추가
+
         if result.action == "mode_switch" and result.mode:
             payload["params"]["destination"] = result.mode
 
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.post(url, json=payload)
-                if resp.status_code == 200:
-                    logger.info(f"✅ 백엔드로 액션 전송 성공: {result.action}")
-                else:
-                    logger.error(f"❌ 백엔드 전송 실패 ({resp.status_code}): {resp.text}")
+            resp = httpx.post(url, json=payload, timeout=5.0)
+            if resp.status_code == 200:
+                logger.info(f"✅ 백엔드로 액션 전송 성공: {result.action}")
+            else:
+                logger.error(f"❌ 백엔드 전송 실패 ({resp.status_code}): {resp.text}")
         except Exception as e:
             logger.error(f"❌ 백엔드 통신 오류: {e}")
     # [소연 수정 END] BE Integration
