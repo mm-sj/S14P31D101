@@ -32,6 +32,7 @@ from system_heartbeat import start_heartbeat_thread
 from llm.reason import DEFAULT_HOST, DEFAULT_MODEL, DEFAULT_PORT, OllamaReasoner
 from mode.router import ModeRouter
 from mode.state import MODE_STATE
+from network.be_ws_client import BeWsClient
 from network.ws_publisher import DEFAULT_URI as DEFAULT_WS_URI
 from network.ws_publisher import WSPublisher
 from pipeline.coordinator import Coordinator
@@ -198,8 +199,22 @@ def main() -> int:
             on_estop=lambda: ws_publisher.send_estop(reason="LCD Touch E-Stop"),
             on_estop_resume=lambda: ws_publisher.send_estop_resume(),
         )
+
+        # BE → 1호기 채널: 웹 UI E-Stop / 음성 E-Stop(2호기 경유) 이 BE 로 도달했을 때
+        # 1호기 LCD 화면을 갱신하기 위해 `/ws/device` 구독.
+        # LCD 펌웨어 v2.6 drawMainPage 의 documented status 사용 — alert(빨간 헤더) / active(정상).
+        be_ws_client = BeWsClient(
+            on_estop=lambda: lcd_bridge.send_display_update(
+                mode=MODE_STATE.get(), status="alert", message="E-STOP"
+            ),
+            on_estop_resume=lambda: lcd_bridge.send_display_update(
+                mode=MODE_STATE.get(), status="active", message=""
+            ),
+        )
+        be_ws_client.start()
     else:
         log.info("LCD 비활성화 (--lcd-port=none)")
+        be_ws_client = None
 
     # BE SystemLog 용 heartbeat (LCD/Audio 연결 상태) — BACKEND_HOST 미설정 시 no-op
     start_heartbeat_thread(lcd_bridge)
