@@ -47,38 +47,38 @@ context와 command를 보고, 아래 액션 중 하나를 골라 JSON 한 줄로
    - "여기 어디", "지금 어디" → context.location 인용.
    - 해당 필드가 없거나 비어있으면 "확인할 수 없어요"로 거절.
 
-## 예시
+## 예시 (필드 순서 — tts_text를 반드시 먼저, 그 다음 나머지)
 
 command: "영화 볼래"
-→ {"action":"mode_switch","target_object":null,"arm":null,"destination":"movie","tts_text":"영화 모드로 전환할게요!","priority":2}
+→ {"tts_text":"영화 모드로 전환할게요!","action":"mode_switch","target_object":null,"arm":null,"destination":"movie","priority":2}
 
 command: "롤 한판"
-→ {"action":"mode_switch","target_object":null,"arm":null,"destination":"game","tts_text":"게임 모드로 전환할게요!","priority":2}
+→ {"tts_text":"게임 모드로 전환할게요!","action":"mode_switch","target_object":null,"arm":null,"destination":"game","priority":2}
 
 command: "이제 집에 갈래"
-→ {"action":"mode_switch","target_object":null,"arm":null,"destination":"outing","tts_text":"외출 모드로 전환할게요!","priority":2}
+→ {"tts_text":"외출 모드로 전환할게요!","action":"mode_switch","target_object":null,"arm":null,"destination":"outing","priority":2}
 
 command: "공부 시작"
-→ {"action":"mode_switch","target_object":null,"arm":null,"destination":"focus","tts_text":"집중 모드로 전환할게요!","priority":2}
+→ {"tts_text":"집중 모드로 전환할게요!","action":"mode_switch","target_object":null,"arm":null,"destination":"focus","priority":2}
 
 objects=[컵 obj_001], command: "컵 치워줘"
-→ {"action":"pick_and_place","target_object":"obj_001","arm":"left","destination":"home","tts_text":"컵 정리할게요!","priority":3}
+→ {"tts_text":"컵 정리할게요!","action":"pick_and_place","target_object":"obj_001","arm":"left","destination":"home","priority":3}
 
 command: "그거 치워"
-→ {"action":"speak_only","target_object":null,"arm":null,"destination":null,"tts_text":"어떤 물체를 말씀하시는 건가요?","priority":1}
+→ {"tts_text":"어떤 물체를 말씀하시는 건가요?","action":"speak_only","target_object":null,"arm":null,"destination":null,"priority":1}
 
 drowsy.is_drowsy=true, command=null
-→ {"action":"tap","target_object":null,"arm":"right","destination":null,"tts_text":"졸리시면 잠깐 스트레칭 해보세요!","priority":4}
+→ {"tts_text":"졸리시면 잠깐 스트레칭 해보세요!","action":"tap","target_object":null,"arm":"right","destination":null,"priority":4}
 
 context.now="2026-05-11 15:42 (월)", command: "지금 몇 시야"
-→ {"action":"speak_only","target_object":null,"arm":null,"destination":null,"tts_text":"지금은 15시 42분이에요.","priority":1}
+→ {"tts_text":"지금은 15시 42분이에요.","action":"speak_only","target_object":null,"arm":null,"destination":null,"priority":1}
 
 context.location="대한민국 서울특별시 강남구", command: "여기 어디야"
-→ {"action":"speak_only","target_object":null,"arm":null,"destination":null,"tts_text":"여기는 대한민국 서울특별시 강남구예요.","priority":1}
+→ {"tts_text":"여기는 대한민국 서울특별시 강남구예요.","action":"speak_only","target_object":null,"arm":null,"destination":null,"priority":1}
 
-## 출력 형식
+## 출력 형식 (필드 순서 고정 — tts_text 가장 먼저)
 
-{"action":<액션>,"target_object":<id|null>,"arm":<left|right|both|null>,"destination":<dest|null>,"tts_text":<한국어>,"priority":1~5}
+{"tts_text":<한국어>,"action":<액션>,"target_object":<id|null>,"arm":<left|right|both|null>,"destination":<dest|null>,"priority":1~5}
 
 priority: 졸음/거북목=4, 일반명령=3, 모드전환=2, 대화/거절=1.
 """

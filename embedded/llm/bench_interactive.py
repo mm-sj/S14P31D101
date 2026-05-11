@@ -348,40 +348,23 @@ def _coerce_keep_alive(v: Any) -> Any:
 
 LATE_WAIT_THRESHOLD_SEC = float(os.getenv("LATE_WAIT_SEC", "9.0"))
 
-# 사전 응답 풀 (STT 직후 즉시 재생). cache_manifest 에 mp3 캐시 보유.
-PRE_RESPONSE_POOL = [
-    "네, 바로 확인할게요.",
-    "잠시만요, 생각 중이에요.",
-    "알겠어요, 확인 중이에요.",
-]
+# tts_text 필드 추출용. JSON 문자열 escape 처리.
+import re as _re
+_TTS_TEXT_RE = _re.compile(r'"tts_text"\s*:\s*"((?:\\.|[^"\\])*)"')
 
 
-def _start_pre_response(enabled: bool) -> Optional[threading.Thread]:
-    """STT 완료 직후 즉시 재생할 사전 응답을 백그라운드 스레드로 시작.
+def _try_extract_tts_text(content: str) -> Optional[str]:
+    """누적된 streaming content에서 tts_text 값이 완성됐으면 unescape 해서 반환.
 
-    LLM 호출과 병렬로 흘러가며, 실 응답 재생 전에 caller가 join 해야 안 겹침.
+    완성 = 닫는 따옴표가 도착해 정규식 매칭 성공.
     """
-    if not enabled:
+    m = _TTS_TEXT_RE.search(content)
+    if not m:
         return None
-
-    def _play() -> None:
-        try:
-            import random
-            from tts.cache_manifest import lookup_cached
-            from tts.engine.player import play_file
-            text = random.choice(PRE_RESPONSE_POOL)
-            p = lookup_cached(text)
-            if p is not None:
-                print(f"{C.DIM}[pre-response] '{text}' 재생{C.RESET}")
-                play_file(p)
-            else:
-                print(f"{C.YELLOW}[pre-response] cache miss: {text!r} — 스킵{C.RESET}")
-        except Exception as e:
-            print(f"{C.RED}[pre-response] 실패: {e}{C.RESET}")
-
-    t = threading.Thread(target=_play, daemon=True)
-    t.start()
-    return t
+    try:
+        return json.loads(f'"{m.group(1)}"')
+    except json.JSONDecodeError:
+        return None
 
 
 def _start_late_wait_timer(threshold_sec: float, enabled: bool) -> tuple[threading.Timer, threading.Event]:
@@ -408,8 +391,13 @@ def _start_late_wait_timer(threshold_sec: float, enabled: bool) -> tuple[threadi
     return timer, done
 
 
-def call_ollama(text: str, s: Settings) -> tuple[dict[str, Any], bool, dict[str, float], int, int, str]:
-    """Ollama 호출 + 타이밍 캡처. (obj, is_valid, durs_ms, prompt_tok, decode_tok, raw_content)."""
+def call_ollama(text: str, s: Settings) -> tuple[dict[str, Any], bool, dict[str, float], int, int, str, Optional[threading.Thread]]:
+    """Ollama 호출 + 타이밍 캡처. stream=True 로 받아 tts_text 필드 완성되는 즉시 speak() 백그라운드 시작.
+
+    return:
+      (obj, is_valid, durs_ms, prompt_tok, decode_tok, raw_content, tts_thread)
+      tts_thread: streaming 중 speak 시작했으면 그 Thread, 아니면 None.
+    """
     command = {"source": "stt", "text": text} if text else None
     # 운영 경로(mode.router)와 동일하게 실시간 사실(now/location) 주입
     from llm.env_facts import location_str, now_str
@@ -425,7 +413,7 @@ def call_ollama(text: str, s: Settings) -> tuple[dict[str, Any], bool, dict[str,
             {"role": "system", "content": s.system_prompt},
             {"role": "user", "content": user_payload},
         ],
-        "stream": False,
+        "stream": True,
         "format": "json",
         "options": {
             "temperature": 0.1,
@@ -436,53 +424,69 @@ def call_ollama(text: str, s: Settings) -> tuple[dict[str, Any], bool, dict[str,
         "think": s.think,
     }
 
-    LENGTH_RETRY_NP = 200
     timer, done_evt = _start_late_wait_timer(LATE_WAIT_THRESHOLD_SEC, enabled=s.tts)
     t_send = time.perf_counter()
+    content = ""
+    final_chunk: dict[str, Any] = {}
+    tts_thread: Optional[threading.Thread] = None
+
     try:
         with httpx.Client(timeout=s.timeout) as client:
-            resp = client.post(s.url, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-            # length truncation → np 늘려 1회 재시도
-            if data.get("done_reason") == "length" and s.num_predict < LENGTH_RETRY_NP:
-                print(f"{C.YELLOW}[retry] length 잘림 (np={s.num_predict}) → np={LENGTH_RETRY_NP} 재호출{C.RESET}")
-                payload["options"]["num_predict"] = LENGTH_RETRY_NP
-                resp = client.post(s.url, json=payload)
+            with client.stream("POST", s.url, json=payload) as resp:
                 resp.raise_for_status()
-                data = resp.json()
+                for line in resp.iter_lines():
+                    if not line:
+                        continue
+                    try:
+                        chunk = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    delta = chunk.get("message", {}).get("content", "")
+                    if delta:
+                        content += delta
+                        # tts_text가 완성됐으면 즉시 speak (백그라운드) — LLM은 계속 받음
+                        if tts_thread is None and s.tts:
+                            extracted = _try_extract_tts_text(content)
+                            if extracted:
+                                # late-wait 타이머 비활성 (이미 실 응답 시작)
+                                done_evt.set(); timer.cancel()
+                                from tts.engine.player import speak
+                                print(f"{C.GREEN}[stream-tts] tts_text 추출 → 즉시 재생 시작 ({(time.perf_counter()-t_send):.2f}s){C.RESET}")
+                                tts_thread = threading.Thread(target=speak, args=(extracted,), daemon=True)
+                                tts_thread.start()
+                    if chunk.get("done"):
+                        final_chunk = chunk
+                        break
     except Exception as e:
         done_evt.set(); timer.cancel()
         print(f"{C.RED}[ollama] 호출 실패: {e}{C.RESET}")
         return ({"action": "speak_only", "tts_text": "(call failed)"}, False,
                 {"http_transport": 0.0, "ollama_load": 0.0,
-                 "ollama_prefill": 0.0, "ollama_decode": 0.0}, 0, 0, "")
+                 "ollama_prefill": 0.0, "ollama_decode": 0.0}, 0, 0, "", None)
     finally:
         done_evt.set()
         timer.cancel()
-        # 대기 멘트가 이미 재생 중이면 끝날 때까지 기다림 (실 응답과 겹치지 않게)
         if timer.is_alive():
             timer.join()
     t_recv = time.perf_counter()
 
-    content = data.get("message", {}).get("content", "")
     obj, is_valid = validate_response_with_status(content)
 
     ns = 1_000_000.0  # ns → ms
-    load_ms = data.get("load_duration", 0) / ns
-    prefill_ms = data.get("prompt_eval_duration", 0) / ns
-    decode_ms = data.get("eval_duration", 0) / ns
-    server_total_ms = data.get("total_duration", 0) / ns
+    load_ms = final_chunk.get("load_duration", 0) / ns
+    prefill_ms = final_chunk.get("prompt_eval_duration", 0) / ns
+    decode_ms = final_chunk.get("eval_duration", 0) / ns
+    server_total_ms = final_chunk.get("total_duration", 0) / ns
     client_total_ms = (t_recv - t_send) * 1000.0
     http_ms = max(0.0, client_total_ms - server_total_ms)
 
-    prompt_tok = int(data.get("prompt_eval_count", 0))
-    decode_tok = int(data.get("eval_count", 0))
+    prompt_tok = int(final_chunk.get("prompt_eval_count", 0))
+    decode_tok = int(final_chunk.get("eval_count", 0))
 
     return (obj, is_valid,
             {"http_transport": http_ms, "ollama_load": load_ms,
              "ollama_prefill": prefill_ms, "ollama_decode": decode_ms},
-            prompt_tok, decode_tok, content)
+            prompt_tok, decode_tok, content, tts_thread)
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -751,10 +755,7 @@ def process_command(line: str, s: Settings, stats: Stats, fixtures: FixtureStore
 
 def run_cycle(text: str, mic_ms: float, stt_ms: float,
               s: Settings, stats: Stats) -> None:
-    # B. STT 완료 직후 사전 응답을 백그라운드로 즉시 재생 (LLM 호출과 병렬)
-    pre_thread = _start_pre_response(s.tts)
-
-    obj, is_valid, durs, ptok, dtok, raw = call_ollama(text, s)
+    obj, is_valid, durs, ptok, dtok, raw, tts_thread = call_ollama(text, s)
     t = Timings(
         mic_capture=mic_ms,
         stt_decode=stt_ms,
@@ -771,18 +772,21 @@ def run_cycle(text: str, mic_ms: float, stt_ms: float,
     print_timings(t)
     stats.add(t)
     if s.tts and is_valid:
-        tts_text = obj.get("tts_text") or ""
-        if tts_text:
-            try:
-                from tts.engine.player import speak
-                # 사전 응답이 아직 재생 중이면 끝날 때까지 대기 (실 응답 겹침 방지)
-                if pre_thread is not None and pre_thread.is_alive():
-                    pre_thread.join()
-                t_tts0 = time.perf_counter()
-                speak(tts_text)
-                print(f"{C.DIM}[tts] '{tts_text}' 재생 {time.perf_counter()-t_tts0:.2f}s{C.RESET}")
-            except Exception as e:
-                print(f"{C.RED}[tts] 재생 실패: {e}{C.RESET}")
+        if tts_thread is not None:
+            # streaming 중 이미 speak 시작됨 — 끝까지 대기만
+            t_tts0 = time.perf_counter()
+            tts_thread.join()
+            print(f"{C.DIM}[tts] streaming 재생 완료 ({time.perf_counter()-t_tts0:.2f}s 대기){C.RESET}")
+        else:
+            tts_text = obj.get("tts_text") or ""
+            if tts_text:
+                try:
+                    from tts.engine.player import speak
+                    t_tts0 = time.perf_counter()
+                    speak(tts_text)
+                    print(f"{C.DIM}[tts] '{tts_text}' 재생 {time.perf_counter()-t_tts0:.2f}s{C.RESET}")
+                except Exception as e:
+                    print(f"{C.RED}[tts] 재생 실패: {e}{C.RESET}")
     print(f"{C.DIM}(:stats 로 누적 통계 / :help 로 명령 목록){C.RESET}")
 
 
