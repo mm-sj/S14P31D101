@@ -156,9 +156,13 @@ class OllamaReasoner:
             ],
             "stream": False,
             "format": "json",
-            "options": {"temperature": 0.1, "num_predict": 100},
-            "keep_alive": "5m",  # S14P31D101-315: KEEP_ALIVE=0 cold load(2.4s/호출) 회피. 시연 5분 이내 warm 유지.
-            "think": think,      # S14P31D101-319: 항상 명시 (qwen3 raw='' retry 회피).
+            "options": {
+                "temperature": 0.1,
+                "num_predict": 100,
+                "num_ctx": int(os.getenv("LLM_NUM_CTX", "8192")),
+            },
+            "keep_alive": os.getenv("LLM_KEEP_ALIVE", "-1"),
+            "think": think,
         }
 
         last_obj: dict[str, Any] = dict(FALLBACK_RESPONSE)
@@ -218,7 +222,12 @@ class OllamaReasoner:
                 ],
                 "stream": False,
                 "format": "json",
-                "options": {"temperature": 0.1, "num_predict": 100},
+                "options": {
+                    "temperature": 0.1,
+                    "num_predict": 100,
+                    "num_ctx": int(os.getenv("LLM_NUM_CTX", "8192")),
+                },
+                "keep_alive": os.getenv("LLM_KEEP_ALIVE", "-1"),
             }
 
             try:
