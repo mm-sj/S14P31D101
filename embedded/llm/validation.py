@@ -35,7 +35,7 @@ FALLBACK_RESPONSE: dict[str, Any] = {
     "target_object": None,
     "arm": None,
     "destination": None,
-    "tts_text": "잠시 문제가 생겼어요.",
+    "tts_text": "죄송해요, 그건 제가 할 수 없어요.",
     "priority": 1,
 }
 
