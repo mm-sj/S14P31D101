@@ -85,7 +85,7 @@ CHUNK_SAMPLES = 1280  # 80ms @ 16kHz
 LOCAL_HOST = "127.0.0.1"
 REMOTE_HOST = os.getenv("LLM_HOST_REMOTE", "192.168.100.230")  # 2호기
 DEFAULT_MODEL = os.getenv("LLM_MODEL", "qwen3:1.7b-q4_K_M")
-DEFAULT_PROMPT = "v1"
+DEFAULT_PROMPT = "v4"
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "action_utterances.json"
 
@@ -192,7 +192,7 @@ class Settings:
     num_predict: int = 100
     prompt_version: str = DEFAULT_PROMPT
     keep_alive: str = os.getenv("LLM_KEEP_ALIVE", "-1")
-    tts: bool = os.getenv("BENCH_TTS", "0") == "1"
+    tts: bool = os.getenv("BENCH_TTS", "1") == "1"
     timeout: float = 60.0
     context: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_CONTEXT))
     context_id: str = "default"
@@ -339,6 +339,13 @@ def print_stats(stats: Stats) -> None:
 # Ollama 호출 (timing capture)
 # ────────────────────────────────────────────────────────────────────
 
+def _coerce_keep_alive(v: Any) -> Any:
+    """ollama는 duration 문자열('5m','30s') 또는 정수 초만 허용. 문자열 '-1'/'0'은 정수로 변환."""
+    if isinstance(v, str) and v.lstrip("-").isdigit():
+        return int(v)
+    return v
+
+
 def call_ollama(text: str, s: Settings) -> tuple[dict[str, Any], bool, dict[str, float], int, int, str]:
     """Ollama 호출 + 타이밍 캡처. (obj, is_valid, durs_ms, prompt_tok, decode_tok, raw_content)."""
     command = {"source": "stt", "text": text} if text else None
@@ -363,7 +370,7 @@ def call_ollama(text: str, s: Settings) -> tuple[dict[str, Any], bool, dict[str,
             "num_predict": s.num_predict,
             "num_ctx": int(os.getenv("LLM_NUM_CTX", "8192")),
         },
-        "keep_alive": s.keep_alive,
+        "keep_alive": _coerce_keep_alive(s.keep_alive),
         "think": s.think,
     }
 

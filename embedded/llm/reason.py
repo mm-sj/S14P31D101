@@ -46,6 +46,13 @@ DEFAULT_HOST = os.getenv("LLM_HOST", "192.168.100.230")
 DEFAULT_PORT = 11434
 DEFAULT_MODEL = os.getenv("LLM_MODEL", "qwen3:1.7b-q4_K_M")
 
+
+def _coerce_keep_alive(v: Any) -> Any:
+    """ollama는 duration 문자열('5m','30s') 또는 정수 초만 허용. 문자열 '-1'/'0'은 정수로 변환."""
+    if isinstance(v, str) and v.lstrip("-").isdigit():
+        return int(v)
+    return v
+
 # S14P31D101-319/323: STT 환각 패턴. 314 Phase 2A/2B + 324 Phase 5 outlier 관찰.
 # 정확 일치 매칭만 사용 (부분 일치는 정상 명령 false positive 위험. e.g. "고맙다는 말 전해줘")
 HALLUCINATION_PATTERNS: frozenset[str] = frozenset({
@@ -161,7 +168,7 @@ class OllamaReasoner:
                 "num_predict": 100,
                 "num_ctx": int(os.getenv("LLM_NUM_CTX", "8192")),
             },
-            "keep_alive": os.getenv("LLM_KEEP_ALIVE", "-1"),
+            "keep_alive": _coerce_keep_alive(os.getenv("LLM_KEEP_ALIVE", "-1")),
             "think": think,
         }
 
@@ -227,7 +234,7 @@ class OllamaReasoner:
                     "num_predict": 100,
                     "num_ctx": int(os.getenv("LLM_NUM_CTX", "8192")),
                 },
-                "keep_alive": os.getenv("LLM_KEEP_ALIVE", "-1"),
+                "keep_alive": _coerce_keep_alive(os.getenv("LLM_KEEP_ALIVE", "-1")),
             }
 
             try:
