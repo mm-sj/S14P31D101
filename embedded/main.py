@@ -25,6 +25,7 @@ import os
 import signal
 import subprocess
 import sys
+from typing import Optional
 
 from lcd.serial_bridge import SerialBridge
 from llm.prompt_v4 import SYSTEM_PROMPT_V4
@@ -59,6 +60,26 @@ COOLDOWNS = {
 }
 
 
+def _find_jabra_alsa_card() -> Optional[int]:
+    """/proc/asound/cards 에서 Jabra 카드 인덱스 동적 탐색.
+
+    USB enumeration 순서/연결 포트에 따라 카드 번호가 바뀌므로 (1호기 실측 card 2)
+    하드코딩 대신 이름 기반 매칭 필요.
+    """
+    try:
+        with open("/proc/asound/cards", encoding="utf-8") as f:
+            for line in f:
+                # 형식: " 2 [USB            ]: USB-Audio - Jabra SPEAK 410 USB"
+                if "Jabra" not in line:
+                    continue
+                stripped = line.lstrip()
+                idx_str = stripped.split(" ", 1)[0]
+                return int(idx_str)
+    except Exception:
+        pass
+    return None
+
+
 def _set_mic_gain() -> None:
     """Jabra mic capture volume을 운영값(5/7, 0dB)으로 강제.
 
@@ -68,17 +89,21 @@ def _set_mic_gain() -> None:
     경고만 남기고 진행 (운영자가 수동 점검).
     """
     log = logging.getLogger("main")
+    card = _find_jabra_alsa_card()
+    if card is None:
+        log.warning("Jabra ALSA 카드를 찾지 못함 — mic gain 설정 스킵 (수동 확인 필요)")
+        return
     try:
         subprocess.run(
-            ["amixer", "-c", "0", "sset", "Mic", "5"],
+            ["amixer", "-c", str(card), "sset", "Mic", "5"],
             check=True, capture_output=True, text=True,
         )
-        log.info("Jabra mic capture volume set to 5/7 (0dB)")
+        log.info(f"Jabra mic capture volume set to 5/7 (0dB) on card {card}")
     except FileNotFoundError:
         log.warning("amixer not found — mic gain 설정 스킵 (수동 확인 필요)")
     except subprocess.CalledProcessError as e:
         msg = (e.stderr or e.stdout or "").strip()
-        log.warning(f"amixer 실패 (rc={e.returncode}): {msg}")
+        log.warning(f"amixer 실패 card={card} (rc={e.returncode}): {msg}")
     except Exception as e:
         log.warning(f"mic gain 설정 실패: {e}")
 
