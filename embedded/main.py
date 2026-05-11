@@ -1,7 +1,7 @@
 """Jabis 1호기 음성 파이프라인 진입점.
 
 부품 조립:
-    MultiWakeWordDetector(jarvis + stop)
+    MultiWakeWordDetector(jarvis tflite)
         + WhisperSTT(faster-whisper small CPU int8)
         + OllamaReasoner(prompt_v4 → 2호기 11434)
         + ModeRouter(reasoner)
@@ -40,23 +40,20 @@ from preflight import warm_start
 from voice.detector import MultiWakeWordDetector
 from voice.stt_whisper import WhisperSTT, load_hotwords_from_env
 
-# 웨이크워드: openWakeWord 내장 hey_jarvis (tflite, 영어, 고정밀)
-# jarvis_ko.onnx 대비 인식 속도·정확도 대폭 개선 (Jarvis 프로젝트 실측 확인)
+# 웨이크워드: openWakeWord 내장 hey_jarvis (tflite 원본, 영어, 고정밀)
+# Jarvis 레퍼런스 프로젝트와 동일 설정 — ONNX 변환본 대비 score 0.5~0.9 안정적 트리거.
+# stop_ko.onnx는 한 detector에서 tflite/onnx 혼합 불가로 일시 제거 (별도 백로그):
+#   - stop_ko를 tflite로 재학습/변환, 또는
+#   - jarvis(tflite) + stop_ko(onnx) 두 detector 병렬 운영
+# 그동안 E-Stop은 LCD 터치 경로(on_estop)로 유지.
 KEYWORD_MODELS = {
     "jarvis": "hey_jarvis",   # 내장 tflite 모델 (확장자 없음 = 내장)
-    "stop":   "stop_ko.onnx",
 }
 THRESHOLDS = {
     "jarvis": 0.5,   # hey_jarvis 내장 모델 권장값 (Jarvis 프로젝트 동일)
-    "stop":   0.85,  # S14P31D101-311 임시 mitigation 잔존값.
-                     # S14P31D101-312 측정(N=30): jarvis→stop 0/20 (311 가정 미재현),
-                     # stop→jarvis 2/10 (신규 위험). stop→jarvis는 voice_pipeline.py
-                     # 의 inline cross-suppression으로 차단. bimodal 미스 패턴은
-                     # 학습 데이터 재수집 별도 백로그(시연 후).
 }
 COOLDOWNS = {
     "jarvis": 1.5,
-    "stop":   0.0,   # E-Stop 스팸 허용 (handler idempotent)
 }
 
 
@@ -143,12 +140,12 @@ def main() -> int:
     # S14P31D101-312: 부팅 휘발 방지를 위해 운영 진입 시 mic gain 강제 (5/7, 0dB)
     _set_mic_gain()
 
-    log.info("detector 로딩 (openWakeWord)")
+    log.info("detector 로딩 (openWakeWord, tflite hey_jarvis)")
     detector = MultiWakeWordDetector(
         keyword_models=KEYWORD_MODELS,
         thresholds=THRESHOLDS,
         cooldowns=COOLDOWNS,
-        inference_framework="onnx",  # stop_ko.onnx + hey_jarvis(.onnx) 혼합 사용
+        inference_framework="tflite",  # Jarvis 레퍼런스와 동일 — 원본 tflite hey_jarvis
     )
 
     hotwords = load_hotwords_from_env()
