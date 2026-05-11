@@ -346,6 +346,33 @@ def _coerce_keep_alive(v: Any) -> Any:
     return v
 
 
+LATE_WAIT_THRESHOLD_SEC = float(os.getenv("LATE_WAIT_SEC", "9.0"))
+
+
+def _start_late_wait_timer(threshold_sec: float, enabled: bool) -> tuple[threading.Timer, threading.Event]:
+    """LLM 응답이 threshold 초과 시 대기 멘트 1회 재생. enabled=False면 no-op."""
+    done = threading.Event()
+
+    def _fire() -> None:
+        if done.is_set() or not enabled:
+            return
+        try:
+            import random
+            from tts.cache_manifest import LATE_WAIT_MESSAGES
+            from tts.engine.player import speak
+            msg = random.choice(LATE_WAIT_MESSAGES)
+            print(f"{C.YELLOW}[late-wait] {threshold_sec:.0f}s 초과 — '{msg}' 재생{C.RESET}")
+            speak(msg)
+        except Exception as e:
+            print(f"{C.RED}[late-wait] 재생 실패: {e}{C.RESET}")
+
+    timer = threading.Timer(threshold_sec, _fire)
+    timer.daemon = True
+    if enabled:
+        timer.start()
+    return timer, done
+
+
 def call_ollama(text: str, s: Settings) -> tuple[dict[str, Any], bool, dict[str, float], int, int, str]:
     """Ollama 호출 + 타이밍 캡처. (obj, is_valid, durs_ms, prompt_tok, decode_tok, raw_content)."""
     command = {"source": "stt", "text": text} if text else None
@@ -375,6 +402,7 @@ def call_ollama(text: str, s: Settings) -> tuple[dict[str, Any], bool, dict[str,
     }
 
     LENGTH_RETRY_NP = 200
+    timer, done_evt = _start_late_wait_timer(LATE_WAIT_THRESHOLD_SEC, enabled=s.tts)
     t_send = time.perf_counter()
     try:
         with httpx.Client(timeout=s.timeout) as client:
@@ -389,10 +417,17 @@ def call_ollama(text: str, s: Settings) -> tuple[dict[str, Any], bool, dict[str,
                 resp.raise_for_status()
                 data = resp.json()
     except Exception as e:
+        done_evt.set(); timer.cancel()
         print(f"{C.RED}[ollama] 호출 실패: {e}{C.RESET}")
         return ({"action": "speak_only", "tts_text": "(call failed)"}, False,
                 {"http_transport": 0.0, "ollama_load": 0.0,
                  "ollama_prefill": 0.0, "ollama_decode": 0.0}, 0, 0, "")
+    finally:
+        done_evt.set()
+        timer.cancel()
+        # 대기 멘트가 이미 재생 중이면 끝날 때까지 기다림 (실 응답과 겹치지 않게)
+        if timer.is_alive():
+            timer.join()
     t_recv = time.perf_counter()
 
     content = data.get("message", {}).get("content", "")
