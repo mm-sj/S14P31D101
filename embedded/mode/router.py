@@ -99,6 +99,14 @@ class ModeRouter:
             if dest is not None:
                 mode_changed = self._state.set(dest, source="llm")
                 final_mode = dest
+        elif action == "schedule_alert":
+            try:
+                delay = int(llm_resp.get("destination") or 0)
+                if delay > 0:
+                    from scheduler import GLOBAL_SCHEDULER
+                    GLOBAL_SCHEDULER.schedule(delay)
+            except (ValueError, TypeError):
+                pass
 
         return RouteResult(
             path="llm",

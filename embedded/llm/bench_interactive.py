@@ -771,6 +771,16 @@ def run_cycle(text: str, mic_ms: float, stt_ms: float,
     print_response(text, obj, is_valid, raw=raw)
     print_timings(t)
     stats.add(t)
+    # schedule_alert 액션이면 타이머 등록
+    if is_valid and obj.get("action") == "schedule_alert":
+        try:
+            delay = int(obj.get("destination") or 0)
+            if delay > 0:
+                from scheduler import GLOBAL_SCHEDULER
+                aid = GLOBAL_SCHEDULER.schedule(delay)
+                print(f"{C.CYAN}[scheduler] alert#{aid} 예약 — {delay}s 후 발화{C.RESET}")
+        except (ValueError, TypeError) as e:
+            print(f"{C.RED}[scheduler] 등록 실패: {e}{C.RESET}")
     if s.tts and is_valid:
         if tts_thread is not None:
             # streaming 중 이미 speak 시작됨 — 끝까지 대기만

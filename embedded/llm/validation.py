@@ -19,15 +19,20 @@ from typing import Any, Iterable, Optional
 VALID_ACTIONS = frozenset({
     "pick_and_place", "push", "mount", "tap",
     "cover", "uncover", "pour", "home", "speak_only",
-    "wave_hand", "fold_towel", "mode_switch",
+    "wave_hand", "fold_towel", "mode_switch", "schedule_alert",
 })
 VALID_ARMS = frozenset({"left", "right", "both", None})
 VALID_MODE_DESTINATIONS = frozenset({"focus", "outing", "movie", "game"})
 PRIORITY_RANGE = range(1, 6)  # 1~5
 
+# schedule_alert 지연 허용 범위 (초). 5초 ~ 12시간.
+SCHEDULE_DELAY_MIN_SEC = 5
+SCHEDULE_DELAY_MAX_SEC = 12 * 3600
+
 # target_object가 원래 null이어야 하는 액션. 알 수 없는 ID가 잘못 들어오면 None으로 정규화.
 _TARGETLESS_ACTIONS = frozenset({
     "speak_only", "home", "tap", "mode_switch", "wave_hand", "fold_towel",
+    "schedule_alert",
 })
 
 FALLBACK_RESPONSE: dict[str, Any] = {
@@ -140,6 +145,18 @@ def validate_response_with_status(
     if action == "mode_switch":
         if obj.get("destination") not in VALID_MODE_DESTINATIONS:
             return dict(FALLBACK_RESPONSE), False
+
+    if action == "schedule_alert":
+        # destination = "초" 정수 문자열 또는 정수
+        dest = obj.get("destination")
+        delay: Optional[int] = None
+        if isinstance(dest, int):
+            delay = dest
+        elif isinstance(dest, str) and dest.lstrip("-").isdigit():
+            delay = int(dest)
+        if delay is None or not (SCHEDULE_DELAY_MIN_SEC <= delay <= SCHEDULE_DELAY_MAX_SEC):
+            return dict(FALLBACK_RESPONSE), False
+        obj["destination"] = str(delay)  # 일관성: 항상 문자열
 
     if not isinstance(obj.get("tts_text"), str):
         obj["tts_text"] = ""
