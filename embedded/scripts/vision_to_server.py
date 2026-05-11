@@ -1,23 +1,13 @@
-"""카메라 ↔ 1호기(클라이언트) ↔ 2호기(서버) 실시간 비전 파이프라인.
+"""1호기 Front 카메라(D405) 자세 판정 → 2호기 서버 전송.
 
-D456으로 YOLO 객체 인식, D405로 자세 판정을 수행하고
-결과를 2호기 서버(WS) 및 BE(REST)로 전송합니다.
+D405로 자세 판정을 수행하고 결과를 2호기 서버(WS) 및 BE(REST)로 전송합니다.
+Top 카메라(D456) + YOLO는 2호기에서 top_to_server.py 로 처리합니다.
 
-환경변수 (S14P31D101-307):
+환경변수:
 - BACKEND_HOST: 2호기 WS 호스트 (default: 192.168.100.230) — --server 의 기본값에 반영
 
 실행:
-    # SSH 환경 (디스플레이 없음, 젯슨 프로덕션)
-    uv run python scripts/vision_to_server.py
-
-    # BE URL 지정 (자세 데이터 push)
-    uv run python scripts/vision_to_server.py --be-url http://192.168.100.100:8000
-
-    # 서버 IP를 환경변수로 지정 (또는 --server 직접)
-    BACKEND_HOST=192.168.0.16 uv run python scripts/vision_to_server.py
-
-    # 카메라 높이·자세 전송 주기 조정
-    uv run python scripts/vision_to_server.py --cam-h 0.53 --posture-interval 10
+    uv run python scripts/vision_to_server.py --be-url http://192.168.10.2:8000
 """
 
 from __future__ import annotations
@@ -26,39 +16,46 @@ import os
 import sys
 from pathlib import Path
 
-# scripts/ 안에서 실행해도 embedded/ 루트를 항상 찾을 수 있도록
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import time
 import argparse
 import logging
-
-# S14P31D101-307: BACKEND_HOST 환경변수로 default override 가능
-_BACKEND_HOST = os.getenv("BACKEND_HOST", "192.168.100.230")
 import threading
 from datetime import datetime, timezone
 import requests
-import cv2
 
-from vision.vision_camera import RealsenseCamera, draw_detections, np
-from vision.vision_detector import YoloDetector
-from network.client import JabisClient
+_BACKEND_HOST = os.getenv("BACKEND_HOST", "192.168.100.230")
+
 from vision.posture.trigger_policy import TriggerPolicy, AlertEvent
 from vision.posture.dismiss_ipc import DismissWatcher
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("VisionPipeline")
 
+for _noisy in ("urllib3", "urllib3.connectionpool", "matplotlib",
+               "matplotlib.font_manager", "asyncio", "websockets"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
+
+from network.client import JabisClient
+from vision.be_uploader import start_upload_worker, enqueue_frame
+
+_frame_upload_queue = None
+
 
 def _build_posture_for_ws(result) -> dict:
     """PostureResult → 2호기 WS perception.posture 필드.
 
-    docs/07 §2 스키마 기준 + 판정 status, CVA 추가.
+    fo.get(key, default) 는 키가 None 인 경우 default 를 안 쓴다 — compute_forward_offset
+    이 거리 계산 실패 시 dict 에 None 으로 채우므로 명시적 None→0.0 변환 필요.
     """
     fo = result.forward_offset_metrics or {}
     fm = result.face_metrics
+    fo_value = fo.get("forward_offset")
+    if fo_value is None:
+        fo_value = 0.0
     return {
-        "forward_offset_m": round(float(fo.get("forward_offset", 0.0)), 4),
+        "forward_offset_m": round(float(fo_value), 4),
         "neck_duration_min": 0,
         "main_status": result.main_status,
         "cva_mp_mean_deg": round(float(result.cva_mp_mean_deg or 0.0), 2),
@@ -70,10 +67,7 @@ def _build_posture_for_ws(result) -> dict:
 
 
 def _build_posture_for_be(result) -> dict:
-    """PostureResult → BE POST /api/posture/update 요청 본문.
-
-    api_contract §8.1 스키마 준수.
-    """
+    """PostureResult → BE POST /api/posture/update 요청 본문."""
     return {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
         "main_status": result.main_status,
@@ -91,7 +85,13 @@ def _handle_alert(event: AlertEvent, be_url: str) -> None:
     """알림 단계별 처리 — TTS 재생 + 2단계 이상은 BE 팔 액션 요청."""
     logger.warning("자세 알림 발동 (level=%d): %s", event.level, event.message)
 
-    # TTS 직접 재생 (1호기 스피커)
+    # FE SystemLog 알림 — wake/E-Stop/모드변경과 동일 패턴(post_event → BE → WS broadcast).
+    try:
+        from system_heartbeat import post_event
+        post_event(f"[거북목 알림] (level={event.level}): {event.message}", level="warn")
+    except Exception:
+        pass
+
     try:
         import asyncio
         import tempfile
@@ -106,7 +106,6 @@ def _handle_alert(event: AlertEvent, be_url: str) -> None:
     except Exception as e:
         logger.error("자세 알림 TTS 실패: %s", e)
 
-    # 2단계 이상: BE에 물병 밀기 액션 요청
     if event.level >= 2 and be_url:
         try:
             resp = requests.post(
@@ -135,7 +134,13 @@ def _handle_drowsy_tap(event: AlertEvent, be_url: str) -> None:
 
     logger.warning("졸음 tap 트리거 발동: %s", event.message)
 
-    # TTS 재생 (1호기 스피커)
+    # FE SystemLog 알림 — _handle_alert 와 동일 패턴.
+    try:
+        from system_heartbeat import post_event
+        post_event(f"[졸음 감지] (level={event.level}): {event.message}", level="warn")
+    except Exception:
+        pass
+
     try:
         import asyncio
         import tempfile
@@ -150,7 +155,6 @@ def _handle_drowsy_tap(event: AlertEvent, be_url: str) -> None:
     except Exception as e:
         logger.error("졸음 TTS 실패: %s", e)
 
-    # BE에 tap 액션 직접 요청 (LLM 우회)
     if be_url:
         try:
             resp = requests.post(
@@ -175,13 +179,8 @@ def _handle_drowsy_tap(event: AlertEvent, be_url: str) -> None:
 
 
 def _push_posture_to_be(be_url: str, payload: dict) -> None:
-    """BE POST /api/posture/update 호출. 실패 시 warn만."""
     try:
-        resp = requests.post(
-            f"{be_url}/api/posture/update",
-            json=payload,
-            timeout=2.0,
-        )
+        resp = requests.post(f"{be_url}/api/posture/update", json=payload, timeout=2.0)
         if resp.status_code != 200:
             logger.warning("BE posture push 실패: status=%d", resp.status_code)
     except Exception as e:
@@ -189,34 +188,40 @@ def _push_posture_to_be(be_url: str, payload: dict) -> None:
 
 
 def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_url: str = "") -> bool:
-    """D405Camera + PostureEngine을 데몬 스레드로 시작.
+    """D405Camera + (옵션) PostureEngine을 데몬 스레드로 시작.
 
-    posture_store[0]: WS용 dict (간략)
-    posture_store[1]: BE용 dict (상세)
-    D405 연결 실패 시 False 반환 (best-effort).
+    PostureEngine import/init 실패해도 D405Camera만 연결되면 Front 영상 업로드는 계속됨.
+    Returns: PostureEngine 가동 성공 시 True.
     """
     try:
         from vision.vision_D405_camera import D405Camera
-        from vision.posture.engine import PostureEngine
     except ImportError as e:
-        logger.warning("PostureEngine 임포트 실패, 자세 전송 비활성화: %s", e)
+        logger.warning("D405Camera 임포트 실패, Front 영상/자세 모두 비활성화: %s", e)
         return False
 
     try:
         cam405 = D405Camera()
         cam405.start()
     except Exception as e:
-        logger.warning("D405 카메라 연결 실패, 자세 전송 비활성화: %s", e)
+        logger.warning("D405 카메라 연결 실패, Front 영상/자세 비활성화: %s", e)
         return False
 
-    engine = PostureEngine(cam405)
-    engine.start_calibration(time.monotonic())
-    logger.info("D405 PostureEngine 시작 (캘리브레이션 중...)")
-
-    policy = TriggerPolicy()
-    dismiss_watcher = DismissWatcher()
+    engine = None
+    policy = None
+    dismiss_watcher = None
+    try:
+        from vision.posture.engine import PostureEngine
+        engine = PostureEngine(cam405)
+        engine.start_calibration(time.monotonic())
+        policy = TriggerPolicy()
+        dismiss_watcher = DismissWatcher()
+        logger.info("D405 PostureEngine 시작 (캘리브레이션 중...)")
+    except Exception as e:
+        logger.warning("PostureEngine init 실패 (Front 영상 업로드만 계속): %s", e)
 
     def _loop():
+        last_upload_time = 0.0
+        upload_interval = 0.2  # 5fps
         try:
             while True:
                 frame = cam405.read()
@@ -224,18 +229,24 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
                     time.sleep(0.033)
                     continue
                 now = time.monotonic()
+
+                if now - last_upload_time >= upload_interval:
+                    enqueue_frame(_frame_upload_queue, "front", getattr(frame, "color", None))
+                    last_upload_time = now
+
+                if engine is None:
+                    continue
+
                 result = engine.process(frame, now)
                 if result is not None:
                     with posture_lock:
                         posture_store[0] = _build_posture_for_ws(result)
                         posture_store[1] = _build_posture_for_be(result)
 
-                    # dismiss 요청 체크 (coordinator "괜찮아" 등 발화)
                     if dismiss_watcher.check(now):
                         policy.dismiss(now)
                         logger.info("자세 알림 1시간 비활성화 (dismiss 요청 감지)")
 
-                    # 트리거 정책 업데이트 — 자세 30분 누적 / 졸음 10+10초
                     is_eyes_closed = result.face_metrics.is_eyes_closed if result.face_metrics else False
                     event = policy.update(result.main_status, now, is_eyes_closed=is_eyes_closed)
                     if event:
@@ -245,136 +256,69 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
                             _handle_alert(event, be_url)
 
                     if logger.isEnabledFor(logging.DEBUG):
-                        logger.debug(
-                            "posture=%s 누적=%.1f분",
-                            result.main_status,
-                            policy.accumulated_min,
-                        )
+                        logger.debug("posture=%s 누적=%.1f분", result.main_status, policy.accumulated_min)
         except Exception as e:
-            logger.error("D405 posture loop 에러: %s", e)
+            logger.error("D405 loop 에러: %s", e, exc_info=True)
         finally:
-            engine.close()
+            if engine is not None:
+                engine.close()
             cam405.stop()
 
-    threading.Thread(target=_loop, daemon=True, name="posture-d405").start()
-    return True
+    threading.Thread(target=_loop, daemon=True, name="d405-loop").start()
+    return engine is not None
 
 
 def main():
-    parser = argparse.ArgumentParser("Jabis Vision Pipeline")
+    parser = argparse.ArgumentParser("Jabis Front Camera / Posture Pipeline (1호기)")
     parser.add_argument("--server", default=f"ws://{_BACKEND_HOST}:9000/ws",
                         help="2호기 웹소켓 주소 (env: BACKEND_HOST 로 host override 가능)")
-    parser.add_argument("--be-url", default="", help="BE 주소 (예: http://192.168.100.100:8000). 비워두면 BE push 비활성화")
-    parser.add_argument("--fps", type=int, default=5, help="객체 감지 네트워크 전송 초당 횟수 (기본 5fps)")
-    parser.add_argument("--cam-h", type=float, default=0.55, help="카메라 마운트 높이 m (기본 0.55)")
+    parser.add_argument("--be-url", default="", help="BE 주소 (예: http://192.168.10.2:8000)")
     parser.add_argument("--posture-interval", type=float, default=15.0, help="자세 데이터 전송 주기 초 (기본 15)")
-    parser.add_argument("--display", action="store_true", help="카메라 화면 창 표시 (디스플레이 환경에서만 사용)")
     args = parser.parse_args()
 
     be_url = args.be_url.rstrip("/")
     if not be_url:
-        logger.warning("--be-url 미설정: BE posture push 비활성화. FE 실시간 그래프 미동작.")
+        logger.warning("--be-url 미설정: BE posture push 비활성화.")
 
-    # 1. 네트워크 클라이언트 시작
+    global _frame_upload_queue
+    _frame_upload_queue = start_upload_worker(be_url)
+
     logger.info(f"서버({args.server}) 연결 준비 중...")
     client = JabisClient(uri=args.server)
     client.start()
     time.sleep(2)
 
-    # 2. D405 PostureEngine 데몬 스레드 시작 (best-effort)
     posture_lock = threading.Lock()
-    posture_store: list = [None, None]  # [0]=WS용, [1]=BE용
+    posture_store: list = [None, None]
     posture_enabled = _start_posture_thread(posture_lock, posture_store, be_url)
     if not posture_enabled:
         logger.info("자세 전송 비활성화 상태로 계속합니다.")
 
-    # 3. D456 비전 카메라 및 YOLO 디텍터 시작
-    logger.info("D456 카메라 및 YOLO 초기화 중...")
-    try:
-        camera = RealsenseCamera(fps=30)
-        camera.start()
-    except Exception as e:
-        logger.error(f"D456 카메라 시작 실패: {e}")
-        return
-
-    detector = YoloDetector(cam_h=args.cam_h)
-
-    logger.info("비전 파이프라인 시작. 객체 인식 결과를 2호기로 전송합니다.")
-
-    send_interval = 1.0 / args.fps
-    last_send_time = time.time()
-    last_posture_time = 0.0  # 즉시 첫 번째 posture 전송
-    latest_detections: list = []
-
-    if args.display:
-        cv2.namedWindow("Jabis Vision Pipeline")
+    logger.info("Front 카메라 파이프라인 시작.")
+    last_posture_time = 0.0
 
     try:
         while True:
-            frame_data = camera.read()
-            if frame_data is None:
-                continue
-
-            color_image, depth_colormap, depth_frame = frame_data
-
-            # YOLO 감지
-            detections = detector.detect(
-                color_image,
-                depth_frame=depth_frame,
-                depth_intrinsics=camera.depth_intrinsics,
-            )
-            latest_detections = detections
-
             current_time = time.time()
-
-            # 객체 감지 결과 전송 (fps 제한)
-            if current_time - last_send_time >= send_interval:
-                if detections:
-                    objects_data = [det.to_dict() for det in detections]
-                    client.send_perception(objects_data)
-                    logger.info(f"객체 전송 완료 (객체 수: {len(objects_data)})")
-                last_send_time = current_time
-
-            # 자세 데이터 주기 전송 (posture_interval마다, 객체 감지 여부와 무관)
             if posture_enabled and current_time - last_posture_time >= args.posture_interval:
                 with posture_lock:
                     ws_posture = posture_store[0]
                     be_posture = posture_store[1]
 
-                # 2호기 WS: objects + posture (간략 스키마)
-                objects_data = [det.to_dict() for det in latest_detections]
-                client.send_full_perception(objects=objects_data, posture=ws_posture)
+                client.send_full_perception(objects=[], posture=ws_posture)
                 status = ws_posture.get("main_status", "none") if ws_posture else "캘리브레이션 중"
-                logger.info(f"자세 WS 전송 완료 (status={status}, 객체={len(objects_data)})")
+                logger.info(f"자세 WS 전송 완료 (status={status})")
 
-                # BE REST: 상세 posture push (api_contract §8.1)
                 if be_url and be_posture:
                     _push_posture_to_be(be_url, be_posture)
                     logger.info(f"자세 BE push 완료 (main_status={be_posture.get('main_status')})")
 
                 last_posture_time = current_time
 
-            # 디스플레이 모드
-            if args.display:
-                draw_detections(color_image, detections, color=(0, 255, 0))
-                cv2.putText(color_image, f"Server: {args.server}", (10, 20),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-                tx_status = "SENDING" if detections else "NO DETECT"
-                tx_color = (0, 255, 0) if detections else (0, 0, 255)
-                cv2.putText(color_image, f"Status: {tx_status}", (10, 45),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, tx_color, 1)
-                images = np.hstack((color_image, depth_colormap))
-                cv2.imshow("Jabis Vision Pipeline", images)
-                if cv2.waitKey(1) & 0xFF == ord("q"):
-                    logger.info("종료 요청됨.")
-                    break
-
+            time.sleep(0.5)
     except KeyboardInterrupt:
         logger.info("종료 중... (Ctrl+C)")
     finally:
-        camera.stop()
-        if args.display:
-            cv2.destroyAllWindows()
         logger.info("모든 자원이 해제되었습니다.")
 
 

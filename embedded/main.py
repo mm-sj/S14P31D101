@@ -28,6 +28,7 @@ import sys
 
 from lcd.serial_bridge import SerialBridge
 from llm.prompt_v3 import SYSTEM_PROMPT_V3
+from system_heartbeat import start_heartbeat_thread
 from llm.reason import DEFAULT_HOST, DEFAULT_MODEL, DEFAULT_PORT, OllamaReasoner
 from mode.router import ModeRouter
 from mode.state import MODE_STATE
@@ -109,6 +110,11 @@ def main() -> int:
     )
     log = logging.getLogger("main")
 
+    # 시연용 콘솔 가독성 — 시끄러운 외부 모듈은 WARNING 이상만.
+    for noisy in ("urllib3", "urllib3.connectionpool", "matplotlib",
+                  "matplotlib.font_manager", "asyncio", "websockets"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
     # S14P31D101-312: 부팅 휘발 방지를 위해 운영 진입 시 mic gain 강제 (5/7, 0dB)
     _set_mic_gain()
 
@@ -117,6 +123,7 @@ def main() -> int:
         keyword_models=KEYWORD_MODELS,
         thresholds=THRESHOLDS,
         cooldowns=COOLDOWNS,
+        inference_framework="onnx",  # stop_ko.onnx + hey_jarvis(.onnx) 혼합 사용
     )
 
     hotwords = load_hotwords_from_env()
@@ -158,14 +165,56 @@ def main() -> int:
     lcd_bridge = None
     if args.lcd_port.lower() != "none":
         log.info(f"LCD SerialBridge → {args.lcd_port}")
+
+        # LCD 터치 → 음성/FE 와 같은 BE 진입점(/api/robot/mode) 으로 통합.
+        # 단순 MODE_STATE.set 만으로는 BE 가 status 타입을 처리 안 해서 (server.py
+        # broadcast 분기 누락 → BE jetson_bridge.status 핸들러 dead code) DB 저장,
+        # ACT 트리거(run_mode_sequence), FE 모드 갱신이 전부 누락됨.
+        # MODE_STATE.set 은 즉각적 LCD 화면 피드백용으로 유지하고, 추가로 BE 호출.
+        _backend_host = os.environ.get("BACKEND_HOST", "192.168.10.2")
+        _be_mode_url = f"http://{_backend_host}:8000/api/robot/mode"
+
+        def _on_lcd_touch(mode: str) -> None:
+            MODE_STATE.set(mode, source="lcd_touch")  # 로컬 즉시 갱신 + 로컬 LCD 리스너 발동
+
+            def _post_to_be() -> None:
+                try:
+                    import httpx
+                    with httpx.Client(timeout=5.0) as client:
+                        resp = client.post(_be_mode_url, json={"mode": mode})
+                    if resp.status_code == 200:
+                        log.info(f"LCD 터치 → BE /api/robot/mode {mode} OK")
+                    else:
+                        log.warning(f"LCD 터치 → BE /api/robot/mode {mode} 실패 (status={resp.status_code})")
+                except Exception as e:
+                    log.warning(f"LCD 터치 → BE /api/robot/mode 에러: {e}")
+
+            import threading
+            threading.Thread(target=_post_to_be, daemon=True).start()
+
         lcd_bridge = SerialBridge(
             port=args.lcd_port,
-            on_touch_event=lambda mode: MODE_STATE.set(mode, source="lcd_touch"),
+            on_touch_event=_on_lcd_touch,
             on_estop=lambda: ws_publisher.send_estop(reason="LCD Touch E-Stop"),
             on_estop_resume=lambda: ws_publisher.send_estop_resume(),
         )
     else:
         log.info("LCD 비활성화 (--lcd-port=none)")
+
+    # BE SystemLog 용 heartbeat (LCD/Audio 연결 상태) — BACKEND_HOST 미설정 시 no-op
+    start_heartbeat_thread(lcd_bridge)
+
+    # 모드 변경 → FE SystemLog. listener 는 set() 의 락 해제 후 호출되므로 deadlock 안전.
+    _SOURCE_LABEL = {"lcd_touch": "터치", "keyword": "음성", "llm": "AI"}
+    def _on_mode_change(old: str, new: str, source: str) -> None:
+        # post_event 는 동기 HTTP (timeout 0.5s) — listener 체인 블록 방지 위해 별도 스레드.
+        import threading
+        msg = f"🎚 모드 변경: {old} → {new} ({_SOURCE_LABEL.get(source, source)})"
+        threading.Thread(
+            target=lambda: __import__("system_heartbeat").post_event(msg),
+            daemon=True,
+        ).start()
+    MODE_STATE.subscribe(_on_mode_change)
 
     coord = Coordinator(
         detector=detector,

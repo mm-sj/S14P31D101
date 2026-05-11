@@ -1,4 +1,5 @@
 import asyncio
+import time
 from typing import Dict
 
 # NO SIGNAL 대체용 최소 JPEG (1x1 검정 픽셀, cv2 없이 동작)
@@ -47,10 +48,31 @@ class VisionManager:
             "arm-left": asyncio.Event(),
             "arm-right": asyncio.Event()
         }
+        # liveness watchdog — 카메라 별 마지막 frame 도달 시각 (monotonic).
+        # 0.0 = 아직 한 번도 받은 적 없음.
+        self.last_frame_time: Dict[str, float] = {
+            "top": 0.0,
+            "front": 0.0,
+            "arm-left": 0.0,
+            "arm-right": 0.0,
+        }
 
     def update_frame(self, camera_id: str, frame_bytes: bytes):
         if camera_id in self.frames:
             self.frames[camera_id] = frame_bytes
+            self.last_frame_time[camera_id] = time.monotonic()
+            self.events[camera_id].set()
+            self.events[camera_id].clear()
+
+    def mark_disconnected(self, camera_id: str):
+        """워치독이 끊김을 감지했을 때 호출 — 즉시 NO_SIGNAL 로 전환해 FE 화면을 검정으로 떨어뜨림.
+
+        last_frame_time=0.0 으로 되돌려 워치독이 같은 카메라에 재발송하지 않게 함.
+        다음 update_frame() 호출 시 정상 시각으로 복귀.
+        """
+        if camera_id in self.frames:
+            self.frames[camera_id] = _NO_SIGNAL_JPEG
+            self.last_frame_time[camera_id] = 0.0
             self.events[camera_id].set()
             self.events[camera_id].clear()
 
@@ -58,13 +80,19 @@ class VisionManager:
         return self.frames.get(camera_id, b"")
 
     async def get_frame_generator(self, camera_id: str):
-        """MJPEG 스트리밍을 위한 제너레이터 (카메라 없으면 빈 JPEG 송출)"""
+        """MJPEG 스트리밍을 위한 제너레이터.
+
+        timeout 시 회색을 매번 끼워넣으면 송신 측 jitter 만으로도 영상이 깜빡임.
+        한 번이라도 실제 frame 을 받은 카메라라면 마지막 frame 을 유지하고,
+        아직 한 번도 못 받은 카메라에 한해서만 NO_SIGNAL placeholder 를 송출.
+        """
         while True:
             try:
                 await asyncio.wait_for(self.events[camera_id].wait(), timeout=0.5)
                 frame = self.frames[camera_id]
             except asyncio.TimeoutError:
-                frame = _NO_SIGNAL_JPEG
+                # 직전 실제 frame 이 있으면 그대로 유지, 없으면 NO_SIGNAL
+                frame = self.frames[camera_id] or _NO_SIGNAL_JPEG
 
             if not frame:
                 continue

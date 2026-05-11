@@ -194,6 +194,12 @@ class VoicePipeline:
         if self._state_machine is not None:
             self._state_machine.transition(VoiceState.WAKE)
 
+        try:
+            from system_heartbeat import post_event
+            post_event(f"🎙 자비스 감지 (score={score:.2f}) — 듣는 중")
+        except Exception:
+            pass
+
         self._stt.start_session(
             on_text=self._wrap_on_text(),
             on_partial=self._on_partial,
@@ -205,6 +211,11 @@ class VoicePipeline:
             try:
                 self._on_text(text)
             finally:
+                try:
+                    from system_heartbeat import post_event
+                    post_event("✓ STT 세션 종료")
+                except Exception:
+                    pass
                 if self._state_machine is not None:
                     self._state_machine.transition(VoiceState.IDLE)
         return wrapped

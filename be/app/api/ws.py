@@ -37,17 +37,23 @@ _clients: list[WebSocket] = []
 
 
 async def broadcast(message: str):
-    """연결된 모든 FE 클라이언트에 메시지 전송"""
+    """연결된 모든 FE 클라이언트에 메시지 전송.
+
+    list(_clients) 스냅샷으로 순회 — await 중에 _clients 가 다른 곳에서
+    변경돼도 이 broadcast 는 누락 없이 끝까지 시도. 이미 제거된 stale
+    client 에 대해서는 remove 가드로 ValueError 회피.
+    """
     disconnected = []
-    for client in _clients:
+    for client in list(_clients):
         try:
             await client.send_text(message)
         except Exception:
             disconnected.append(client)
 
     for client in disconnected:
-        _clients.remove(client)
-        logger.info("[ws] FE 클라이언트 제거 (연결 끊김)")
+        if client in _clients:
+            _clients.remove(client)
+            logger.info("[ws] FE 클라이언트 제거 (연결 끊김)")
 
 
 async def _heartbeat_loop():
@@ -71,6 +77,27 @@ async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
     _clients.append(websocket)
     logger.info(f"[ws] FE 클라이언트 연결 (총 {len(_clients)}개)")
+
+    # 새로 연결된 FE 에게 이미 살아있는 카메라/장비들의 "연결됨" 로그 재전송 —
+    # 첫 frame/heartbeat 도달 시점에 이 FE 가 아직 안 붙어있어 broadcast 가 유실됐을
+    # 경우를 보정.
+    try:
+        from app.api.vision import get_connected_camera_labels
+        from app.api.system import get_connected_device_labels
+        for label in get_connected_camera_labels():
+            await websocket.send_text(json.dumps({
+                "type": "log",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "data": {"level": "info", "message": f"📷 {label} 연결됨"},
+            }))
+        for label in get_connected_device_labels():
+            await websocket.send_text(json.dumps({
+                "type": "log",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "data": {"level": "info", "message": f"{label} 연결됨"},
+            }))
+    except Exception as e:
+        logger.debug(f"[ws] 장비 상태 replay 실패: {e}")
 
     try:
         while True:
@@ -97,11 +124,19 @@ def setup(app):
     async def _start_background_tasks():
         # 실제 로봇 연결 브릿지 시작
         asyncio.create_task(jetson_bridge.run_bridge())
-        
+
         # FE 테스트를 위한 가짜 데이터 시뮬레이션 시작
         asyncio.create_task(mock_gen.run_simulation())
-        
+
         # 하트비트 시작
         asyncio.create_task(_heartbeat_loop())
-        
-        logger.info("[ws] 브릿지, 시뮬레이터, heartbeat 백그라운드 태스크 시작")
+
+        # 카메라 liveness watchdog — 끊김 감지 시 SystemLog 발송
+        from app.api.vision import camera_liveness_watchdog
+        asyncio.create_task(camera_liveness_watchdog())
+
+        # 장비(LCD/Audio) liveness watchdog
+        from app.api.system import device_liveness_watchdog
+        asyncio.create_task(device_liveness_watchdog())
+
+        logger.info("[ws] 브릿지, 시뮬레이터, heartbeat, 카메라/장비 watchdog 백그라운드 태스크 시작")

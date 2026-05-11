@@ -12,6 +12,20 @@ SELECTED_SIDE=""
 
 cd "$ROOT_DIR"
 
+VENV_DIR="$ROOT_DIR/.venv"
+PYTHON_BIN="$VENV_DIR/bin/python"
+# Fast path for robot eval: bypass `uv run` dependency checks during hot mode switches.
+# VIRTUAL_ENV/PATH preserve the important activation side effects; PYTHONPATH is left unchanged.
+# Fallback keeps CLI diagnostics usable if the repo venv has not been created yet.
+if [[ ! -x "$PYTHON_BIN" ]]; then
+  echo "[warn] repo venv python not found: $PYTHON_BIN" >&2
+  echo "[warn] falling back to PATH python; run ./scripts/bootstrap.sh to recreate .venv." >&2
+  PYTHON_BIN="$(command -v python3 || command -v python || true)"
+else
+  export VIRTUAL_ENV="$VENV_DIR"
+  export PATH="$VENV_DIR/bin:$PATH"
+fi
+
 # === Profile selection helpers ===
 list_eval_profiles() {
   local f
@@ -148,9 +162,9 @@ fi
 export EVAL_ENV
 echo "[eval] EVAL_ENV=$EVAL_ENV"
 
-if ! command -v uv >/dev/null 2>&1; then
-  echo "uv command not found."
-  echo "먼저 ./scripts/bootstrap.sh 를 실행하세요."
+if [[ -z "$PYTHON_BIN" || ! -x "$PYTHON_BIN" ]]; then
+  echo "python interpreter not found."
+  echo "먼저 ./scripts/bootstrap.sh 를 실행해 .venv 를 생성하세요."
   exit 1
 fi
 
@@ -300,7 +314,7 @@ resolve_realsense_serial() {
     return 0
   fi
 
-  uv run python - <<'PY'
+  "$PYTHON_BIN" - <<'PY'
 import sys
 import pyrealsense2 as rs
 
@@ -504,7 +518,7 @@ fi
 
 goto_rest() {
   local mode="$1"
-  uv run python scripts/lerobot/calibration/internal/goto_rest.py \
+  "$PYTHON_BIN" scripts/lerobot/calibration/internal/goto_rest.py \
     --mode="$mode" \
     --leader-rest-pose "$LEADER_REST_POSE" \
     --follower-rest-pose "$FOLLOWER_REST_POSE"
@@ -557,7 +571,7 @@ setup_aux_camera_arm() {
   fi
 
   local -a aux_cmd=(
-    uv run python scripts/lerobot/calibration/internal/goto_follower_pose.py
+    "$PYTHON_BIN" scripts/lerobot/calibration/internal/goto_follower_pose.py
     --pose "$pose_path"
   )
   if [[ "${AUX_CAMERA_ARM_HOLD:-true}" == "true" ]]; then
@@ -580,7 +594,7 @@ setup_aux_camera_arm() {
 }
 
 print_policy_preflight() {
-  uv run python - "$POLICY_REPO_ID" <<'PY'
+  "$PYTHON_BIN" - "$POLICY_REPO_ID" <<'PY'
 from __future__ import annotations
 
 import json
@@ -714,6 +728,15 @@ final_park() {
   goto_rest park || echo "[warn] final park 실패 (무시하고 종료)"
 }
 on_exit() {
+  # 카메라를 먼저 돌려줌 — final_park 블로킹 전에 FE 영상 복구
+  if [[ "${WRIST_SENDER_WAS_RUNNING:-false}" == "true" ]]; then
+    echo "[wrist] wrist_to_server 재기동"
+    ( cd "$ROOT_DIR" && nohup .venv/bin/python scripts/wrist_to_server.py > /tmp/wrist_to_server.log 2>&1 & )
+  fi
+  if [[ "${TOP_SENDER_WAS_RUNNING:-false}" == "true" ]]; then
+    echo "[top] top_to_server 재기동"
+    ( cd "$ROOT_DIR" && nohup .venv/bin/python scripts/top_to_server.py > /tmp/top_to_server.log 2>&1 & )
+  fi
   final_park
   cleanup_aux_camera_arm
 }
@@ -733,9 +756,7 @@ export LEROBOT_ACTION_RAW_LOG_FILE="$RUN_RAW_LOG_FILE"
 export PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}"
 
 BASE_CMD=(
-  uv
-  run
-  python
+  "$PYTHON_BIN"
   scripts/lerobot/runtime/record_with_safety.py
   "--robot.type=${ROBOT_TYPE}"
   "--robot.port=${ROBOT_PORT}"
@@ -823,6 +844,23 @@ else
   echo "[safe] AUTO_REST_MOVES=false 이므로 초기 prep 이동을 건너뜁니다."
   echo "[safe] 필요하면 직접 실행하세요:"
   echo "       ./scripts/lerobot/14_rest_test.sh ${SELECTED_SIDE:+--side $SELECTED_SIDE }prep"
+fi
+
+# 카메라 배턴 터치: wrist_to_server 가 떠있다면 SIGTERM 후 0.5~1초 대기 (lerobot 점유 인계)
+WRIST_SENDER_WAS_RUNNING=false
+if pkill -SIGTERM -f "scripts/wrist_to_server.py" 2>/dev/null; then
+  WRIST_SENDER_WAS_RUNNING=true
+  echo "[wrist] wrist_to_server 일시 중지 (lerobot 카메라 점유 인계)"
+  sleep 1
+fi
+
+# 카메라 배턴 터치: top_to_server (D456) 도 동일 패턴. 00c49f5 에서 D456 이 2호기로
+# 이전된 후 추가 — 누락 시 lerobot 이 D456 을 EBUSY 로 못 열고 죽음.
+TOP_SENDER_WAS_RUNNING=false
+if pkill -SIGTERM -f "scripts/top_to_server.py" 2>/dev/null; then
+  TOP_SENDER_WAS_RUNNING=true
+  echo "[top] top_to_server 일시 중지 (lerobot D456 점유 인계)"
+  sleep 1
 fi
 
 for ((i=1; i<=NUM_EPISODES; i++)); do
