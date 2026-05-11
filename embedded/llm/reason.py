@@ -165,7 +165,7 @@ class OllamaReasoner:
             "format": "json",
             "options": {
                 "temperature": 0.1,
-                "num_predict": 100,
+                "num_predict": 60,
                 "num_ctx": int(os.getenv("LLM_NUM_CTX", "8192")),
             },
             "keep_alive": _coerce_keep_alive(os.getenv("LLM_KEEP_ALIVE", "-1")),
@@ -179,7 +179,15 @@ class OllamaReasoner:
                 with httpx.Client(timeout=self._timeout) as client:
                     resp = client.post(self._url, json=payload)
                     resp.raise_for_status()
-                    content = resp.json()["message"]["content"]
+                    data = resp.json()
+                    # length 잘림 → np 늘려 1회 재시도
+                    if data.get("done_reason") == "length" and payload["options"]["num_predict"] < 200:
+                        logger.info(f"[length_retry] np={payload['options']['num_predict']} 잘림 → np=200 재호출")
+                        payload["options"]["num_predict"] = 200
+                        resp = client.post(self._url, json=payload)
+                        resp.raise_for_status()
+                        data = resp.json()
+                    content = data["message"]["content"]
             except Exception as e:
                 print(f"[llm.reason] Ollama 호출 실패 (attempt {attempt}/{attempts}): {e}")
                 return dict(FALLBACK_RESPONSE)
@@ -231,7 +239,7 @@ class OllamaReasoner:
                 "format": "json",
                 "options": {
                     "temperature": 0.1,
-                    "num_predict": 100,
+                    "num_predict": 60,
                     "num_ctx": int(os.getenv("LLM_NUM_CTX", "8192")),
                 },
                 "keep_alive": _coerce_keep_alive(os.getenv("LLM_KEEP_ALIVE", "-1")),
@@ -241,7 +249,14 @@ class OllamaReasoner:
                 with httpx.Client(timeout=self._timeout) as client:
                     resp = client.post(self._url, json=payload)
                     resp.raise_for_status()
-                    content = resp.json()["message"]["content"]
+                    data = resp.json()
+                    if data.get("done_reason") == "length" and payload["options"]["num_predict"] < 200:
+                        logger.info(f"[length_retry] np={payload['options']['num_predict']} 잘림 → np=200 재호출")
+                        payload["options"]["num_predict"] = 200
+                        resp = client.post(self._url, json=payload)
+                        resp.raise_for_status()
+                        data = resp.json()
+                    content = data["message"]["content"]
             except Exception as e:
                 print(f"[llm.reason_with_hint] 호출 실패 (attempt {attempt}/{attempts}): {e}")
                 return dict(FALLBACK_RESPONSE)

@@ -189,7 +189,7 @@ class Settings:
     llm_target: str = "local"       # local | remote
     model: str = DEFAULT_MODEL
     think: bool = False
-    num_predict: int = 100
+    num_predict: int = 60
     prompt_version: str = DEFAULT_PROMPT
     keep_alive: str = os.getenv("LLM_KEEP_ALIVE", "-1")
     tts: bool = os.getenv("BENCH_TTS", "1") == "1"
@@ -374,12 +374,20 @@ def call_ollama(text: str, s: Settings) -> tuple[dict[str, Any], bool, dict[str,
         "think": s.think,
     }
 
+    LENGTH_RETRY_NP = 200
     t_send = time.perf_counter()
     try:
         with httpx.Client(timeout=s.timeout) as client:
             resp = client.post(s.url, json=payload)
             resp.raise_for_status()
             data = resp.json()
+            # length truncation → np 늘려 1회 재시도
+            if data.get("done_reason") == "length" and s.num_predict < LENGTH_RETRY_NP:
+                print(f"{C.YELLOW}[retry] length 잘림 (np={s.num_predict}) → np={LENGTH_RETRY_NP} 재호출{C.RESET}")
+                payload["options"]["num_predict"] = LENGTH_RETRY_NP
+                resp = client.post(s.url, json=payload)
+                resp.raise_for_status()
+                data = resp.json()
     except Exception as e:
         print(f"{C.RED}[ollama] 호출 실패: {e}{C.RESET}")
         return ({"action": "speak_only", "tts_text": "(call failed)"}, False,
@@ -715,7 +723,7 @@ def main() -> int:
     ap.add_argument("--prompt", choices=list(PROMPTS), default=DEFAULT_PROMPT)
     ap.add_argument("--num-predict", type=int, default=100)
     ap.add_argument("--think", action="store_true")
-    ap.add_argument("--stt-model", default=os.environ.get("STT_MODEL", "small"),
+    ap.add_argument("--stt-model", default=os.environ.get("STT_MODEL", "base"),
                     help="faster-whisper 모델 사이즈 (tiny/base/small/medium)")
     args = ap.parse_args()
 
