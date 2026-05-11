@@ -582,22 +582,110 @@ class PTTRecorder:
 # wake 모드 (opt-in)
 # ────────────────────────────────────────────────────────────────────
 
+_WAKE_DEBUG = os.environ.get("WAKE_DEBUG", "0") not in ("", "0", "false", "False")
+
+
+def _wake_log(msg: str) -> None:
+    if _WAKE_DEBUG:
+        print(f"{C.DIM}[wake] {msg}{C.RESET}", flush=True)
+
+
+def _find_jabra_alsa_card() -> Optional[int]:
+    """/proc/asound/cards 에서 Jabra 카드 인덱스 동적 탐색 (main.py 동등)."""
+    try:
+        with open("/proc/asound/cards", encoding="utf-8") as f:
+            for line in f:
+                if "Jabra" not in line:
+                    continue
+                stripped = line.lstrip()
+                return int(stripped.split(" ", 1)[0])
+    except Exception:
+        return None
+    return None
+
+
+def _force_mic_gain() -> None:
+    """Jabra mic capture volume을 운영값(5/7, 0dB)으로 강제 (main.py 동등).
+
+    부팅 시 2/7(-9dB)로 회귀하면 wake 인식률 급락 (S14P31D101-312). bench는
+    main.py를 거치지 않으므로 wake 모드 진입 시 직접 강제.
+    BENCH_SKIP_MIC_GAIN=1 로 끌 수 있음.
+    """
+    if os.environ.get("BENCH_SKIP_MIC_GAIN", "0") not in ("", "0", "false", "False"):
+        _wake_log("BENCH_SKIP_MIC_GAIN — mic gain 강제 스킵")
+        return
+    card = _find_jabra_alsa_card()
+    if card is None:
+        _wake_log("Jabra ALSA 카드 미발견 — gain 설정 스킵")
+        return
+    try:
+        import subprocess as _sp
+        _sp.run(
+            ["amixer", "-c", str(card), "sset", "Mic", "5"],
+            check=True, capture_output=True, text=True,
+        )
+        _wake_log(f"mic gain 강제 → card={card} Mic=5/7 (0dB)")
+    except FileNotFoundError:
+        _wake_log("amixer not found — gain 설정 스킵")
+    except Exception as e:
+        _wake_log(f"amixer 실패 card={card}: {e!r}")
+
+
 class WakeRecorder:
     """openWakeWord 트리거 → STT VAD endpoint 까지 캡처.
 
     mic_capture_ms 는 wake_at → endpoint_at 시간 (자비스 꼬리 + 발화 + trailing silence).
     실제 음성 길이보다 길게 잡힘 — 운영 latency 정의와 일치.
+
+    WAKE_DEBUG=1 환경변수로 청크 단위 디버그 출력(2초마다 score, wake/endpoint timing).
     """
     def __init__(self, device: Optional[int]) -> None:
-        from voice.detector import MultiWakeWordDetector
+        from voice.detector import _find_jabra_device
 
-        self._detector = MultiWakeWordDetector(
-            keyword_models={"jarvis": "hey_jarvis"},
-            thresholds={"jarvis": 0.5},
-            cooldowns={"jarvis": 1.5},
-            inference_framework=os.environ.get("OWW_FRAMEWORK", "tflite"),
+        _force_mic_gain()
+
+        # Jarvis 레퍼런스(/home/soypark/Jarvis/voice/wakeword.py)와 동일한 설정 채택.
+        # tflite 모델 + tflite framework 가 ONNX 변환본보다 정확도 훨씬 높음 (실측).
+        # MultiWakeWordDetector 는 .onnx melspec/embedding을 강제 로드해서 tflite 못 씀 →
+        # openwakeword.Model 직접 사용 (bench는 stop 키워드 불필요).
+        framework = os.environ.get("OWW_FRAMEWORK", "tflite")
+        self._threshold = float(os.environ.get("WAKE_THRESHOLD", "0.5"))
+        self._cooldown = float(os.environ.get("WAKE_COOLDOWN", "1.5"))
+        _wake_log(
+            f"init framework={framework} threshold={self._threshold} "
+            f"cooldown={self._cooldown}s (Jarvis 레퍼런스 동일)"
         )
+
+        try:
+            from openwakeword.model import Model as _OWWModel
+        except ImportError as e:
+            raise RuntimeError(f"openwakeword 미설치: {e}")
+
+        # tflite 면 builtin 모델 이름만 전달 (확장자 X). onnx 면 명시적 경로 필요.
+        if framework == "tflite":
+            # builtin tflite 자동 탐색 (openwakeword resources 디렉토리)
+            self._oww = _OWWModel(
+                inference_framework="tflite",
+                wakeword_models=["hey_jarvis"],
+            )
+        else:
+            self._oww = _OWWModel(
+                inference_framework="onnx",
+                wakeword_models=["hey_jarvis"],
+            )
+        self._wake_model_name = list(self._oww.models.keys())[0]
+        _wake_log(f"openwakeword model loaded: {self._wake_model_name!r}")
+        self._last_trigger = 0.0
+
+        # device 결정 — None 이면 Jabra 자동 탐색 (운영 동일).
+        if device is None:
+            try:
+                device = _find_jabra_device()
+                _wake_log(f"device auto → {device} (Jabra 탐색)")
+            except Exception as e:
+                _wake_log(f"Jabra 탐색 실패: {e!r} (시스템 기본 사용)")
         self._device = device
+
         self._lock = threading.Lock()
         self._buf: list[np.ndarray] = []
         self._wake_at: Optional[float] = None
@@ -607,32 +695,85 @@ class WakeRecorder:
         self._captured: Optional[np.ndarray] = None
         self._done = threading.Event()
 
+        # 디버그 카운터
+        self._chunks_pre_wake = 0
+        self._chunks_post_wake = 0
+        self._max_score_pre_wake = 0.0
+        self._max_rms_post_wake = 0.0
+        self._stream_started_at: float = 0.0
+        self._last_wake_score: float = 0.0
+
     def _cb(self, indata, frames, time_info, status):  # noqa: ARG002
+        if status and _WAKE_DEBUG:
+            _wake_log(f"stream status={status}")
         chunk = indata[:, 0].copy()
         chunk_i16 = (np.clip(chunk, -1, 1) * 32767.0).astype(np.int16)
         if self._wake_at is None:
-            self._detector.predict(chunk_i16)
-            for kw, _score in self._detector.check_triggers(chunk_i16):
-                if kw == "jarvis":
-                    self._wake_at = time.perf_counter()
-                    with self._lock:
-                        self._buf = []
-                        self._has_speech = False
-                        self._silence = 0.0
-                    return
+            self._chunks_pre_wake += 1
+            # openwakeword.Model.predict 는 dict 반환 (key=model name, val=score)
+            scores = self._oww.predict(chunk_i16)
+            sc = float(scores.get(self._wake_model_name, 0.0))
+            if sc > self._max_score_pre_wake:
+                self._max_score_pre_wake = sc
+            # 2초마다(25 chunks × 80ms) 진행상황 출력
+            if _WAKE_DEBUG and self._chunks_pre_wake % 25 == 0:
+                elapsed = time.perf_counter() - self._stream_started_at
+                _wake_log(
+                    f"listening t={elapsed:.1f}s chunks={self._chunks_pre_wake} "
+                    f"jarvis_score={sc:.3f} max={self._max_score_pre_wake:.3f}"
+                )
+            now = time.time()
+            if sc > self._threshold and now - self._last_trigger > self._cooldown:
+                self._last_trigger = now
+                self._wake_at = time.perf_counter()
+                self._last_wake_score = sc
+                print(
+                    f"{C.GREEN}🔴 wake! score={sc:.2f} — 녹음 중... "
+                    f"(말씀 끝나면 자동 종료){C.RESET}",
+                    flush=True,
+                )
+                _wake_log(
+                    f"TRIGGER score={sc:.3f} after {self._chunks_pre_wake} chunks "
+                    f"({(self._wake_at - self._stream_started_at):.2f}s) → 녹음 시작"
+                )
+                # 모델 buffer reset — 잔여 점수로 인한 즉시 재발화 방지 (Jarvis 동일).
+                try:
+                    self._oww.reset()
+                except Exception:
+                    pass
+                with self._lock:
+                    self._buf = []
+                    self._has_speech = False
+                    self._silence = 0.0
+                return
             return
         with self._lock:
             self._buf.append(chunk)
+        self._chunks_post_wake += 1
         rms = float(np.sqrt(np.mean(chunk ** 2)))
+        if rms > self._max_rms_post_wake:
+            self._max_rms_post_wake = rms
         dur = len(chunk) / SAMPLE_RATE
+        prev_speech = self._has_speech
         if rms >= 0.005:
             self._has_speech = True
             self._silence = 0.0
+            if not prev_speech:
+                _wake_log(
+                    f"speech onset rms={rms:.4f} "
+                    f"chunk={self._chunks_post_wake} (+{self._chunks_post_wake*0.08:.2f}s)"
+                )
         else:
             self._silence += dur
         limit = 0.8 if self._has_speech else 1.2
         if self._silence >= limit:
             self._endpoint_at = time.perf_counter()
+            cap_ms = (self._endpoint_at - self._wake_at) * 1000.0
+            _wake_log(
+                f"endpoint silence={self._silence:.2f}s (limit={limit}s) "
+                f"has_speech={self._has_speech} max_rms={self._max_rms_post_wake:.4f} "
+                f"capture={cap_ms:.0f}ms chunks={self._chunks_post_wake}"
+            )
             with self._lock:
                 self._captured = (np.concatenate(self._buf).astype(np.float32, copy=False)
                                   if self._buf else np.zeros(0, dtype=np.float32))
@@ -643,12 +784,35 @@ class WakeRecorder:
         self._done.clear()
         self._wake_at = None
         self._endpoint_at = None
+        self._chunks_pre_wake = 0
+        self._chunks_post_wake = 0
+        self._max_score_pre_wake = 0.0
+        self._max_rms_post_wake = 0.0
+        self._last_wake_score = 0.0
+
+        if _WAKE_DEBUG:
+            try:
+                import sounddevice as _sd
+                info = _sd.query_devices(self._device) if self._device is not None else _sd.query_devices(_sd.default.device[0])
+                _wake_log(
+                    f"open stream device={self._device} name={info['name']!r} "
+                    f"sr={SAMPLE_RATE} blocksize={CHUNK_SAMPLES}"
+                )
+            except Exception as e:
+                _wake_log(f"device 조회 실패: {e!r}")
+
+        self._stream_started_at = time.perf_counter()
         with sd.InputStream(
             device=self._device, channels=1, dtype="float32",
             samplerate=SAMPLE_RATE, blocksize=CHUNK_SAMPLES, callback=self._cb,
         ):
             print(f"{C.DIM}🎤 '자비스' 호출 대기 중... (Ctrl+C로 취소){C.RESET}")
             self._done.wait()
+        _wake_log(
+            f"session end wake_score={self._last_wake_score:.3f} "
+            f"pre={self._chunks_pre_wake} post={self._chunks_post_wake} "
+            f"max_score_pre={self._max_score_pre_wake:.3f}"
+        )
         audio = self._captured if self._captured is not None else np.zeros(0, dtype=np.float32)
         cap_ms = (self._endpoint_at - self._wake_at) * 1000.0 if self._wake_at else 0.0
         return audio, cap_ms
@@ -690,6 +854,7 @@ HELP_TEXT = f"""{C.BOLD}슬래시 커맨드{C.RESET}
   {C.CYAN}:fixture <id>{C.RESET}         fixture 텍스트를 mic 우회로 LLM 호출 (예: pp1)
   {C.CYAN}:ctx <id>|reset{C.RESET}       다음 호출 context 를 fixture 로 교체 / 기본 복귀
   {C.CYAN}:fixtures{C.RESET}              fixture ID 목록
+  {C.CYAN}:jarvis_test [N]{C.RESET}      wake word만 N회 측정 (STT/LLM 우회, 기본 5회)
   {C.CYAN}:stats{C.RESET}                 누적 통계
   {C.CYAN}:reset{C.RESET}                 통계 초기화
   {C.CYAN}:show{C.RESET}                  현재 설정 표시
@@ -745,6 +910,11 @@ def process_command(line: str, s: Settings, stats: Stats, fixtures: FixtureStore
             print(f"{C.RED}unknown fixture id: {args[0]}{C.RESET}"); return None
         s.context = item["context"]; s.context_id = args[0]
         return f"fixture:{item['text']}"
+    if cmd in (":jarvis_test", ":jarvis", ":wake_test"):
+        count = 5
+        if args and args[0].isdigit():
+            count = max(1, int(args[0]))
+        return f"jarvis_test:{count}"
     print(f"{C.YELLOW}unknown command: {line!r}  (:help){C.RESET}")
     return None
 
@@ -801,6 +971,45 @@ def run_cycle(text: str, mic_ms: float, stt_ms: float,
 
 
 # ────────────────────────────────────────────────────────────────────
+# wake-only 테스트
+# ────────────────────────────────────────────────────────────────────
+
+def run_jarvis_test(recorder: "WakeRecorder", count: int = 5) -> None:
+    """`:jarvis_test [N]` — wake word만 N회 측정. STT/LLM/TTS 안 거침.
+
+    각 회차의 score / 대기시간을 출력하고, 마지막에 요약 통계.
+    """
+    import statistics as _stats
+    print(f"{C.BOLD}── Jarvis wake-only 테스트 ({count}회) ──{C.RESET}")
+    print(f"{C.DIM}각 회차 'Hey Jarvis' 외쳐주세요. Ctrl+C 로 중단.{C.RESET}")
+    scores: list[float] = []
+    waits_ms: list[float] = []
+    try:
+        for i in range(1, count + 1):
+            print(f"\n{C.CYAN}[{i}/{count}]{C.RESET} 대기 중…")
+            t0 = time.perf_counter()
+            try:
+                # wait_one_utterance 는 wake 후 endpoint 까지 캡처 — wake 시점 latency 측정용으로 충분.
+                _audio, _cap_ms = recorder.wait_one_utterance()
+            except KeyboardInterrupt:
+                print(f"\n{C.DIM}중단됨 ({i-1}/{count} 완료){C.RESET}"); break
+            wait_ms = (time.perf_counter() - t0) * 1000.0
+            sc = float(getattr(recorder, "_last_wake_score", 0.0))
+            mx = float(getattr(recorder, "_max_score_pre_wake", 0.0))
+            scores.append(sc)
+            waits_ms.append(wait_ms)
+            print(f"  → score={sc:.3f}  max_pre={mx:.3f}  wait={wait_ms:.0f}ms")
+    finally:
+        pass
+    if scores:
+        print(f"\n{C.BOLD}── 요약 ──{C.RESET}")
+        print(f"  n={len(scores)}  trigger_score  avg={_stats.fmean(scores):.3f}  "
+              f"min={min(scores):.3f}  max={max(scores):.3f}")
+        print(f"  wait_ms        avg={_stats.fmean(waits_ms):.0f}  "
+              f"min={min(waits_ms):.0f}  max={max(waits_ms):.0f}")
+
+
+# ────────────────────────────────────────────────────────────────────
 # 메인
 # ────────────────────────────────────────────────────────────────────
 
@@ -853,6 +1062,13 @@ def main() -> int:
             if trig and trig.startswith("fixture:"):
                 text = trig.split(":", 1)[1]
                 run_cycle(text, mic_ms=0.0, stt_ms=0.0, s=settings, stats=stats)
+            elif trig and trig.startswith("jarvis_test:"):
+                count = int(trig.split(":", 1)[1])
+                if recorder_wake is None:
+                    # bench가 PTT 모드여도 일시적으로 wake recorder 만들어 테스트.
+                    print(f"{C.DIM}wake 모드 아님 — 임시 WakeRecorder 생성{C.RESET}")
+                    recorder_wake = WakeRecorder(device=args.device)
+                run_jarvis_test(recorder_wake, count=count)
             continue
 
         # PTT
