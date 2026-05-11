@@ -1,7 +1,8 @@
 """TTS 합성 래퍼 — edge-tts / gTTS 백엔드 선택.
 
-환경변수 TTS_BACKEND=gtts|edge (디폴트 gtts).
-시연 환경에서 gTTS가 미세하게 빠르고 cache 빌드 후엔 어느 쪽이든 무관.
+환경변수 TTS_BACKEND=edge|gtts (디폴트 edge).
+edge-tts neural voice (ko-KR-SunHiNeural) 가 gTTS보다 한국어 자연스러움 우수.
+gTTS는 캐시 빌드 fallback / 미세하게 빠른 합성이 필요할 때만 사용.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ SAMPLE_RATE = 24000  # edge-tts 기본 출력 sr
 
 
 def _backend() -> str:
-    return os.environ.get("TTS_BACKEND", "gtts").lower()
+    return os.environ.get("TTS_BACKEND", "edge").lower()
 
 
 async def _edge_synth(text: str, voice: str = EDGE_VOICE) -> bytes:

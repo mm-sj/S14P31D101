@@ -348,6 +348,41 @@ def _coerce_keep_alive(v: Any) -> Any:
 
 LATE_WAIT_THRESHOLD_SEC = float(os.getenv("LATE_WAIT_SEC", "9.0"))
 
+# 사전 응답 풀 (STT 직후 즉시 재생). cache_manifest 에 mp3 캐시 보유.
+PRE_RESPONSE_POOL = [
+    "네, 바로 확인할게요.",
+    "잠시만요, 생각 중이에요.",
+    "알겠어요, 확인 중이에요.",
+]
+
+
+def _start_pre_response(enabled: bool) -> Optional[threading.Thread]:
+    """STT 완료 직후 즉시 재생할 사전 응답을 백그라운드 스레드로 시작.
+
+    LLM 호출과 병렬로 흘러가며, 실 응답 재생 전에 caller가 join 해야 안 겹침.
+    """
+    if not enabled:
+        return None
+
+    def _play() -> None:
+        try:
+            import random
+            from tts.cache_manifest import lookup_cached
+            from tts.engine.player import play_file
+            text = random.choice(PRE_RESPONSE_POOL)
+            p = lookup_cached(text)
+            if p is not None:
+                print(f"{C.DIM}[pre-response] '{text}' 재생{C.RESET}")
+                play_file(p)
+            else:
+                print(f"{C.YELLOW}[pre-response] cache miss: {text!r} — 스킵{C.RESET}")
+        except Exception as e:
+            print(f"{C.RED}[pre-response] 실패: {e}{C.RESET}")
+
+    t = threading.Thread(target=_play, daemon=True)
+    t.start()
+    return t
+
 
 def _start_late_wait_timer(threshold_sec: float, enabled: bool) -> tuple[threading.Timer, threading.Event]:
     """LLM 응답이 threshold 초과 시 대기 멘트 1회 재생. enabled=False면 no-op."""
@@ -716,6 +751,9 @@ def process_command(line: str, s: Settings, stats: Stats, fixtures: FixtureStore
 
 def run_cycle(text: str, mic_ms: float, stt_ms: float,
               s: Settings, stats: Stats) -> None:
+    # B. STT 완료 직후 사전 응답을 백그라운드로 즉시 재생 (LLM 호출과 병렬)
+    pre_thread = _start_pre_response(s.tts)
+
     obj, is_valid, durs, ptok, dtok, raw = call_ollama(text, s)
     t = Timings(
         mic_capture=mic_ms,
@@ -737,6 +775,9 @@ def run_cycle(text: str, mic_ms: float, stt_ms: float,
         if tts_text:
             try:
                 from tts.engine.player import speak
+                # 사전 응답이 아직 재생 중이면 끝날 때까지 대기 (실 응답 겹침 방지)
+                if pre_thread is not None and pre_thread.is_alive():
+                    pre_thread.join()
                 t_tts0 = time.perf_counter()
                 speak(tts_text)
                 print(f"{C.DIM}[tts] '{tts_text}' 재생 {time.perf_counter()-t_tts0:.2f}s{C.RESET}")
