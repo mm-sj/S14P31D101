@@ -1,0 +1,21 @@
+# 1호기 (Perception Jetson) 카메라 데몬 설정.
+#
+# 1호기는 D405 Front 카메라 하나만 직접 점유. 자세 분석 (vision_to_server.py)
+# 과 다른 1호기 로컬 소비자가 /dev/shm/camera_front 에서 raw 프레임을 읽음.
+#
+# 1호기 카메라는 외부 머신에서 받을 일 없으므로 expose_ws 는 모두 false.
+#
+# 실행:
+#   uv run python -m vision.camera_daemon --config config/cameras/cameras_jetson_one.yaml
+
+ws_port: 8001       # 외부 노출 카메라 없어도 daemon 호환성 위해 명시
+jpeg_quality: 90
+
+cameras:
+  - id: front
+    type: realsense
+    serial: "${D405_SERIAL:-315122271117}"
+    width: 1280
+    height: 720
+    fps: 30
+    # 1호기 자체 자세 감지용 → 외부 노출 X

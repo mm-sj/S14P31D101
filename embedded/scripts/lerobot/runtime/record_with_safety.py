@@ -627,6 +627,43 @@ def apply_frame_upload_patch() -> None:
     print(f"[frame_upload] SOFollower.get_observation patched (be_url={be_url})", flush=True)
 
 
+def apply_camera_daemon_patch() -> None:
+    """LeRobot 의 `make_cameras_from_configs` 를 가로채 ShmCameraAdapter 반환.
+
+    LeRobot 은 D456/wrist 하드웨어를 직접 열지 않고 camera_daemon SHM 에서
+    프레임을 받는다. 다른 프로세스(top_yolo_runner, wrist_to_server)도 같은 SHM
+    을 동시에 소비 가능 — baton-pass 불필요.
+
+    camera_daemon 항상 가동이 시스템 표준 (j1.sh / j2.sh 가 자동 기동).
+    """
+    # vision/ 가 embedded/ 트리 루트에 있으므로 sys.path 보강
+    import sys
+    from pathlib import Path
+    embedded_root = Path(__file__).resolve().parents[3]
+    if str(embedded_root) not in sys.path:
+        sys.path.insert(0, str(embedded_root))
+
+    try:
+        from lerobot.cameras import utils as lr_cam_utils
+        from vision.lerobot_camera_adapter import ShmCameraAdapter
+    except Exception as exc:  # noqa: BLE001
+        print(f"[camera_daemon_patch] import 실패: {exc}", flush=True)
+        return
+
+    def patched_make(camera_configs):
+        adapters = {}
+        for key, cfg in camera_configs.items():
+            adapters[key] = ShmCameraAdapter(lerobot_key=key, config=cfg)
+        print(
+            f"[camera_daemon_patch] make_cameras_from_configs patched — "
+            f"{len(adapters)} 카메라가 SHM 어댑터로 전환됨: {list(adapters.keys())}",
+            flush=True,
+        )
+        return adapters
+
+    lr_cam_utils.make_cameras_from_configs = patched_make
+
+
 if __name__ == "__main__":
     apply_calibration_auto_accept_patch()
     apply_keep_torque_on_disconnect_patch()
@@ -634,5 +671,6 @@ if __name__ == "__main__":
     apply_gripper_safety_patch()
     apply_act_queue_fastpath_patch()
     apply_record_timing_patch()
+    apply_camera_daemon_patch()  # ← 카메라 하드웨어 직접 점유 → SHM 어댑터 전환
     apply_frame_upload_patch()
     lerobot_record.main()

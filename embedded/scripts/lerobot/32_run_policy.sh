@@ -728,15 +728,9 @@ final_park() {
   goto_rest park || echo "[warn] final park 실패 (무시하고 종료)"
 }
 on_exit() {
-  # 카메라를 먼저 돌려줌 — final_park 블로킹 전에 FE 영상 복구
-  if [[ "${WRIST_SENDER_WAS_RUNNING:-false}" == "true" ]]; then
-    echo "[wrist] wrist_to_server 재기동"
-    ( cd "$ROOT_DIR" && nohup .venv/bin/python scripts/wrist_to_server.py > /tmp/wrist_to_server.log 2>&1 & )
-  fi
-  if [[ "${TOP_SENDER_WAS_RUNNING:-false}" == "true" ]]; then
-    echo "[top] top_to_server 재기동"
-    ( cd "$ROOT_DIR" && nohup .venv/bin/python scripts/top_to_server.py > /tmp/top_to_server.log 2>&1 & )
-  fi
+  # camera_daemon 이 카메라를 점유하고 SHM 으로 모든 소비자에 배포하므로
+  # baton-pass 패턴의 sender 재기동 코드는 제거됨. 카메라 sender 는 별도
+  # 프로세스 (camera_daemon, top_yolo_runner, wrist_to_server) 가 독립 유지.
   final_park
   cleanup_aux_camera_arm
 }
@@ -846,22 +840,9 @@ else
   echo "       ./scripts/lerobot/14_rest_test.sh ${SELECTED_SIDE:+--side $SELECTED_SIDE }prep"
 fi
 
-# 카메라 배턴 터치: wrist_to_server 가 떠있다면 SIGTERM 후 0.5~1초 대기 (lerobot 점유 인계)
-WRIST_SENDER_WAS_RUNNING=false
-if pkill -SIGTERM -f "scripts/wrist_to_server.py" 2>/dev/null; then
-  WRIST_SENDER_WAS_RUNNING=true
-  echo "[wrist] wrist_to_server 일시 중지 (lerobot 카메라 점유 인계)"
-  sleep 1
-fi
-
-# 카메라 배턴 터치: top_to_server (D456) 도 동일 패턴. 00c49f5 에서 D456 이 2호기로
-# 이전된 후 추가 — 누락 시 lerobot 이 D456 을 EBUSY 로 못 열고 죽음.
-TOP_SENDER_WAS_RUNNING=false
-if pkill -SIGTERM -f "scripts/top_to_server.py" 2>/dev/null; then
-  TOP_SENDER_WAS_RUNNING=true
-  echo "[top] top_to_server 일시 중지 (lerobot D456 점유 인계)"
-  sleep 1
-fi
+# camera_daemon 이 모든 카메라(D456 + wrist L/R) 를 점유하고 SHM 으로 LeRobot 과
+# 다른 소비자(top_yolo_runner, wrist_to_server) 에게 동시 배포한다. baton-pass
+# (pkill + sleep) 가 필요하던 EBUSY 충돌이 SHM 공유로 사라졌으므로 관련 코드 삭제.
 
 for ((i=1; i<=NUM_EPISODES; i++)); do
   echo
