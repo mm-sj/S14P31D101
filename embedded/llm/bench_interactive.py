@@ -185,7 +185,7 @@ class Settings:
     think: bool = False
     num_predict: int = 100
     prompt_version: str = DEFAULT_PROMPT
-    keep_alive: str = "5m"
+    keep_alive: str = os.getenv("LLM_KEEP_ALIVE", "30m")
     timeout: float = 60.0
     context: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_CONTEXT))
     context_id: str = "default"
@@ -343,7 +343,11 @@ def call_ollama(text: str, s: Settings) -> tuple[dict[str, Any], bool, dict[str,
         ],
         "stream": False,
         "format": "json",
-        "options": {"temperature": 0.1, "num_predict": s.num_predict},
+        "options": {
+            "temperature": 0.1,
+            "num_predict": s.num_predict,
+            "num_ctx": int(os.getenv("LLM_NUM_CTX", "8192")),
+        },
         "keep_alive": s.keep_alive,
         "think": s.think,
     }
