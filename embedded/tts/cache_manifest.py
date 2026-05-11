@@ -66,7 +66,6 @@ DEMO_RESPONSES: list[str] = [
 
     # 사전 응답 (pre-response, cold_start_absorber 풀과 정합)
     "네, 바로 확인할게요.",
-    "잠시만요, 생각 중이에요.",
     "알겠어요, 확인 중이에요.",
     # 응답 지연 — 9초 초과 시 발화 (LATE_WAIT_MESSAGES)
     "잠시만 기다려 주세요.",
