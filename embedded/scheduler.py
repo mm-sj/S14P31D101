@@ -43,7 +43,11 @@ class AlertScheduler:
 
         def _fire() -> None:
             try:
-                from tts.engine.player import speak
+                from tts.engine.player import speak, wait_for_idle_tts
+                # 현재 재생 중인 TTS 끝날 때까지 대기 (사용자 응답 절단 방지).
+                # timeout=10s 초과 시 강제 발화 — 알람 자체가 시간 약속이라 우선.
+                if not wait_for_idle_tts(timeout=10.0):
+                    logger.warning(f"[alert#{aid}] idle wait timeout — 강제 발화")
                 logger.info(f"[alert#{aid}] 발화: '{alert_text}'")
                 speak(alert_text)
             except Exception as e:
