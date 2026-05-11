@@ -12,6 +12,7 @@ import logging
 import os
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import numpy as np
@@ -74,6 +75,27 @@ def play_pcm(samples: np.ndarray, sample_rate: int = 16000) -> None:
     """PCM float32 배열 직접 재생 (블로킹)."""
     sd.play(samples, samplerate=sample_rate, device=DEVICE)
     sd.wait()
+
+
+def wait_for_idle_tts(timeout: float = 10.0, poll_interval: float = 0.1) -> bool:
+    """현재 TTS 재생이 끝날 때까지 대기.
+
+    schedule_alert 발화가 진행 중인 사용자 응답을 끊지 않도록 보장.
+    sounddevice 모듈 전역 stream을 polling.
+
+    Returns:
+        True: idle 도달, False: timeout 초과 (호출자가 강제 발화 결정)
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            stream = sd.get_stream()
+            if not stream.active:
+                return True
+        except (RuntimeError, AttributeError):
+            return True  # stream 없음 = idle
+        time.sleep(poll_interval)
+    return False
 
 
 # --- S14P31D101-327 옵션 B: 3-layer speak() 진입점 ---

@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from llm.env_facts import location_str, now_str
 from llm.reason import OllamaReasoner
 from mode.matcher import KeywordMatcher, MatchResult
 from mode.state import MODE_STATE, ModeState
@@ -61,6 +62,7 @@ class ModeRouter:
         self,
         text: str,
         context: Optional[dict[str, Any]] = None,
+        on_tts_text: Optional[Any] = None,
     ) -> RouteResult:
         match = self._matcher.match(text)
 
@@ -69,6 +71,10 @@ class ModeRouter:
 
         ctx = dict(context) if context is not None else _default_context(self._state.get())
         ctx["mode"] = self._state.get()  # 항상 최신 모드 주입
+        ctx["now"] = now_str()
+        loc = location_str()
+        if loc is not None:
+            ctx["location"] = loc
 
         if self._reasoner is None:
             return RouteResult(
@@ -82,7 +88,9 @@ class ModeRouter:
                 llm_response=None,
             )
 
-        llm_resp = self._reasoner.reason(text, ctx, think=False)
+        # S14P31D101-317: on_tts_text 지정 시 streaming 분기로 위임.
+        # Tier 1 keyword 경로는 이미 LLM 우회이므로 콜백 무의미 — 여기 LLM 경로에만 적용.
+        llm_resp = self._reasoner.reason(text, ctx, think=False, on_tts_text=on_tts_text)
         action = llm_resp.get("action", "speak_only")
         tts_text = llm_resp.get("tts_text", "")
 
@@ -94,6 +102,14 @@ class ModeRouter:
             if dest is not None:
                 mode_changed = self._state.set(dest, source="llm")
                 final_mode = dest
+        elif action == "schedule_alert":
+            try:
+                delay = int(llm_resp.get("destination") or 0)
+                if delay > 0:
+                    from scheduler import GLOBAL_SCHEDULER
+                    GLOBAL_SCHEDULER.schedule(delay)
+            except (ValueError, TypeError):
+                pass
 
         return RouteResult(
             path="llm",

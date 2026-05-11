@@ -11,7 +11,6 @@ CACHE_DIR = Path(__file__).parent / "cache"
 PRE_RESPONSES: dict[str, list[str]] = {
     "default": [
         "알겠어요, 확인 중이에요.",
-        "잠시만요, 생각 중이에요.",
         "네, 바로 확인할게요.",
         "잠깐만요, 판단하고 있어요.",
         "알겠습니다, 처리 중이에요.",

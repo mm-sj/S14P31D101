@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.10,<3.13"
 dependencies = [
     "edge-tts>=6.1.0",
+    "gtts>=2.5.0",
     "lerobot[feetech] @ git+https://github.com/huggingface/lerobot@v0.4.4",
     # x86_64 는 최신 사용. aarch64(Jetson)는 0.10.14 까지만 PyPI 공식 wheel 존재 →
     # PostureEngine 동작 위해 0.10.14 핀. 0.10.14 는 protobuf 3.x ABI 로 빌드돼있어
