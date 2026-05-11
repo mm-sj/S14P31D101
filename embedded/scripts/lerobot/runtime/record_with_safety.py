@@ -663,6 +663,21 @@ def apply_camera_daemon_patch() -> None:
 
     lr_cam_utils.make_cameras_from_configs = patched_make
 
+    # `from lerobot.cameras.utils import make_cameras_from_configs` 로 이미 로컬에 캡처한
+    # 모듈들을 같이 rebind — 안 그러면 lr_cam_utils attr 만 바꿔봐야 무력화됨.
+    # record_with_safety 의 top-level import 가 so_follower 등을 먼저 끌어와서 발생.
+    rebound = []
+    for mod_name, mod in list(sys.modules.items()):
+        if not mod_name.startswith("lerobot."):
+            continue
+        fn = getattr(mod, "make_cameras_from_configs", None)
+        if fn is None or fn is patched_make:
+            continue
+        mod.make_cameras_from_configs = patched_make
+        rebound.append(mod_name)
+    if rebound:
+        print(f"[camera_daemon_patch] local rebind: {rebound}", flush=True)
+
 
 if __name__ == "__main__":
     apply_calibration_auto_accept_patch()
