@@ -18,7 +18,7 @@ from typing import Optional
 
 logger = logging.getLogger("scheduler")
 
-DEFAULT_ALERT_TEXT = "알람이에요! 시간이 됐어요."
+DEFAULT_ALERT_TEXT = "말해주신 시간이 됐어요!"
 
 
 @dataclass
