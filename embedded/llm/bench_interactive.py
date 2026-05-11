@@ -342,7 +342,14 @@ def print_stats(stats: Stats) -> None:
 def call_ollama(text: str, s: Settings) -> tuple[dict[str, Any], bool, dict[str, float], int, int, str]:
     """Ollama 호출 + 타이밍 캡처. (obj, is_valid, durs_ms, prompt_tok, decode_tok, raw_content)."""
     command = {"source": "stt", "text": text} if text else None
-    user_payload = json.dumps({"context": s.context, "command": command}, ensure_ascii=False)
+    # 운영 경로(mode.router)와 동일하게 실시간 사실(now/location) 주입
+    from llm.env_facts import location_str, now_str
+    ctx = dict(s.context)
+    ctx["now"] = now_str()
+    loc = location_str()
+    if loc is not None:
+        ctx["location"] = loc
+    user_payload = json.dumps({"context": ctx, "command": command}, ensure_ascii=False)
     payload = {
         "model": s.model,
         "messages": [

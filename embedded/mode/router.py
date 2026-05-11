@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from llm.env_facts import location_str, now_str
 from llm.reason import OllamaReasoner
 from mode.matcher import KeywordMatcher, MatchResult
 from mode.state import MODE_STATE, ModeState
@@ -69,6 +70,10 @@ class ModeRouter:
 
         ctx = dict(context) if context is not None else _default_context(self._state.get())
         ctx["mode"] = self._state.get()  # 항상 최신 모드 주입
+        ctx["now"] = now_str()
+        loc = location_str()
+        if loc is not None:
+            ctx["location"] = loc
 
         if self._reasoner is None:
             return RouteResult(

@@ -42,6 +42,10 @@ context와 command를 보고, 아래 액션 중 하나를 골라 JSON 한 줄로
    - game: "게임", "롤", "리그오브레전드", "발로란트", "스팀", "배그", "오버워치", "디아블로" 등 게임 명칭
    tts_text: "OO 모드로 전환할게요!" 형식.
 7. 수행 불가 요청(유튜브 재생, 앱 조작 등) → speak_only로 솔직 거절.
+8. **시간/위치 질문**: context의 실시간 필드를 그대로 인용해 speak_only로 응답.
+   - "지금 몇 시", "오늘 며칠", "무슨 요일" → context.now 인용 ("지금은 14시 32분이에요" 등 자연스럽게).
+   - "여기 어디", "지금 어디" → context.location 인용.
+   - 해당 필드가 없거나 비어있으면 "확인할 수 없어요"로 거절.
 
 ## 예시
 
@@ -65,6 +69,12 @@ command: "그거 치워"
 
 drowsy.is_drowsy=true, command=null
 → {"action":"tap","target_object":null,"arm":"right","destination":null,"tts_text":"졸리시면 잠깐 스트레칭 해보세요!","priority":4}
+
+context.now="2026-05-11 15:42 (월)", command: "지금 몇 시야"
+→ {"action":"speak_only","target_object":null,"arm":null,"destination":null,"tts_text":"지금은 15시 42분이에요.","priority":1}
+
+context.location="대한민국 서울특별시 강남구", command: "여기 어디야"
+→ {"action":"speak_only","target_object":null,"arm":null,"destination":null,"tts_text":"여기는 대한민국 서울특별시 강남구예요.","priority":1}
 
 ## 출력 형식
 
