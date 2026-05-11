@@ -137,8 +137,21 @@ class Coordinator:
         # 운영 동기 흐름 보존 — play_file 블로킹 0.3~0.5s 후 router.route 진입.
         maybe_play_pre_response()
 
+        # S14P31D101-317: streaming + tts_text 조기 재생.
+        # LLM 응답 중 tts_text 완성 즉시 콜백 발화 → 데몬 스레드로 _speak 시작.
+        # _speak 는 블로킹이므로 streaming 루프 차단 회피 위해 별도 스레드 필요.
+        # route() 반환 후 thread.join() 으로 TTS 종료까지 대기 → 다음 wake 받기 전 정상 정리.
+        tts_state: dict[str, Any] = {"thread": None}
+
+        def _early_tts(tts_text: str) -> None:
+            if not tts_text:
+                return
+            t = threading.Thread(target=self._speak, args=(tts_text,), daemon=True)
+            t.start()
+            tts_state["thread"] = t
+
         try:
-            result = self._router.route(text)
+            result = self._router.route(text, on_tts_text=_early_tts)
         except Exception as e:
             logger.error(f"router.route 예외: {e}")
             # LCD: 에러 시 voice 종료
@@ -161,7 +174,10 @@ class Coordinator:
             ).start()
         # [END] BE Integration
 
-        if result.tts_text:
+        if tts_state["thread"] is not None:
+            # 조기 재생이 이미 시작됨 → 자체 _speak 스킵 + 종료 대기.
+            tts_state["thread"].join()
+        elif result.tts_text:
             self._speak(result.tts_text)
         else:
             # TTS 없이 끝난 경우 LCD voice 종료

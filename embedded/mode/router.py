@@ -62,6 +62,7 @@ class ModeRouter:
         self,
         text: str,
         context: Optional[dict[str, Any]] = None,
+        on_tts_text: Optional[Any] = None,
     ) -> RouteResult:
         match = self._matcher.match(text)
 
@@ -87,7 +88,9 @@ class ModeRouter:
                 llm_response=None,
             )
 
-        llm_resp = self._reasoner.reason(text, ctx, think=False)
+        # S14P31D101-317: on_tts_text 지정 시 streaming 분기로 위임.
+        # Tier 1 keyword 경로는 이미 LLM 우회이므로 콜백 무의미 — 여기 LLM 경로에만 적용.
+        llm_resp = self._reasoner.reason(text, ctx, think=False, on_tts_text=on_tts_text)
         action = llm_resp.get("action", "speak_only")
         tts_text = llm_resp.get("tts_text", "")
 
