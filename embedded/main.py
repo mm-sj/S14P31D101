@@ -3,7 +3,7 @@
 부품 조립:
     MultiWakeWordDetector(jarvis + stop)
         + WhisperSTT(faster-whisper small CPU int8)
-        + OllamaReasoner(prompt_v3 → 2호기 11434)
+        + OllamaReasoner(prompt_v4 → 2호기 11434)
         + ModeRouter(reasoner)
         + WSPublisher(2호기 9000/ws)
         + SerialBridge(ESP32 LCD)
@@ -27,7 +27,7 @@ import subprocess
 import sys
 
 from lcd.serial_bridge import SerialBridge
-from llm.prompt_v3 import SYSTEM_PROMPT_V3
+from llm.prompt_v4 import SYSTEM_PROMPT_V4
 from system_heartbeat import start_heartbeat_thread
 from llm.reason import DEFAULT_HOST, DEFAULT_MODEL, DEFAULT_PORT, OllamaReasoner
 from mode.router import ModeRouter
@@ -146,7 +146,7 @@ def main() -> int:
         host=args.ollama_host,
         port=args.ollama_port,
         model=args.ollama_model,
-        system_prompt=SYSTEM_PROMPT_V3,
+        system_prompt=SYSTEM_PROMPT_V4,
     )
 
     # S14P31D101-324: STT/LLM/TTS cold-start 흡수. WARMSTART=0 으로 비활성화 가능.

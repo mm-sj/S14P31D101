@@ -30,7 +30,7 @@ from typing import Any, Iterable, Optional
 
 import httpx
 
-from llm.prompt_v1 import SYSTEM_PROMPT_V1
+from llm.prompt_v4 import SYSTEM_PROMPT_V4
 from llm.validation import (
     FALLBACK_RESPONSE,
     VALID_ACTIONS,
@@ -103,7 +103,7 @@ class OllamaReasoner:
         port: int = DEFAULT_PORT,
         model: str = DEFAULT_MODEL,
         timeout: float = 60.0,
-        system_prompt: str = SYSTEM_PROMPT_V1,
+        system_prompt: str = SYSTEM_PROMPT_V4,
     ) -> None:
         self._url = f"http://{host}:{port}/api/chat"
         self._model = model

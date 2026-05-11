@@ -76,7 +76,7 @@ import numpy as np
 from llm.prompt_v1 import SYSTEM_PROMPT_V1
 from llm.prompt_v2 import SYSTEM_PROMPT_V2
 from llm.prompt_v3 import SYSTEM_PROMPT_V3
-from llm.prompt_v4_lite import SYSTEM_PROMPT_V4_LITE
+from llm.prompt_v4 import SYSTEM_PROMPT_V4
 from llm.validation import validate_response_with_status
 
 SAMPLE_RATE = 16000
@@ -93,7 +93,7 @@ PROMPTS = {
     "v1": SYSTEM_PROMPT_V1,
     "v2": SYSTEM_PROMPT_V2,
     "v3": SYSTEM_PROMPT_V3,
-    "v4": SYSTEM_PROMPT_V4_LITE,
+    "v4": SYSTEM_PROMPT_V4,
 }
 
 # 기본 context (fixture pp1 와 동일 — 컵 1개)
