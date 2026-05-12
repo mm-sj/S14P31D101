@@ -786,9 +786,14 @@ export LEROBOT_ACTION_LOG_SNAPSHOT_EVERY="${EVAL_ACTION_LOG_SNAPSHOT_EVERY:-${LE
 export LEROBOT_ACTION_RAW_LOG_FILE="$RUN_RAW_LOG_FILE"
 export PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}"
 
+# Runtime entrypoint 선택:
+# - jetson(camera_daemon 가동) → 기본값 record_with_safety
+# - x86 노트북 워크트리(camera_daemon 미가동) → host.local.env 에 EMBEDDED_RECORD_RUNTIME=record_with_safety_local
+# 둘 다 patch 9개 동일, apply_camera_daemon_patch 만 local 에서 제외.
+EMBEDDED_RECORD_RUNTIME="${EMBEDDED_RECORD_RUNTIME:-record_with_safety}"
 BASE_CMD=(
   "$PYTHON_BIN"
-  scripts/lerobot/runtime/record_with_safety.py
+  "scripts/lerobot/runtime/${EMBEDDED_RECORD_RUNTIME}.py"
   "--robot.type=${ROBOT_TYPE}"
   "--robot.port=${ROBOT_PORT}"
   "--robot.id=${ROBOT_ID}"
