@@ -1,4 +1,4 @@
-# 012 — record episode 인코딩 시 'image file is truncated' PIL 에러로 episode 유실
+# 014 — record episode 인코딩 시 'image file is truncated' PIL 에러로 episode 유실
 
 작성시간: 2026-05-10T19:48:52+09:00
 상태: investigating

@@ -1,4 +1,4 @@
-# 011 — 데이터셋 meta/episodes parquet self-reference 손상으로 aggregate 실패
+# 013 — 데이터셋 meta/episodes parquet self-reference 손상으로 aggregate 실패
 
 작성시간: 2026-05-10T17:45:49+09:00
 상태: 부분 해결 (회피로 우회 가능, 영구 fix·근본원인 미확정)

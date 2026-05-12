@@ -99,38 +99,13 @@ source "$ROOT_DIR/scripts/lerobot/lib/common_env.sh"
 # shellcheck disable=SC1091
 source "$ROOT_DIR/scripts/lerobot/lib/dataset_env.sh"
 
-resolve_record_realsense_serial() {
-  local serial="${1:-auto}"
-  if [[ -z "$serial" ]]; then
-    serial="auto"
-  fi
-  if [[ "$serial" != "auto" ]]; then
-    printf '%s' "$serial"
-    return 0
-  fi
-
-  uv run python - <<'PY'
-import sys
-import pyrealsense2 as rs
-
-ctx = rs.context()
-serials = [dev.get_info(rs.camera_info.serial_number) for dev in ctx.devices]
-if len(serials) != 1:
-    print(
-        f"[error] RECORD_FRONT_SERIAL=auto requires exactly one RealSense, found {len(serials)}: {serials}",
-        file=sys.stderr,
-    )
-    raise SystemExit(2)
-print(serials[0])
-PY
-}
-
 build_direct_record_cameras() {
-  local front_serial
-  front_serial="$(resolve_record_realsense_serial "${RECORD_FRONT_SERIAL:-${EVAL_FRONT_SERIAL:-auto}}")"
-  if [[ -z "$front_serial" ]]; then
-    echo "[error] RealSense serial을 확인하지 못했습니다. RECORD_FRONT_SERIAL 값을 직접 지정하세요." >&2
-    return 2
+  # S14P31D101-332: 분기별 진단은 common_env.sh::resolve_realsense_serial 에 통합.
+  local front_serial rc
+  front_serial="$(resolve_realsense_serial "${RECORD_FRONT_SERIAL:-${EVAL_FRONT_SERIAL:-auto}}")"
+  rc=$?
+  if [[ $rc -ne 0 || -z "$front_serial" ]]; then
+    return "${rc:-2}"
   fi
 
   RECORD_WRIST_LEFT_DEVICE="${RECORD_WRIST_LEFT_DEVICE:-${EVAL_WRIST_LEFT_DEVICE:-}}"
