@@ -16,8 +16,11 @@ dependencies = [
     "numpy>=1.26,<2",
     # aarch64(Jetson)에는 PyPI 공식 wheel 없음 → 소스 빌드 또는 별도 설치 필요
     "open3d>=0.19.0; platform_machine == 'x86_64'",
-    # Jetson에서는 CUDA 최적화된 시스템 OpenCV 사용 권장
-    "opencv-python>=4.10,<4.11; platform_machine == 'x86_64'",
+    # Jetson에서는 CUDA 최적화된 시스템 OpenCV 사용 권장.
+    # S14P31D101-356: x86_64 만 4.13 (이전 4.10 다운핀은 e74c8fe 에서 numpy<2 호환을
+    # 목적으로 박혔으나 실측 ABI 는 4.13 + numpy 1.x 호환 → record loop 누적 렉 해소).
+    # numpy<2 override 가 opencv 4.13 의 numpy>=2 metadata 를 무력화하므로 충돌 없음.
+    "opencv-python>=4.13.0.92,<4.14; platform_machine == 'x86_64'",
     "pyzmq>=26.0.0",
     "pyrealsense2>=2.57.7.10387; sys_platform == 'linux'",
     "python-dotenv>=1.2.2",
