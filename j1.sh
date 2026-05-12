@@ -3,6 +3,7 @@
 FRONT_CAM="on"
 TOUCH_PANEL="on"
 SPEAKER_AND_MIC="on"
+POSTURE_CONFIG="test"   # prod=30분 / test=10초
 # ----------------------------------------
 # camera_daemon 은 시스템 표준 — run_master.py 가 항상 자동 기동.
 #   1호기: D405 점유 + 자체 자세 감지용 SHM 배포
@@ -18,4 +19,5 @@ export LD_LIBRARY_PATH="${J1_DIR}/embedded/.venv/lib/python3.10/site-packages/nv
 
 echo "🤖 1호기 가동 시작 (FrontCam:$FRONT_CAM, Panel:$TOUCH_PANEL, Spk_and_Mic:$SPEAKER_AND_MIC)"
 uv run python run_master.py --node j1 --backend-ip 192.168.10.2 \
-    --front-cam $FRONT_CAM --touch-panel $TOUCH_PANEL --speaker-and-mic $SPEAKER_AND_MIC
+    --front-cam $FRONT_CAM --touch-panel $TOUCH_PANEL --speaker-and-mic $SPEAKER_AND_MIC \
+    --posture-config $POSTURE_CONFIG

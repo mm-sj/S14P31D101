@@ -42,6 +42,8 @@ def main():
     parser.add_argument("--right-arm-cam", choices=["on", "off"], default="on")
     
     parser.add_argument("--mock-all", action="store_true", help="전체 시뮬레이션 모드")
+    parser.add_argument("--posture-config", choices=["prod", "test"], default="prod",
+                        help="거북목 감지 설정 (prod=30분, test=10초)")
     
     args = parser.parse_args()
 
@@ -85,11 +87,14 @@ def main():
 
             if args.front_cam == "on":
                 vi_cmd = f"python scripts/vision_to_server.py --be-url http://{args.backend_ip}:8000"
+                if args.posture_config == "test":
+                    vi_cmd += " --config config/posture_thresholds_test.yaml"
                 processes.append(run_process("Vision-System", vi_cmd, cwd="embedded", env=common_env))
 
-            # D456 (2호기) 프레임을 1호기에서 YOLO 처리 — 2호기 GPU 부담 분산.
-            ty_cmd = f"python scripts/top_yolo_runner.py --be-url http://{args.backend_ip}:8000"
-            processes.append(run_process("Top-YOLO-Runner", ty_cmd, cwd="embedded", env=common_env))
+            # D456 (2호기) 프레임을 1호기에서 YOLO 처리 — 2호기 camera_daemon 이 있어야 유효.
+            if args.left_arm_cam == "on" or args.right_arm_cam == "on":
+                ty_cmd = f"python scripts/top_yolo_runner.py --be-url http://{args.backend_ip}:8000"
+                processes.append(run_process("Top-YOLO-Runner", ty_cmd, cwd="embedded", env=common_env))
 
         # --- 2호기 가동 ---
         if args.node in ["j2", "all"]:
@@ -97,9 +102,11 @@ def main():
 
             # camera_daemon 먼저 — wrist_to_server / policy_daemon 이 SHM 에 의존.
             # 2호기 카메라 (D456 + wrist L/R) 모두 점유. WS 8001 에서 D456 외부 노출.
-            cd_cmd = "python -m vision.camera_daemon --config config/cameras/cameras_jetson_two.yaml"
-            processes.append(run_process("Camera-Daemon-J2", cd_cmd, cwd="embedded", env=common_env))
-            time.sleep(2)  # SHM 초기화 시간
+            # 실제 카메라가 있을 때만 기동 — mock 모드(PC)에서는 스킵.
+            if args.left_arm_cam == "on" or args.right_arm_cam == "on":
+                cd_cmd = "python -m vision.camera_daemon --config config/cameras/cameras_jetson_two.yaml"
+                processes.append(run_process("Camera-Daemon-J2", cd_cmd, cwd="embedded", env=common_env))
+                time.sleep(2)  # SHM 초기화 시간
 
             # 하나라도 실제 팔을 쓴다면 로봇 서버 가동
             if args.left_arm == "on" or args.right_arm == "on":
