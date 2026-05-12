@@ -1,4 +1,8 @@
-import { useRef, useEffect } from 'react';
+import { useRef, useEffect, useState } from 'react';
+import { FlaskConical, Square } from 'lucide-react';
+import { useSystemStore } from '@/stores/useSystemStore';
+import { useActionStore } from '@/stores/useActionStore';
+import type { ArmJointState } from '@/types/robot';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Environment, Grid } from '@react-three/drei';
 import { RobotTelemetry } from '@/components/dashboard/RobotTelemetry';
@@ -12,6 +16,7 @@ import { PosturePanel } from '@/components/dashboard/PosturePanel';
 import { FocusTimer } from '@/components/dashboard/FocusTimer';
 import { DrowsinessCard } from '@/components/dashboard/DrowsinessCard';
 import { DisplacedObjectsCard } from '@/components/dashboard/DisplacedObjectsCard';
+import { ObjectRegisterPopup } from '@/components/dashboard/ObjectRegisterPopup';
 import { usePerceptionStore } from '@/stores/usePerceptionStore';
 import { useRobotStore } from '@/stores/useRobotStore';
 import { usePosturePolling } from '@/hooks/usePosturePolling';
@@ -47,8 +52,44 @@ const MOCK_DETECTIONS = [
 export default function DashboardPage() {
   const setDetections = usePerceptionStore((s) => s.setDetections);
   const mode = useRobotStore((s) => s.mode);
+  const focusSessionRunning = usePerceptionStore((s) => s.focusSessionRunning);
+  const setFocusSessionRunning = usePerceptionStore((s) => s.setFocusSessionRunning);
   const bboxIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [simRunning, setSimRunning] = useState(false);
   usePosturePolling();
+
+  useEffect(() => {
+    if (!simRunning) {
+      useSystemStore.getState().setWebsocketConnected(false);
+      return;
+    }
+    useSystemStore.getState().setWebsocketConnected(true);
+    let tick = 0;
+    const jointTimer = setInterval(() => {
+      tick += 0.01;
+      const pan = Math.sin(tick * 0.5) * 0.8;
+      const lift = Math.sin(tick * 0.8 + 1) * 0.4 - 0.2;
+      const elbow = Math.cos(tick * 0.9) * 0.6 + 0.6;
+      const wristLift = Math.sin(tick * 1.2 + 2) * 0.5;
+      const wristRoll = Math.cos(tick * 0.4) * 0.3;
+      const left: ArmJointState = { angles: [pan, lift, elbow, wristLift, wristRoll, 0], gripper: (Math.sin(tick * 1.5) + 1) / 2 };
+      const right: ArmJointState = { angles: [-pan, lift, elbow, -wristLift, -wristRoll, 0], gripper: (Math.cos(tick * 1.5) + 1) / 2 };
+      useRobotStore.getState().setJointState({ left, right });
+    }, 1000 / 60);
+    const logTimer = setInterval(() => {
+      const msgs = ['[Vision] yolo_v8_model 추론 소요시간: 45ms', '[IK] 관절 역기구학 해 탐색 성공 (iters=12)', '[Motion] 부드러운 궤적 생성 완료', '[System] 쿨링팬 RPM 증가 경고'];
+      const levels: ('info' | 'warn' | 'ai')[] = ['info', 'info', 'warn', 'ai'];
+      const r = Math.floor(Math.random() * msgs.length);
+      useActionStore.getState().addLog({ level: levels[r], message: msgs[r] });
+    }, 2500);
+    const actionTimer = setInterval(() => {
+      const store = useActionStore.getState();
+      const taskId = `t-${Date.now()}`;
+      store.addPendingAction({ taskId, action: 'pick_and_place', targetObject: '텀블러', arm: 'both', ttsText: '텀블러를 조심스럽게 집어 올립니다.', priority: 1, requestedAt: Date.now() });
+      setTimeout(() => { useActionStore.getState().removePendingAction(taskId); useActionStore.getState().addLog({ level: 'info', message: `[작업 완료] ${taskId} — pick_and_place 성공` }); }, 5000);
+    }, 10000);
+    return () => { clearInterval(jointTimer); clearInterval(logTimer); clearInterval(actionTimer); useSystemStore.getState().setWebsocketConnected(false); };
+  }, [simRunning]);
 
   useEffect(() => {
     return () => {
@@ -62,6 +103,8 @@ export default function DashboardPage() {
       <section className="flex-1 flex flex-col gap-4 min-w-0 min-h-0">
         {/* 3D Digital Twin */}
         <div className="flex-[7] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 relative overflow-hidden flex flex-col">
+          <ObjectRegisterPopup />
+
           {/* 로봇 시뮬레이터 배지 */}
           <div className="absolute top-4 left-4 z-10 pointer-events-none">
             <span className="bg-zinc-800/80 text-zinc-300 text-xs px-3 py-1.5 rounded-full border border-zinc-700/50 backdrop-blur-sm">
@@ -96,7 +139,7 @@ export default function DashboardPage() {
         </div>
 
         {/* 집중·게임모드: 실시간 자세 추이 / 그 외: System Log */}
-        {mode === 'focus' || mode === 'game' ? (
+        {mode === 'focus' || mode === 'game' || mode === 'movie' ? (
           <div className="flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden">
             <PostureChart />
           </div>
@@ -108,6 +151,11 @@ export default function DashboardPage() {
       {/* [DEV] 플로팅 테스트 패널 — Jetson 연결 후 제거 */}
       <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-3 py-2 bg-zinc-900/90 border border-zinc-700/60 rounded-full shadow-2xl backdrop-blur-sm pointer-events-auto">
         <span className="text-[10px] text-zinc-600 font-mono uppercase tracking-widest select-none pr-1">DEV</span>
+        <button onClick={() => setSimRunning(!simRunning)} className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full font-semibold transition-colors ${simRunning ? 'bg-red-500 hover:bg-red-600 text-white animate-pulse' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}`}>
+          {simRunning ? <Square size={11} fill="currentColor" /> : <FlaskConical size={11} />}
+          {simRunning ? '시뮬 중지' : 'UI 가동'}
+        </button>
+        <div className="w-px h-4 bg-zinc-700" />
         <button onClick={() => {
           if (bboxIntervalRef.current) clearInterval(bboxIntervalRef.current);
           setDetections([...MOCK_DETECTIONS]);
@@ -123,6 +171,14 @@ export default function DashboardPage() {
         <div className="w-px h-4 bg-zinc-700" />
         <button onClick={() => usePerceptionStore.setState({ drowsiness: { isDrowsy: true, earValue: 0.18, closedDuration: 2.4 } })} className="text-xs px-2.5 py-1 bg-red-900 hover:bg-red-800 text-red-200 rounded-full transition-colors">졸음 ON</button>
         <button onClick={() => usePerceptionStore.setState({ drowsiness: { isDrowsy: false, earValue: 0.35, closedDuration: 0 } })} className="text-xs px-2.5 py-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-300 rounded-full transition-colors">졸음 OFF</button>
+        <div className="w-px h-4 bg-zinc-700" />
+        <button onClick={() => setFocusSessionRunning(!focusSessionRunning)} className={`text-xs px-2.5 py-1 rounded-full transition-colors ${focusSessionRunning ? 'bg-emerald-700 hover:bg-emerald-600 text-white' : 'bg-zinc-700 hover:bg-zinc-600 text-zinc-300'}`}>
+          {focusSessionRunning ? '세션 ⏸' : '세션 ▶'}
+        </button>
+        <div className="w-px h-4 bg-zinc-700" />
+        {(['idle', 'focus', 'movie', 'game', 'outing'] as const).map((m) => (
+          <button key={m} onClick={() => useRobotStore.setState({ mode: m })} className={`text-xs px-2.5 py-1 rounded-full transition-colors ${mode === m ? 'bg-zinc-500 text-white' : 'bg-zinc-700 hover:bg-zinc-600 text-zinc-300'}`}>{m}</button>
+        ))}
       </div>
 
       {/* ── Right: 모드별 패널 ── */}
@@ -192,8 +248,8 @@ export default function DashboardPage() {
               <CameraStream src="/api/vision/stream/arm-left" label="Left Wrist" />
               <CameraStream src="/api/vision/stream/arm-right" label="Right Wrist" />
             </div>
-            <div className="sc-panel flex-[3] min-h-0 flex flex-col overflow-hidden" style={{ animationDelay: '130ms' }}>
-              <SystemLog />
+            <div className="sc-panel flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '130ms' }}>
+              <DisplacedObjectsCard />
             </div>
           </>
         ) : (
