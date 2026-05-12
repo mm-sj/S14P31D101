@@ -5,7 +5,7 @@ import time
 from fastapi import APIRouter, Request, UploadFile, File
 from fastapi.responses import StreamingResponse
 from app.core.vision_manager import vision_manager
-from app.core.jetson_bridge import broadcast_to_fe, LATEST_PERCEPTION
+from app.core.jetson_bridge import broadcast_to_fe
 
 router = APIRouter(prefix="/api/vision", tags=["vision"])
 logger = logging.getLogger(__name__)
