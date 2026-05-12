@@ -82,3 +82,4 @@ LeRobot 도메인(`scripts/lerobot/`, `config/lerobot/`, `calibration/lerobot/`,
 | [008](./008_record_with_safety_silent_exit.md) | record_with_safety.py 자식이 stdout/stderr 0줄로 즉사 (32/23 공통, Rerun 검은 화면) | ✅ 해결 (LOG_PIPE 제거 + setsid + ESTOP polling 분리, calibration push 병행) |
 | [009](./009_host_local_camera_paths.md) | 머신 의존 wrist 카메라 by-path 가 *.env 에 hard-code 되어 호스트 옮길 때마다 깨짐 | ✅ 해결 (host.local.env 패턴 + lib/host_local_env.sh) |
 | [010](./010_motor_replacement_calibration_partial_restore.md) | shoulder_lift 모터 교체와 calibration 부분 복원 절차 (legacy `follower_*.json` 잔재 + 백업 누적 정리) | ✅ 해결 (부분 복원 절차 확립 + 활성/백업 폴더 cleanup) |
+| [011](./011_uv_torch_jetson_index_blocks_x86.md) | Jetson 전용 torch 인덱스가 x86 record 흐름 차단 (RealSense 오진 + dataset 손상 cascade) | ✅ 해결 (platform marker 분기 + resolve_realsense_serial 분기 분리 + dataset 격리 패턴) |
