@@ -16,8 +16,11 @@ dependencies = [
     "numpy>=1.26,<2",
     # aarch64(Jetson)에는 PyPI 공식 wheel 없음 → 소스 빌드 또는 별도 설치 필요
     "open3d>=0.19.0; platform_machine == 'x86_64'",
-    # Jetson에서는 CUDA 최적화된 시스템 OpenCV 사용 권장
-    "opencv-python>=4.10,<4.11; platform_machine == 'x86_64'",
+    # Jetson에서는 CUDA 최적화된 시스템 OpenCV 사용 권장.
+    # S14P31D101-356: x86_64 만 4.13 (이전 4.10 다운핀은 e74c8fe 에서 numpy<2 호환을
+    # 목적으로 박혔으나 실측 ABI 는 4.13 + numpy 1.x 호환 → record loop 누적 렉 해소).
+    # numpy<2 override 가 opencv 4.13 의 numpy>=2 metadata 를 무력화하므로 충돌 없음.
+    "opencv-python>=4.13.0.92,<4.14; platform_machine == 'x86_64'",
     "pyzmq>=26.0.0",
     "pyrealsense2>=2.57.7.10387; sys_platform == 'linux'",
     "python-dotenv>=1.2.2",
@@ -57,6 +60,16 @@ dev = [
 
 [tool.uv]
 exclude-dependencies = ["opencv-python-headless"]
+
+# S14P31D101-332: lock 해상 시 양 대상 플랫폼 wheel 존재 보장.
+# Jetson(aarch64)은 cp310 wheel 만 제공되므로 Python 3.10 한정.
+# x86_64는 cp310~cp312 모두 가능.
+# environments(=lock 해상 범위 제한)는 별도 티켓에서 검토.
+required-environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_full_version >= '3.10' and python_full_version < '3.13'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and python_full_version >= '3.10' and python_full_version < '3.11'",
+]
+
 # tflite-runtime / openwakeword (wake word) + mediapipe (PostureEngine) 가
 # numpy 1.x ABI 로 컴파일된 aarch64 wheel 만 제공하므로 numpy<2 강제.
 # lerobot 0.4.4 / opencv-python>=4.11 등 numpy>=2 요구 패키지는 override 로 풀어줌.
@@ -71,20 +84,37 @@ override-dependencies = [
     "protobuf<4",
 ]
 
-# torch cu126 인덱스 영구 등록 — Jetson Orin(SM_87) 호환 wheel 미러 사용.
-# 이전 SBSA wheel(download.pytorch.org/whl/cu126)은 SM_80/90만 빌드되어
-# Jetson Orin 에서 `cudaErrorNoKernelImageForDevice` 발생.
-# dustynv (jetson-ai-lab.io) 미러는 JetPack 6 + CUDA 12.6 + Orin(SM_87) 빌드 wheel 제공.
-# torch 2.10.0 / torchvision 0.25.0 / torchaudio 2.10.0 (cp310 aarch64) 호환 확인.
+# torch cu126 인덱스 — 플랫폼별 분기 (S14P31D101-332).
+#   aarch64 (Jetson Orin SM_87) : dustynv (jetson-ai-lab.io) 미러
+#     - 이전 SBSA wheel(download.pytorch.org/whl/cu126)은 SM_80/90만 빌드되어
+#       Orin 에서 `cudaErrorNoKernelImageForDevice` 발생 (808ae29 교체 사유).
+#     - 이 미러는 cp310 aarch64 wheel 만 제공.
+#   x86_64 (노트북/데스크탑 dev/eval) : 공식 PyTorch cu126 인덱스
+#     - manylinux x86_64 wheel 제공, 일반 데스크탑 SM 계열 커버.
+# uv 0.11.6+ 필요 ([tool.uv.sources] platform marker list 지원).
 [[tool.uv.index]]
-name = "pytorch-cu126"
+name = "pytorch-cu126-jetson"
 url = "https://pypi.jetson-ai-lab.io/jp6/cu126/+simple/"
 explicit = true
 
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
 [tool.uv.sources]
-torch = { index = "pytorch-cu126" }
-torchvision = { index = "pytorch-cu126" }
-torchaudio = { index = "pytorch-cu126" }
+torch = [
+    { index = "pytorch-cu126-jetson", marker = "sys_platform == 'linux' and platform_machine == 'aarch64'" },
+    { index = "pytorch-cu126",        marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" },
+]
+torchvision = [
+    { index = "pytorch-cu126-jetson", marker = "sys_platform == 'linux' and platform_machine == 'aarch64'" },
+    { index = "pytorch-cu126",        marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" },
+]
+torchaudio = [
+    { index = "pytorch-cu126-jetson", marker = "sys_platform == 'linux' and platform_machine == 'aarch64'" },
+    { index = "pytorch-cu126",        marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" },
+]
 # S14P31D101-321: ctranslate2 PyPI wheel 은 aarch64+CUDA 미지원 CPU-only 빌드.
 # JetPack 6.2 / CUDA 12.6 / Orin(SM_87) 용으로 소스 빌드한 CUDA wheel 을 사용.
 # 재빌드 절차: docs/whisper_gpu_migration_plan.md 참고.
