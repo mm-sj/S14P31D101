@@ -59,10 +59,7 @@ export default function DashboardPage() {
   usePosturePolling();
 
   useEffect(() => {
-    if (!simRunning) {
-      useSystemStore.getState().setWebsocketConnected(false);
-      return;
-    }
+    if (!simRunning) return;
     useSystemStore.getState().setWebsocketConnected(true);
     let tick = 0;
     const jointTimer = setInterval(() => {
@@ -140,16 +137,18 @@ export default function DashboardPage() {
 
         {/* 집중·게임모드: 실시간 자세 추이 / 그 외: System Log */}
         {mode === 'focus' || mode === 'game' || mode === 'movie' ? (
-          <div className="flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden">
+          <div key={`chart-${mode}`} className="sc-panel-left flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden">
             <PostureChart />
           </div>
         ) : (
-          <SystemLog />
+          <div key={`log-${mode}`} className="sc-panel-left flex-[3] min-h-0 flex flex-col overflow-hidden">
+            <SystemLog />
+          </div>
         )}
       </section>
 
       {/* [DEV] 플로팅 테스트 패널 — Jetson 연결 후 제거 */}
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-3 py-2 bg-zinc-900/90 border border-zinc-700/60 rounded-full shadow-2xl backdrop-blur-sm pointer-events-auto">
+      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex flex-wrap justify-center items-center gap-x-2 gap-y-1.5 px-3 py-2 max-w-[calc(100vw-2rem)] bg-zinc-900/90 border border-zinc-700/60 rounded-2xl shadow-2xl backdrop-blur-sm pointer-events-auto">
         <span className="text-[10px] text-zinc-600 font-mono uppercase tracking-widest select-none pr-1">DEV</span>
         <button onClick={() => setSimRunning(!simRunning)} className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full font-semibold transition-colors ${simRunning ? 'bg-red-500 hover:bg-red-600 text-white animate-pulse' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}`}>
           {simRunning ? <Square size={11} fill="currentColor" /> : <FlaskConical size={11} />}
@@ -187,24 +186,8 @@ export default function DashboardPage() {
         className="w-[400px] shrink-0 flex flex-col gap-3 min-h-0 overflow-hidden"
       >
 
-        {mode === 'focus' ? (
-          /* ── 집중모드: 졸음감지 + 자세수치 + 타이머 + 시스템로그 ── */
-          <>
-            <div className="sc-panel flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '0ms' }}>
-              <DrowsinessCard />
-            </div>
-            <div className="sc-panel flex-[4] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '65ms' }}>
-              <PosturePanel />
-            </div>
-            <div className="sc-panel flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '130ms' }}>
-              <FocusTimer />
-            </div>
-            <div className="sc-panel flex-[2] min-h-0 flex flex-col overflow-hidden" style={{ animationDelay: '195ms' }}>
-              <SystemLog />
-            </div>
-          </>
-        ) : mode === 'movie' ? (
-          /* ── 영화모드: 졸음감지 + 자세수치 + 타이머 + 시스템로그 ── */
+        {mode === 'focus' || mode === 'movie' ? (
+          /* ── 집중/영화모드: 졸음감지 + 자세수치 + 타이머 + 시스템로그 ── */
           <>
             <div className="sc-panel flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '0ms' }}>
               <DrowsinessCard />
