@@ -3,7 +3,6 @@ import { RouterProvider } from 'react-router-dom';
 import { router } from './routes';
 import { useJabisWebSocket } from '@/hooks/useJabisWebSocket';
 import { EStopOverlay } from '@/components/common/EStopOverlay';
-import { MockSimulator } from '@/components/common/MockSimulator';
 import { ActionApproval } from '@/components/dashboard/ActionApproval';
 import { getRobotState } from '@/api/robot';
 import { useRobotStore } from '@/stores/useRobotStore';
@@ -31,7 +30,6 @@ function App() {
       <EStopOverlay />
       <ActionApproval />
       <RouterProvider router={router} />
-      {import.meta.env.DEV && <MockSimulator />}
     </>
   );
 }

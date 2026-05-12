@@ -6,7 +6,7 @@
 // ──────────────────────────────────────────────
 
 import { NavLink } from 'react-router-dom';
-import { Monitor, Boxes, BarChart3 } from 'lucide-react';
+import { Monitor, BarChart3 } from 'lucide-react';
 import { EStopButton } from './EStopButton';
 import { ConnectionStatus } from '../dashboard/ConnectionStatus';
 import { useRobotStore } from '@/stores/useRobotStore';
@@ -24,7 +24,6 @@ const MODE_ACCENT: Record<RobotMode, string> = {
 /** 네비게이션 탭 정의 */
 const NAV_ITEMS = [
   { to: '/', label: '대시보드', icon: Monitor },
-  { to: '/objects', label: '오브젝트', icon: Boxes },
   { to: '/report', label: '리포트', icon: BarChart3 },
 ] as const;
 
@@ -61,14 +60,7 @@ export function GNB() {
         {/* ── 좌측: 로고 + 탭 ── */}
         <div className="flex items-center gap-6">
           {/* 로고 */}
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-zinc-800 rounded-lg flex items-center justify-center font-bold text-white text-sm">
-              로고위치
-            </div>
-            <span className="text-sm font-semibold text-zinc-200 tracking-tight">
-              Jabis
-            </span>
-          </div>
+          <img src="/jabis_logo.png" alt="Jabis" className="h-6 w-auto object-contain" />
 
           {/* 구분선 */}
           <div className="w-px h-6 bg-zinc-700" />
