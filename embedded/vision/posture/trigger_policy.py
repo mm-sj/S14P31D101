@@ -22,11 +22,12 @@ except ImportError:
 _CONFIG_PATH = Path(__file__).parent.parent.parent / "config" / "posture_thresholds.yaml"
 
 
-def _load_config() -> dict:
+def _load_config(path: Optional[Path] = None) -> dict:
     """설정 파일 로드. 파일 없거나 yaml 미설치 시 기본값 반환."""
-    if not _YAML_AVAILABLE or not _CONFIG_PATH.exists():
+    target = path or _CONFIG_PATH
+    if not _YAML_AVAILABLE or not target.exists():
         return {}
-    with open(_CONFIG_PATH, encoding="utf-8") as f:
+    with open(target, encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
 
 
@@ -81,6 +82,7 @@ class TriggerPolicy:
     사용 예
     -------
         policy = TriggerPolicy()
+        policy = TriggerPolicy(config_path=Path("config/posture_thresholds_test.yaml"))
         ...
         event = policy.update(result.main_status, time.monotonic())
         if event:
@@ -89,7 +91,20 @@ class TriggerPolicy:
     쿨다운 중에도 감지·누적은 계속된다. "알림만" 비활성화.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, config_path: Optional[Path] = None) -> None:
+        cfg = _build_defaults(_load_config(config_path)) if config_path else _cfg
+        self._alert_threshold_sec: float = cfg["alert_threshold_sec"]
+        self._recovery_sec: float        = cfg["recovery_sec"]
+        self._cooldown_sec: dict         = cfg["cooldown_sec"]
+        self._dismiss_sec: float         = cfg["dismiss_sec"]
+        self._bad_statuses: frozenset    = cfg["bad_statuses"]
+        self._max_gap_sec: float         = cfg["max_gap_sec"]
+        self._messages: dict             = cfg["messages"] or {
+            1: "자세가 안 좋아 보여요. 잠깐 스트레칭 해보는 건 어떨까요?",
+            2: "거북목 자세가 오래 지속되고 있어요. 도움을 드릴게요.",
+            3: "자세를 바르게 해주세요. 목 건강이 중요합니다.",
+        }
+
         self._accumulated_bad_sec: float = 0.0
         self._last_bad_time: Optional[float] = None   # 직전 bad 프레임 시각 (구간 계산용)
         self._recovery_start: Optional[float] = None  # 정상 복귀 시작 시각
@@ -113,15 +128,15 @@ class TriggerPolicy:
         if drowsy_event is not None:
             return drowsy_event
 
-        if main_status in BAD_STATUSES:
+        if main_status in self._bad_statuses:
             return self._on_bad(now)
         else:
             self._on_normal(now)
             return None
 
     def dismiss(self, now: float) -> None:
-        """"괜찮아" 발화 시 호출 — DISMISS_SEC 동안 알림 비활성화."""
-        self._dismissed_until = now + DISMISS_SEC
+        """"괜찮아" 발화 시 호출 — dismiss_sec 동안 알림 비활성화."""
+        self._dismissed_until = now + self._dismiss_sec
 
     def reset(self) -> None:
         """테스트·수동 리셋용."""
@@ -134,7 +149,7 @@ class TriggerPolicy:
         if is_eyes_closed:
             if self._drowsy_last_closed_time is not None:
                 elapsed = now - self._drowsy_last_closed_time
-                if elapsed < MAX_GAP_SEC:
+                if elapsed < self._max_gap_sec:
                     self._drowsy_closed_sec += elapsed
             self._drowsy_last_closed_time = now
 
@@ -169,11 +184,11 @@ class TriggerPolicy:
 
         if self._last_bad_time is not None:
             elapsed = now - self._last_bad_time
-            if elapsed < MAX_GAP_SEC:
+            if elapsed < self._max_gap_sec:
                 self._accumulated_bad_sec += elapsed
         self._last_bad_time = now
 
-        if self._accumulated_bad_sec >= ALERT_THRESHOLD_SEC:
+        if self._accumulated_bad_sec >= self._alert_threshold_sec:
             if now > self._dismissed_until and self._cooldown_expired(now):
                 return self._fire_alert(now)
 
@@ -186,13 +201,13 @@ class TriggerPolicy:
         if self._recovery_start is None:
             self._recovery_start = now
 
-        if now - self._recovery_start >= RECOVERY_SEC:
+        if now - self._recovery_start >= self._recovery_sec:
             self._accumulated_bad_sec = 0.0
             self._alert_level = 1
             self._recovery_start = None
 
     def _cooldown_expired(self, now: float) -> bool:
-        cooldown = COOLDOWN_SEC.get(self._alert_level, 30 * 60)
+        cooldown = self._cooldown_sec.get(self._alert_level, 30 * 60)
         return now - self._last_alert_time >= cooldown
 
     def _fire_alert(self, now: float) -> AlertEvent:
@@ -204,7 +219,7 @@ class TriggerPolicy:
         return AlertEvent(
             level=level,
             reason="neck_alert",
-            message=_MESSAGES.get(level, "자세를 확인해주세요."),
+            message=self._messages.get(level, "자세를 확인해주세요."),
         )
 
     # ── 디버그용 ─────────────────────────────────────────────────────────

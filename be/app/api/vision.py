@@ -105,3 +105,11 @@ async def upload_frame(camera_id: str, file: UploadFile = File(...)):
             logger.debug("camera connect log broadcast 실패 (%s): %s", camera_id, e)
 
     return {"status": "ok"}
+
+
+@router.get("/perception")
+def get_perception():
+    """2호기 YOLO 최신 감지 결과 반환. 1호기 LLM context 주입용."""
+    from app.core import jetson_bridge as jb
+    objects = jb.LATEST_PERCEPTION.get("objects", [])
+    return {"objects": objects}

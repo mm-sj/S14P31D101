@@ -305,6 +305,15 @@ if [[ -n "$SELECTED_SIDE" ]]; then
 fi
 
 resolve_realsense_serial() {
+  # 32_run_policy.sh fast path: uv run 거치지 않고 .venv python 직접 호출 (hot mode switch 용도).
+  # 동작은 common_env.sh::resolve_realsense_serial 와 동일하나 dependency check 생략.
+  #
+  # Exit code (S14P31D101-332):
+  #   0  : 정상, stdout 에 serial
+  #   11 : pyrealsense2 import 실패 → venv 손상
+  #   12 : RealSense 0 대 검출 → USB/udev/librealsense 미연결
+  #   13 : RealSense 여러 대 → serial 직접 지정 필요
+  #   기타 : python 실행 자체 실패
   local serial="${1:-auto}"
   if [[ -z "$serial" ]]; then
     serial="auto"
@@ -314,28 +323,56 @@ resolve_realsense_serial() {
     return 0
   fi
 
-  "$PYTHON_BIN" - <<'PY'
+  local out_f err_f rc
+  out_f="$(mktemp)"
+  err_f="$(mktemp)"
+  "$PYTHON_BIN" - >"$out_f" 2>"$err_f" <<'PY'
 import sys
-import pyrealsense2 as rs
+try:
+    import pyrealsense2 as rs
+except Exception as exc:
+    print(f"[error] pyrealsense2 import 실패: {exc!r}", file=sys.stderr)
+    raise SystemExit(11)
 
 ctx = rs.context()
 serials = [dev.get_info(rs.camera_info.serial_number) for dev in ctx.devices]
-if len(serials) != 1:
-    print(
-        f"[error] EVAL_FRONT_SERIAL=auto requires exactly one RealSense, found {len(serials)}: {serials}",
-        file=sys.stderr,
-    )
-    raise SystemExit(2)
+if len(serials) == 0:
+    print("[error] RealSense 미검출. USB 연결 / udev 규칙 / librealsense 설치를 확인하세요.", file=sys.stderr)
+    raise SystemExit(12)
+if len(serials) > 1:
+    print(f"[error] RealSense 가 여러 대 연결됨: {serials}.", file=sys.stderr)
+    raise SystemExit(13)
 print(serials[0])
 PY
+  rc=$?
+  if [[ $rc -eq 0 ]]; then
+    cat "$out_f"
+    rm -f "$out_f" "$err_f"
+    return 0
+  fi
+  case $rc in
+    11) cat "$err_f" >&2
+        echo "        → .venv 가 손상되었거나 pyrealsense2 미설치. \`uv sync\` 후 재시도하세요." >&2 ;;
+    12) cat "$err_f" >&2
+        echo "        → \`lsusb | grep -i intel\` 로 RealSense USB enumeration 확인, librealsense udev rules 설치 점검." >&2 ;;
+    13) cat "$err_f" >&2
+        echo "        → EVAL_FRONT_SERIAL=<serial> 으로 직접 지정 (host.local.env 또는 명령 앞에서 override 가능)." >&2 ;;
+    *)  echo "[error] python 실행 자체 실패 (exit=$rc)." >&2
+        if [[ -s "$err_f" ]]; then
+          echo "        stderr ↓" >&2
+          sed 's/^/          /' "$err_f" >&2
+        fi ;;
+  esac
+  rm -f "$out_f" "$err_f"
+  return "$rc"
 }
 
 build_direct_robot_cameras() {
-  local front_serial
+  local front_serial rc
   front_serial="$(resolve_realsense_serial "${EVAL_FRONT_SERIAL:-auto}")"
-  if [[ -z "$front_serial" ]]; then
-    echo "[error] RealSense serial을 확인하지 못했습니다. EVAL_FRONT_SERIAL 값을 직접 지정하세요." >&2
-    return 2
+  rc=$?
+  if [[ $rc -ne 0 || -z "$front_serial" ]]; then
+    return "${rc:-2}"
   fi
 
   : "${EVAL_WRIST_LEFT_DEVICE:?EVAL_WRIST_LEFT_DEVICE is required for direct camera backend}"
@@ -728,15 +765,9 @@ final_park() {
   goto_rest park || echo "[warn] final park 실패 (무시하고 종료)"
 }
 on_exit() {
-  # 카메라를 먼저 돌려줌 — final_park 블로킹 전에 FE 영상 복구
-  if [[ "${WRIST_SENDER_WAS_RUNNING:-false}" == "true" ]]; then
-    echo "[wrist] wrist_to_server 재기동"
-    ( cd "$ROOT_DIR" && nohup .venv/bin/python scripts/wrist_to_server.py > /tmp/wrist_to_server.log 2>&1 & )
-  fi
-  if [[ "${TOP_SENDER_WAS_RUNNING:-false}" == "true" ]]; then
-    echo "[top] top_to_server 재기동"
-    ( cd "$ROOT_DIR" && nohup .venv/bin/python scripts/top_to_server.py > /tmp/top_to_server.log 2>&1 & )
-  fi
+  # camera_daemon 이 카메라를 점유하고 SHM 으로 모든 소비자에 배포하므로
+  # baton-pass 패턴의 sender 재기동 코드는 제거됨. 카메라 sender 는 별도
+  # 프로세스 (camera_daemon, top_yolo_runner, wrist_to_server) 가 독립 유지.
   final_park
   cleanup_aux_camera_arm
 }
@@ -755,9 +786,14 @@ export LEROBOT_ACTION_LOG_SNAPSHOT_EVERY="${EVAL_ACTION_LOG_SNAPSHOT_EVERY:-${LE
 export LEROBOT_ACTION_RAW_LOG_FILE="$RUN_RAW_LOG_FILE"
 export PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}"
 
+# Runtime entrypoint 선택:
+# - jetson(camera_daemon 가동) → 기본값 record_with_safety
+# - x86 노트북 워크트리(camera_daemon 미가동) → host.local.env 에 EMBEDDED_RECORD_RUNTIME=record_with_safety_local
+# 둘 다 patch 9개 동일, apply_camera_daemon_patch 만 local 에서 제외.
+EMBEDDED_RECORD_RUNTIME="${EMBEDDED_RECORD_RUNTIME:-record_with_safety}"
 BASE_CMD=(
   "$PYTHON_BIN"
-  scripts/lerobot/runtime/record_with_safety.py
+  "scripts/lerobot/runtime/${EMBEDDED_RECORD_RUNTIME}.py"
   "--robot.type=${ROBOT_TYPE}"
   "--robot.port=${ROBOT_PORT}"
   "--robot.id=${ROBOT_ID}"
@@ -846,22 +882,9 @@ else
   echo "       ./scripts/lerobot/14_rest_test.sh ${SELECTED_SIDE:+--side $SELECTED_SIDE }prep"
 fi
 
-# 카메라 배턴 터치: wrist_to_server 가 떠있다면 SIGTERM 후 0.5~1초 대기 (lerobot 점유 인계)
-WRIST_SENDER_WAS_RUNNING=false
-if pkill -SIGTERM -f "scripts/wrist_to_server.py" 2>/dev/null; then
-  WRIST_SENDER_WAS_RUNNING=true
-  echo "[wrist] wrist_to_server 일시 중지 (lerobot 카메라 점유 인계)"
-  sleep 1
-fi
-
-# 카메라 배턴 터치: top_to_server (D456) 도 동일 패턴. 00c49f5 에서 D456 이 2호기로
-# 이전된 후 추가 — 누락 시 lerobot 이 D456 을 EBUSY 로 못 열고 죽음.
-TOP_SENDER_WAS_RUNNING=false
-if pkill -SIGTERM -f "scripts/top_to_server.py" 2>/dev/null; then
-  TOP_SENDER_WAS_RUNNING=true
-  echo "[top] top_to_server 일시 중지 (lerobot D456 점유 인계)"
-  sleep 1
-fi
+# camera_daemon 이 모든 카메라(D456 + wrist L/R) 를 점유하고 SHM 으로 LeRobot 과
+# 다른 소비자(top_yolo_runner, wrist_to_server) 에게 동시 배포한다. baton-pass
+# (pkill + sleep) 가 필요하던 EBUSY 충돌이 SHM 공유로 사라졌으므로 관련 코드 삭제.
 
 for ((i=1; i<=NUM_EPISODES; i++)); do
   echo

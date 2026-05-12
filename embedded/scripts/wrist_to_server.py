@@ -1,23 +1,20 @@
 """2호기 손목 카메라(좌/우) → BE MJPEG 스트림 sender.
 
-UVC 웹캠 (cv2.VideoCapture, V4L2) 으로 잡힌 wrist 카메라 프레임을
-BE의 POST /api/vision/upload/{camera_id} (camera_id ∈ {arm-left, arm-right})
-로 5fps 업로드해 FE 대시보드의 손목 카메라 슬롯을 채운다.
+camera_daemon 이 V4L2 디바이스를 점유하고 /dev/shm/camera_arm-left 와
+/dev/shm/camera_arm-right 에 raw 프레임을 기록하면, 이 sender 가 SHM 에서
+읽어 BE 의 /api/vision/upload/{arm-left|arm-right} 로 5fps 업로드한다.
+
+기존 V4L2 직접 점유 (cv2.VideoCapture) 방식이 baton-pass 패턴에 의존했지만,
+camera_daemon 이 카메라를 항상 점유하므로 SIGTERM 인계가 불필요해짐.
 
 환경변수:
-- BACKEND_HOST: BE 호스트 (default: 127.0.0.1) — `--be-url` 미지정 시 fallback
-- HOST_WRIST_LEFT_DEVICE / HOST_WRIST_RIGHT_DEVICE: by-path device 경로
-  (host.local.env 패턴; embedded/config/lerobot/host.local.env 참조)
-- MOCK_LEFT_ARM_CAM / MOCK_RIGHT_ARM_CAM: "true" 면 해당 wrist capture 스킵
-- WRIST_CAPTURE_FPS: capture fps (default: 30; upload 는 5fps 별도 제한)
-- WRIST_FOURCC: V4L2 fourcc (default: MJPG)
+    BACKEND_HOST       BE 호스트 (default 127.0.0.1)
+    MOCK_LEFT_ARM_CAM  "true" 면 좌 wrist capture 스킵
+    MOCK_RIGHT_ARM_CAM "true" 면 우 wrist capture 스킵
 
-설계: BE upload 는 vision/be_uploader.py 의 공통 worker(드롭-라테스트 큐) 사용.
-좌/우 캡처는 각각 별도 데몬 스레드. SIGTERM/SIGINT 수신 시 stop_event 로
-모든 capture loop 가 cap.release() 후 정상 종료 — lerobot 으로 카메라
-점유권을 넘기는 배턴 터치 패턴(32_run_policy.sh)에서 호출됨.
+실행 (2호기):
+    uv run python scripts/wrist_to_server.py --be-url http://127.0.0.1:8000
 """
-
 from __future__ import annotations
 
 import argparse
@@ -29,137 +26,61 @@ import threading
 import time
 from pathlib import Path
 
-# scripts/ 안에서 실행해도 embedded/ 루트를 항상 찾을 수 있도록
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import cv2
-
-from vision.be_uploader import enqueue_frame, start_upload_worker
+from vision.be_uploader import enqueue_frame, start_upload_worker  # noqa: E402
+from vision.camera_client import CameraClient  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("WristSender")
 
+UPLOAD_INTERVAL_S = 0.2  # 5fps 업로드 cadence
 
-def _camera_capture_loop(
+
+def _shm_capture_loop(
     camera_id: str,
-    device_path: str,
-    camera_index: int,
-    capture_fps: int,
-    fourcc: str,
     upload_q,
-    upload_interval: float,
     stop_event: threading.Event,
 ) -> None:
-    """단일 wrist 카메라 capture + 5fps upload enqueue 데몬 루프.
+    """SHM 에서 새 프레임 받아 BE 업로드 큐로 enqueue.
 
-    device_path 우선, 비어있으면 camera_index (정수) fallback.
-    stop_event 가 set 되면 cap.release() 후 정상 종료.
+    camera_daemon 이 띄워져 있고 /dev/shm/camera_<id> 가 존재해야 함.
     """
-    if device_path:
-        cap_repr = device_path
-    elif camera_index >= 0:
-        cap_repr = f"index={camera_index}"
-    else:
-        logger.warning("%s: device 경로/인덱스 모두 미설정 — capture 스킵", camera_id)
-        return
-
-    # LeRobot이 카메라를 막 해제한 직후 재시작하는 경우 device가 아직 busy일 수 있음.
-    # 최대 5초간 0.5초 간격으로 재시도.
-    cap = None
-    for attempt in range(10):
-        if stop_event.is_set():
-            return
-        if device_path:
-            cap = cv2.VideoCapture(device_path, cv2.CAP_V4L2)
-        else:
-            cap = cv2.VideoCapture(camera_index)
-        if cap.isOpened():
-            break
-        cap.release()
-        cap = None
-        if attempt == 0:
-            logger.warning("%s: cv2.VideoCapture(%s) 열기 실패 — 재시도 중", camera_id, cap_repr)
-        stop_event.wait(0.5)
-    if cap is None or not cap.isOpened():
-        logger.error("%s: cv2.VideoCapture(%s) 5초 내 열기 실패 — capture 포기", camera_id, cap_repr)
-        if cap:
-            cap.release()
-        return
-
+    client = CameraClient(camera_id=camera_id)
     try:
-        if fourcc:
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fourcc))
-        if capture_fps:
-            cap.set(cv2.CAP_PROP_FPS, float(capture_fps))
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        client.start()
+    except Exception as e:
+        logger.error("[%s] CameraClient 시작 실패: %s — capture 종료", camera_id, e)
+        return
 
-        logger.info(
-            "%s: capture 시작 (%s, fps=%d, fourcc=%s, upload=5fps)",
-            camera_id, cap_repr, capture_fps, fourcc,
-        )
-
-        last_upload = 0.0
+    logger.info("[%s] capture 시작 (upload=5fps from SHM)", camera_id)
+    last_upload = 0.0
+    try:
         while not stop_event.is_set():
-            ret, frame = cap.read()
-            if not ret:
-                if stop_event.wait(0.05):
-                    break
+            # 새 프레임 도착까지 대기 (cadence 자동 동기화 → CPU 폭주 방지)
+            frame = client.read_new(timeout_s=1.0)
+            if frame is None:
                 continue
             now = time.monotonic()
-            if now - last_upload >= upload_interval:
+            if now - last_upload >= UPLOAD_INTERVAL_S:
                 enqueue_frame(upload_q, camera_id, frame)
                 last_upload = now
-    except Exception as e:
-        logger.error("%s: capture 루프 에러: %s", camera_id, e)
+    except Exception:
+        logger.exception("[%s] capture 루프 에러", camera_id)
     finally:
-        cap.release()
-        logger.info("%s: capture 종료 (cap.release 완료)", camera_id)
+        client.stop()
+        logger.info("[%s] capture 종료", camera_id)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser("Jabis Wrist Camera Sender")
+    parser = argparse.ArgumentParser("Jabis Wrist Camera Sender (SHM-based)")
     parser.add_argument(
         "--be-url",
         default="",
-        help="BE 주소 (예: http://192.168.100.230:8000). 비우면 BACKEND_HOST 환경변수에서 host 만 fallback.",
-    )
-    parser.add_argument(
-        "--left-device",
-        default=os.getenv("HOST_WRIST_LEFT_DEVICE", ""),
-        help="좌 wrist UVC by-path device (default: env HOST_WRIST_LEFT_DEVICE)",
-    )
-    parser.add_argument(
-        "--right-device",
-        default=os.getenv("HOST_WRIST_RIGHT_DEVICE", ""),
-        help="우 wrist UVC by-path device (default: env HOST_WRIST_RIGHT_DEVICE)",
-    )
-    parser.add_argument(
-        "--left-index",
-        type=int,
-        default=int(os.getenv("HOST_WRIST_LEFT_INDEX", "0")),
-        help="좌 wrist 정수 인덱스 (--left-device 비어있을 때 fallback, default 0)",
-    )
-    parser.add_argument(
-        "--right-index",
-        type=int,
-        default=int(os.getenv("HOST_WRIST_RIGHT_INDEX", "1")),
-        help="우 wrist 정수 인덱스 (--right-device 비어있을 때 fallback, default 1)",
-    )
-    parser.add_argument(
-        "--capture-fps",
-        type=int,
-        default=int(os.getenv("WRIST_CAPTURE_FPS", "30")),
-        help="capture fps (upload 는 5fps 별도)",
-    )
-    parser.add_argument(
-        "--fourcc",
-        default=os.getenv("WRIST_FOURCC", "MJPG"),
-        help="V4L2 fourcc (default: MJPG)",
+        help="BE 주소 (예: http://127.0.0.1:8000). 비우면 BACKEND_HOST 환경변수에서 fallback.",
     )
     args = parser.parse_args()
 
-    # be_url 정리: 비어있으면 BACKEND_HOST 에서 host 만 받아 http://host:8000 형태로 보강
     be_url = args.be_url.rstrip("/")
     if not be_url:
         host = os.getenv("BACKEND_HOST", "").strip()
@@ -176,30 +97,26 @@ def main() -> int:
         logger.info("MOCK_LEFT_ARM_CAM + MOCK_RIGHT_ARM_CAM 모두 true — sender 종료")
         return 0
 
-    # 종료 신호 핸들러 — lerobot 진입 시 32_run_policy.sh 가 SIGTERM 송신
+    # 종료 신호 — camera_daemon 의 baton-pass 불필요해졌으므로 단순 정리만.
     stop_event = threading.Event()
 
     def _on_signal(signum, _frame):
-        logger.info("종료 신호 수신 (signal=%d) — capture release 후 종료", signum)
+        logger.info("종료 신호 수신 (signal=%d)", signum)
         stop_event.set()
 
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
 
-    # upload worker (좌/우 공용; vision/be_uploader 가 프로세스 글로벌 1개 보장)
     upload_q = start_upload_worker(be_url)
     if upload_q is None:
         logger.error("upload worker 시작 실패 (be_url=%s)", be_url)
         return 1
 
-    upload_interval = 0.2  # 5fps
-
     started = []
     if not mock_left:
         t = threading.Thread(
-            target=_camera_capture_loop,
-            args=("arm-left", args.left_device, args.left_index, args.capture_fps,
-                  args.fourcc, upload_q, upload_interval, stop_event),
+            target=_shm_capture_loop,
+            args=("arm-left", upload_q, stop_event),
             daemon=True,
             name="wrist-l-capture",
         )
@@ -210,9 +127,8 @@ def main() -> int:
 
     if not mock_right:
         t = threading.Thread(
-            target=_camera_capture_loop,
-            args=("arm-right", args.right_device, args.right_index, args.capture_fps,
-                  args.fourcc, upload_q, upload_interval, stop_event),
+            target=_shm_capture_loop,
+            args=("arm-right", upload_q, stop_event),
             daemon=True,
             name="wrist-r-capture",
         )
@@ -225,11 +141,9 @@ def main() -> int:
         logger.warning("capture 스레드가 하나도 시작되지 않음 — 종료")
         return 0
 
-    # 메인 스레드는 stop_event 까지 대기
     while not stop_event.wait(0.5):
         pass
 
-    # capture 스레드 정리 시간
     for t in started:
         t.join(timeout=2.0)
     logger.info("wrist sender 종료 완료")

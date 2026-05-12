@@ -3,13 +3,10 @@
 
 trigger:
   # 알림 발동 누적 시간 (초) — 기본 30분
-  # alert_threshold_sec: 1800
-  # alert_threshold_sec: 5
-  alert_threshold_sec: 30  # [시연용] 30초 거북목이면 1단계 알림
+  alert_threshold_sec: 1800
 
   # 정상 자세 유지 시 누적 리셋 기준 (초) — 기본 1분
-  # recovery_sec: 60.0
-  recovery_sec: 5.0  # [시연용] 5초 정상이면 누적 리셋
+  recovery_sec: 60.0
 
   # 단계별 쿨다운 (초): 1단계 20분 / 2·3단계 30분
   cooldown_sec:
@@ -18,8 +15,7 @@ trigger:
     3: 1800
 
   # "괜찮아" 발화 후 알림 비활성화 시간 (초) — 기본 1시간
-  # dismiss_sec: 3600
-  dismiss_sec: 60  # [시연용] 1분만 비활성화해 dismiss 동작 빨리 확인
+  dismiss_sec: 3600
 
   # 나쁜 자세로 분류할 status 목록
   bad_statuses:

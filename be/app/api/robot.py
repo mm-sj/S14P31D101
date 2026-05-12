@@ -369,4 +369,14 @@ async def set_mode(body: ModeSwitch, session: Session = Depends(get_session)):
         "type": "mode_change",
         "data": {"mode": body.mode}
     }))
+
+    # focus 모드 전환 시 세션 카운트 초기화 후 FE에 알림
+    if body.mode == "focus":
+        from app.api.posture import reset_session_counts
+        reset_session_counts()
+        await broadcast(json.dumps({
+            "type": "session_stats",
+            "data": {"turtleNeckCount": 0, "drowsyCount": 0},
+        }))
+
     return {"code": 0, "message": "ok", "data": {"mode": _current_mode}}
