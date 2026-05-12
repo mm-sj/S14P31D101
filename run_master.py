@@ -50,10 +50,11 @@ def main():
         args.left_arm = args.right_arm = args.left_arm_cam = args.right_arm_cam = "off"
 
     policy_daemon_enabled = os.getenv("POLICY_DAEMON", "off").lower() == "on"
-    if policy_daemon_enabled:
-        args.top_cam = "off"
-        args.left_arm_cam = "off"
-        args.right_arm_cam = "off"
+
+    # camera_daemon 이 wrist/D456 을 점유하고 SHM 으로 모든 소비자에 배포하므로
+    # POLICY_DAEMON=on 이어도 wrist_to_server 는 공존 가능 — 강제 off 잔재 제거.
+    # 2호기의 D456 YOLO 는 1호기 top_yolo_runner 가 담당하므로 top_cam 은 항상 off.
+    args.top_cam = "off"
 
     # 백엔드 시뮬레이터에 전달할 환경 변수
     common_env = {
@@ -74,19 +75,32 @@ def main():
     try:
         # --- 1호기 가동 ---
         if args.node in ["j1", "all"]:
+            # 1호기는 D405 소비자가 vision_to_server 하나뿐이고 PostureEngine 이
+            # depth 데이터를 직접 써야 하므로 camera_daemon 중계 없이 직접 점유.
+            # (2호기와 달리 외부 노출 / 동시 소비자 없음)
             if args.speaker_and_mic == "on":
                 voice_cmd = "python main.py"
                 if args.touch_panel == "off": voice_cmd += " --lcd-port none"
                 processes.append(run_process("Voice-System", voice_cmd, cwd="embedded", env=common_env))
-            
+
             if args.front_cam == "on":
                 vi_cmd = f"python scripts/vision_to_server.py --be-url http://{args.backend_ip}:8000"
                 processes.append(run_process("Vision-System", vi_cmd, cwd="embedded", env=common_env))
 
+            # D456 (2호기) 프레임을 1호기에서 YOLO 처리 — 2호기 GPU 부담 분산.
+            ty_cmd = f"python scripts/top_yolo_runner.py --be-url http://{args.backend_ip}:8000"
+            processes.append(run_process("Top-YOLO-Runner", ty_cmd, cwd="embedded", env=common_env))
+
         # --- 2호기 가동 ---
         if args.node in ["j2", "all"]:
             processes.append(run_process("Backend", "uvicorn app.main:app --host 0.0.0.0 --port 8000", cwd="be", env=common_env))
-            
+
+            # camera_daemon 먼저 — wrist_to_server / policy_daemon 이 SHM 에 의존.
+            # 2호기 카메라 (D456 + wrist L/R) 모두 점유. WS 8001 에서 D456 외부 노출.
+            cd_cmd = "python -m vision.camera_daemon --config config/cameras/cameras_jetson_two.yaml"
+            processes.append(run_process("Camera-Daemon-J2", cd_cmd, cwd="embedded", env=common_env))
+            time.sleep(2)  # SHM 초기화 시간
+
             # 하나라도 실제 팔을 쓴다면 로봇 서버 가동
             if args.left_arm == "on" or args.right_arm == "on":
                 if common_env["POLICY_DAEMON"].lower() == "on":
@@ -96,11 +110,6 @@ def main():
                 r_cmd = "python network/server.py"
                 # TODO: server.py에서 개별 팔 비활성화 인자를 지원하면 여기서 전달
                 processes.append(run_process("Robot-Server", r_cmd, cwd="embedded", env=common_env))
-
-            # Top 카메라 sender (D456 → BE MJPEG /api/vision/upload/top + YOLO)
-            if args.top_cam == "on":
-                t_cmd = f"python scripts/top_to_server.py --be-url http://{args.backend_ip}:8000"
-                processes.append(run_process("Top-Sender", t_cmd, cwd="embedded", env=common_env))
 
             # 손목 카메라 sender (BE MJPEG /api/vision/upload/arm-{left,right})
             if args.left_arm_cam == "on" or args.right_arm_cam == "on":

@@ -253,6 +253,7 @@ def _install_safety_patches() -> None:
     from record_with_safety import (
         apply_act_queue_fastpath_patch,
         apply_calibration_auto_accept_patch,
+        apply_camera_daemon_patch,
         apply_frame_upload_patch,
         apply_goal_sync_on_enable_torque_patch,
         apply_keep_torque_on_disconnect_patch,
@@ -266,6 +267,8 @@ def _install_safety_patches() -> None:
     apply_gripper_safety_patch()
     apply_act_queue_fastpath_patch()
     apply_record_timing_patch()
+    # camera_daemon SHM 어댑터로 카메라 클래스 swap — frame_upload 패치보다 먼저.
+    apply_camera_daemon_patch()
     apply_frame_upload_patch()
 
 
@@ -506,7 +509,8 @@ async def _idle_stream_loop(state: DaemonState, upload_q, interval: float = 0.2)
 async def async_main() -> int:
     _install_safety_patches()
     state = DaemonState()
-    profile = os.environ.get("POLICY_DAEMON_PROFILE", "buds_left")
+    # profile = os.environ.get("POLICY_DAEMON_PROFILE", "buds_left")
+    profile = os.environ.get("POLICY_DAEMON_PROFILE", "desk_clear_left")
     await state.get_runtime(profile)
 
     be_url = os.environ.get("IDLE_STREAM_BE_URL", "")

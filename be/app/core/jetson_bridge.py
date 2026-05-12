@@ -149,7 +149,7 @@ async def run_bridge():
                                 }))
                             continue
 
-                        # 음성(또는 다른 경로)으로 발생한 긴급 정지를 감지하여 알림 전송
+                        # 음성/LCD 터치 등으로 발생한 긴급 정지를 감지하여 알림 + LCD 갱신
                         elif msg_type == "e_stop":
                             reason = msg.get("data", {}).get("reason", "알 수 없는 원인")
                             # 웹 UI에서 누른 것은 API에서 이미 알림을 보냈으므로 중복 전송 방지
@@ -157,6 +157,21 @@ async def run_bridge():
                                 state_manager.update_state({"e_stopped": True, "mode": "idle"})
                                 noti = {"type": "notification", "message": f"🚨 [음성 감지] 긴급 정지 발동! ({reason}) 🚨"}
                                 await _relay(json.dumps(noti))
+                                # 1호기 LCD 갱신 — 웹 UI 경로와 동일하게 디바이스 채널로 push
+                                try:
+                                    from app.core.outbound import jetson_one
+                                    await jetson_one.show_estop(reason=reason)
+                                except Exception:
+                                    logger.exception("[bridge] jetson_one.show_estop 실패")
+
+                        # E-Stop 해제도 동일하게 처리 (1호기 LCD 정상 화면 복귀)
+                        elif msg_type == "e_stop_resume":
+                            state_manager.update_state({"e_stopped": False})
+                            try:
+                                from app.core.outbound import jetson_one
+                                await jetson_one.hide_estop()
+                            except Exception:
+                                logger.exception("[bridge] jetson_one.hide_estop 실패")
 
                         # 1호기가 이제 직접 LLM을 돌려 API(/api/robot/command)를 호출하므로,
                         # 여기서 stt_command를 인터셉트해서 brain.reason을 중복 호출하던 코드는 삭제됨.
