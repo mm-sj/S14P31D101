@@ -110,7 +110,14 @@ export_side_runtime_env() {
 }
 
 # RealSense 시리얼 동적 resolve. auto 면 한 대 연결된 장치의 시리얼을 자동 선택,
-# 그 외 값은 그대로 통과. 32_run_policy.sh 의 동명 helper 와 동일 동작.
+# 그 외 값은 그대로 통과. 32_run_policy.sh / 20_record_pen.sh 의 동명 helper 와 동일 동작.
+#
+# Exit code (S14P31D101-332):
+#   0  : 정상, stdout 에 serial
+#   11 : pyrealsense2 import 실패 → uv 환경/lock 손상
+#   12 : RealSense 0 대 검출 → USB/udev/librealsense 미연결
+#   13 : RealSense 여러 대 → serial 직접 지정 필요
+#   기타 : uv run python 자체 실패 (lock 미일치 등)
 resolve_realsense_serial() {
   local serial="${1:-auto}"
   if [[ -z "$serial" ]]; then
@@ -121,20 +128,48 @@ resolve_realsense_serial() {
     return 0
   fi
 
-  uv run python - <<'PY'
+  local out_f err_f rc
+  out_f="$(mktemp)"
+  err_f="$(mktemp)"
+  uv run python - >"$out_f" 2>"$err_f" <<'PY'
 import sys
-import pyrealsense2 as rs
+try:
+    import pyrealsense2 as rs
+except Exception as exc:
+    print(f"[error] pyrealsense2 import 실패: {exc!r}", file=sys.stderr)
+    raise SystemExit(11)
 
 ctx = rs.context()
 serials = [dev.get_info(rs.camera_info.serial_number) for dev in ctx.devices]
-if len(serials) != 1:
-    print(
-        f"[error] EVAL_FRONT_SERIAL=auto requires exactly one RealSense, found {len(serials)}: {serials}",
-        file=sys.stderr,
-    )
-    raise SystemExit(2)
+if len(serials) == 0:
+    print("[error] RealSense 미검출. USB 연결 / udev 규칙 / librealsense 설치를 확인하세요.", file=sys.stderr)
+    raise SystemExit(12)
+if len(serials) > 1:
+    print(f"[error] RealSense 가 여러 대 연결됨: {serials}.", file=sys.stderr)
+    raise SystemExit(13)
 print(serials[0])
 PY
+  rc=$?
+  if [[ $rc -eq 0 ]]; then
+    cat "$out_f"
+    rm -f "$out_f" "$err_f"
+    return 0
+  fi
+  case $rc in
+    11) cat "$err_f" >&2
+        echo "        → \`uv sync\` 후 재시도하세요 (pyproject/uv.lock 정합성 확인)." >&2 ;;
+    12) cat "$err_f" >&2
+        echo "        → \`lsusb | grep -i intel\` 로 RealSense USB enumeration 확인, 또는 librealsense udev rules 설치 점검." >&2 ;;
+    13) cat "$err_f" >&2
+        echo "        → RECORD_FRONT_SERIAL=<serial> 또는 EVAL_FRONT_SERIAL=<serial> 으로 직접 지정 (host.local.env 또는 명령 앞에서 override 가능)." >&2 ;;
+    *)  echo "[error] uv run python 자체 실패 (exit=$rc). \`uv sync\` 또는 \`uv lock --check\` 로 lock 정합성을 확인하세요." >&2
+        if [[ -s "$err_f" ]]; then
+          echo "        uv stderr ↓" >&2
+          sed 's/^/          /' "$err_f" >&2
+        fi ;;
+  esac
+  rm -f "$out_f" "$err_f"
+  return "$rc"
 }
 
 # robot.env 의 EVAL_FRONT_*/EVAL_WRIST_*_DEVICE 변수로 lerobot direct camera dict
@@ -142,11 +177,11 @@ PY
 # 일 때만 wrist_right 를 제외 (학습 시 카메라 구성과 일치).
 # 32_run_policy.sh 의 build_direct_robot_cameras 와 동일 로직 — 향후 통합 대상.
 build_robot_cameras_direct() {
-  local front_serial
+  local front_serial rc
   front_serial="$(resolve_realsense_serial "${EVAL_FRONT_SERIAL:-auto}")"
-  if [[ -z "$front_serial" ]]; then
-    echo "[error] RealSense serial 을 확인하지 못했습니다. EVAL_FRONT_SERIAL 값을 직접 지정하세요." >&2
-    return 2
+  rc=$?
+  if [[ $rc -ne 0 || -z "$front_serial" ]]; then
+    return "${rc:-2}"
   fi
 
   : "${EVAL_WRIST_LEFT_DEVICE:?EVAL_WRIST_LEFT_DEVICE is required for direct camera backend}"

@@ -305,6 +305,15 @@ if [[ -n "$SELECTED_SIDE" ]]; then
 fi
 
 resolve_realsense_serial() {
+  # 32_run_policy.sh fast path: uv run 거치지 않고 .venv python 직접 호출 (hot mode switch 용도).
+  # 동작은 common_env.sh::resolve_realsense_serial 와 동일하나 dependency check 생략.
+  #
+  # Exit code (S14P31D101-332):
+  #   0  : 정상, stdout 에 serial
+  #   11 : pyrealsense2 import 실패 → venv 손상
+  #   12 : RealSense 0 대 검출 → USB/udev/librealsense 미연결
+  #   13 : RealSense 여러 대 → serial 직접 지정 필요
+  #   기타 : python 실행 자체 실패
   local serial="${1:-auto}"
   if [[ -z "$serial" ]]; then
     serial="auto"
@@ -314,28 +323,56 @@ resolve_realsense_serial() {
     return 0
   fi
 
-  "$PYTHON_BIN" - <<'PY'
+  local out_f err_f rc
+  out_f="$(mktemp)"
+  err_f="$(mktemp)"
+  "$PYTHON_BIN" - >"$out_f" 2>"$err_f" <<'PY'
 import sys
-import pyrealsense2 as rs
+try:
+    import pyrealsense2 as rs
+except Exception as exc:
+    print(f"[error] pyrealsense2 import 실패: {exc!r}", file=sys.stderr)
+    raise SystemExit(11)
 
 ctx = rs.context()
 serials = [dev.get_info(rs.camera_info.serial_number) for dev in ctx.devices]
-if len(serials) != 1:
-    print(
-        f"[error] EVAL_FRONT_SERIAL=auto requires exactly one RealSense, found {len(serials)}: {serials}",
-        file=sys.stderr,
-    )
-    raise SystemExit(2)
+if len(serials) == 0:
+    print("[error] RealSense 미검출. USB 연결 / udev 규칙 / librealsense 설치를 확인하세요.", file=sys.stderr)
+    raise SystemExit(12)
+if len(serials) > 1:
+    print(f"[error] RealSense 가 여러 대 연결됨: {serials}.", file=sys.stderr)
+    raise SystemExit(13)
 print(serials[0])
 PY
+  rc=$?
+  if [[ $rc -eq 0 ]]; then
+    cat "$out_f"
+    rm -f "$out_f" "$err_f"
+    return 0
+  fi
+  case $rc in
+    11) cat "$err_f" >&2
+        echo "        → .venv 가 손상되었거나 pyrealsense2 미설치. \`uv sync\` 후 재시도하세요." >&2 ;;
+    12) cat "$err_f" >&2
+        echo "        → \`lsusb | grep -i intel\` 로 RealSense USB enumeration 확인, librealsense udev rules 설치 점검." >&2 ;;
+    13) cat "$err_f" >&2
+        echo "        → EVAL_FRONT_SERIAL=<serial> 으로 직접 지정 (host.local.env 또는 명령 앞에서 override 가능)." >&2 ;;
+    *)  echo "[error] python 실행 자체 실패 (exit=$rc)." >&2
+        if [[ -s "$err_f" ]]; then
+          echo "        stderr ↓" >&2
+          sed 's/^/          /' "$err_f" >&2
+        fi ;;
+  esac
+  rm -f "$out_f" "$err_f"
+  return "$rc"
 }
 
 build_direct_robot_cameras() {
-  local front_serial
+  local front_serial rc
   front_serial="$(resolve_realsense_serial "${EVAL_FRONT_SERIAL:-auto}")"
-  if [[ -z "$front_serial" ]]; then
-    echo "[error] RealSense serial을 확인하지 못했습니다. EVAL_FRONT_SERIAL 값을 직접 지정하세요." >&2
-    return 2
+  rc=$?
+  if [[ $rc -ne 0 || -z "$front_serial" ]]; then
+    return "${rc:-2}"
   fi
 
   : "${EVAL_WRIST_LEFT_DEVICE:?EVAL_WRIST_LEFT_DEVICE is required for direct camera backend}"

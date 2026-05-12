@@ -96,19 +96,28 @@ class MultiWakeWordDetector:
             k: (cooldowns or {}).get(k, default_cooldown) for k in self._keyword_to_model
         }
 
-        self._melspec = Path(melspec_model) if melspec_model else DEFAULT_MELSPEC
-        self._embedding = Path(embedding_model) if embedding_model else DEFAULT_EMBEDDING
-        for f in (self._melspec, self._embedding):
-            if not f.exists():
-                raise FileNotFoundError(f"공용 전처리 모델 없음: {f}")
-
+        # tflite framework 사용 시 preprocessor 경로 안 넘김 → openwakeword가 bundled
+        # tflite 전처리(melspec/embedding)를 자동 로드. ONNX 경로 강제하면 framework
+        # 충돌("tflite framework selected but onnx models were provided")로 init 실패.
+        # 호출자가 명시적으로 melspec/embedding 경로를 지정한 경우는 그대로 사용.
         from openwakeword import Model
-        self._model = Model(
-            wakeword_models=list(self._keyword_to_model.values()),
-            inference_framework=inference_framework,
-            melspec_model_path=str(self._melspec),
-            embedding_model_path=str(self._embedding),
-        )
+        model_kwargs: dict = {
+            "wakeword_models": list(self._keyword_to_model.values()),
+            "inference_framework": inference_framework,
+        }
+        if inference_framework == "onnx" or melspec_model is not None or embedding_model is not None:
+            self._melspec = Path(melspec_model) if melspec_model else DEFAULT_MELSPEC
+            self._embedding = Path(embedding_model) if embedding_model else DEFAULT_EMBEDDING
+            for f in (self._melspec, self._embedding):
+                if not f.exists():
+                    raise FileNotFoundError(f"공용 전처리 모델 없음: {f}")
+            model_kwargs["melspec_model_path"] = str(self._melspec)
+            model_kwargs["embedding_model_path"] = str(self._embedding)
+        else:
+            # tflite + 기본 경로 → bundled tflite preprocessor 사용
+            self._melspec = None
+            self._embedding = None
+        self._model = Model(**model_kwargs)
 
         self._last_trigger: dict[str, float] = {k: 0.0 for k in self._keyword_to_model}
 
