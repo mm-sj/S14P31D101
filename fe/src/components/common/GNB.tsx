@@ -6,7 +6,7 @@
 // ──────────────────────────────────────────────
 
 import { NavLink } from 'react-router-dom';
-import { Monitor, Boxes, BarChart3 } from 'lucide-react';
+import { Monitor, BarChart3 } from 'lucide-react';
 import { EStopButton } from './EStopButton';
 import { ConnectionStatus } from '../dashboard/ConnectionStatus';
 import { useRobotStore } from '@/stores/useRobotStore';
@@ -24,7 +24,6 @@ const MODE_ACCENT: Record<RobotMode, string> = {
 /** 네비게이션 탭 정의 */
 const NAV_ITEMS = [
   { to: '/', label: '대시보드', icon: Monitor },
-  { to: '/objects', label: '오브젝트', icon: Boxes },
   { to: '/report', label: '리포트', icon: BarChart3 },
 ] as const;
 

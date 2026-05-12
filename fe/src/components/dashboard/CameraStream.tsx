@@ -13,7 +13,7 @@ interface CameraStreamProps {
 
 export function CameraStream({ src, label }: CameraStreamProps) {
   return (
-    <div className="relative bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden flex items-center justify-center">
+    <div className="relative h-full bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden flex items-center justify-center">
       <img
         src={src}
         alt={label}
