@@ -7,11 +7,11 @@ import { RobotTwin } from '@/components/dashboard/RobotTwin';
 import { DeskEnv } from '@/components/dashboard/DeskEnv';
 import { DetectionBoxes } from '@/components/dashboard/DetectionBoxes';
 import { CameraStream } from '@/components/dashboard/CameraStream';
-import { ObjectRegisterPopup } from '@/components/dashboard/ObjectRegisterPopup';
 import { PostureChart } from '@/components/dashboard/PostureChart';
 import { PosturePanel } from '@/components/dashboard/PosturePanel';
 import { FocusTimer } from '@/components/dashboard/FocusTimer';
 import { DrowsinessCard } from '@/components/dashboard/DrowsinessCard';
+import { DisplacedObjectsCard } from '@/components/dashboard/DisplacedObjectsCard';
 import { usePerceptionStore } from '@/stores/usePerceptionStore';
 import { useRobotStore } from '@/stores/useRobotStore';
 import { usePosturePolling } from '@/hooks/usePosturePolling';
@@ -68,8 +68,6 @@ export default function DashboardPage() {
               로봇 시뮬레이터
             </span>
           </div>
-
-          <ObjectRegisterPopup />
 
           <Canvas
             orthographic
@@ -134,34 +132,42 @@ export default function DashboardPage() {
       >
 
         {mode === 'focus' ? (
-          /* ── 집중모드: 자세수치 + 타이머 + 시스템로그 ── */
+          /* ── 집중모드: 졸음감지 + 자세수치 + 타이머 + 시스템로그 ── */
           <>
-            <div className="sc-panel flex-[4] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '0ms' }}>
+            <div className="sc-panel flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '0ms' }}>
+              <DrowsinessCard />
+            </div>
+            <div className="sc-panel flex-[4] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '65ms' }}>
               <PosturePanel />
             </div>
-            <div className="sc-panel flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '65ms' }}>
+            <div className="sc-panel flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '130ms' }}>
               <FocusTimer />
             </div>
-            <div className="sc-panel flex-[5] min-h-0 flex flex-col overflow-hidden" style={{ animationDelay: '130ms' }}>
+            <div className="sc-panel flex-[2] min-h-0 flex flex-col overflow-hidden" style={{ animationDelay: '195ms' }}>
               <SystemLog />
             </div>
           </>
         ) : mode === 'movie' ? (
-          /* ── 영화모드: 카메라(Top+Front) + 시스템로그 ── */
+          /* ── 영화모드: 졸음감지 + 자세수치 + 타이머 + 시스템로그 ── */
           <>
-            <div className="sc-panel flex-[4] min-h-0 grid grid-cols-2 gap-3" style={{ animationDelay: '0ms' }}>
-              <CameraStream src="/api/vision/stream/top" label="Top View" />
-              <CameraStream src="/api/vision/stream/front" label="Front (D456)" />
+            <div className="sc-panel flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '0ms' }}>
+              <DrowsinessCard />
             </div>
-            <div className="sc-panel flex-[8] min-h-0 flex flex-col overflow-hidden" style={{ animationDelay: '65ms' }}>
+            <div className="sc-panel flex-[4] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '65ms' }}>
+              <PosturePanel />
+            </div>
+            <div className="sc-panel flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '130ms' }}>
+              <FocusTimer />
+            </div>
+            <div className="sc-panel flex-[2] min-h-0 flex flex-col overflow-hidden" style={{ animationDelay: '195ms' }}>
               <SystemLog />
             </div>
           </>
         ) : mode === 'game' ? (
-          /* ── 게임모드: 졸음감지 + 세션타이머 + 시스템로그 ── */
+          /* ── 게임모드: 물체감지 + 세션타이머 + 시스템로그 ── */
           <>
             <div className="sc-panel flex-[4] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '0ms' }}>
-              <DrowsinessCard />
+              <DisplacedObjectsCard />
             </div>
             <div className="sc-panel flex-[3] min-h-0 bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden" style={{ animationDelay: '65ms' }}>
               <FocusTimer />
@@ -180,7 +186,7 @@ export default function DashboardPage() {
                 <p className="text-[11px] text-zinc-500 mt-0.5">로봇 보안 대기 모드</p>
               </div>
             </div>
-            <div className="sc-panel flex-[7] min-h-0 grid grid-cols-2 gap-3" style={{ animationDelay: '65ms' }}>
+            <div className="sc-panel flex-[7] min-h-0 grid grid-cols-2 grid-rows-2 gap-3" style={{ animationDelay: '65ms' }}>
               <CameraStream src="/api/vision/stream/top" label="Top View" />
               <CameraStream src="/api/vision/stream/front" label="Front (D456)" />
               <CameraStream src="/api/vision/stream/arm-left" label="Left Wrist" />
