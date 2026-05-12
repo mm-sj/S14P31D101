@@ -211,8 +211,11 @@ class VoicePipeline:
     def _play_wake_sound(self) -> None:
         _WAKE_SOUND = Path(__file__).parent / "assets" / "wake_sound.mp3"
         try:
-            from tts.engine.player import play_file
-            play_file(_WAKE_SOUND)
+            from tts.engine.player import _mp3_to_pcm, DEVICE
+            samples, sr = _mp3_to_pcm(_WAKE_SOUND)
+            import sounddevice as _sd
+            _sd.play(samples * 0.5, samplerate=sr, device=DEVICE)
+            _sd.wait()
         except Exception as e:
             print(f"[voice_pipeline] wake sound 재생 실패: {e}")
 
