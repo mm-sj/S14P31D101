@@ -151,7 +151,7 @@ class Coordinator:
             tts_state["thread"] = t
 
         try:
-            result = self._router.route(text, on_tts_text=_early_tts)
+            result = self._router.route(text, context=self._fetch_objects_context(), on_tts_text=_early_tts)
         except Exception as e:
             logger.error(f"router.route 예외: {e}")
             # LCD: 에러 시 voice 종료
@@ -237,6 +237,18 @@ class Coordinator:
                 self._lcd.send_voice_event("end")
 
     # [소연 수정 START] BE Integration: 액션 릴레이 함수 추가
+    def _fetch_objects_context(self) -> dict:
+        """백엔드 /api/vision/perception 에서 현재 감지된 물체 목록을 가져와 context dict 반환.
+        실패 시 빈 objects로 fallback — LLM 호출을 블로킹하지 않음."""
+        backend_host = os.getenv("BACKEND_HOST", "192.168.100.230")
+        try:
+            resp = httpx.get(f"http://{backend_host}:8000/api/vision/perception", timeout=0.5)
+            objects = resp.json().get("objects", [])
+            names = [o.get("name") for o in objects if o.get("name")]
+            return {"objects": names}
+        except Exception:
+            return {"objects": []}
+
     # BE로 판단된 액션 전송
     def _relay_action_to_backend(self, result) -> None:
         """판단된 액션을 백엔드 API로 전송 (동기, 데몬 스레드에서 실행)."""
