@@ -679,6 +679,64 @@ def apply_camera_daemon_patch() -> None:
         print(f"[camera_daemon_patch] local rebind: {rebound}", flush=True)
 
 
+def apply_rerecord_video_png_cleanup_patch() -> None:
+    """rerecord(←) 시 video dtype 카메라의 PNG 디렉토리가 안 지워지는 버그 회피.
+
+    LeRobot 0.4.4 / codebase v3.0 의 LeRobotDataset.clear_episode_buffer
+    (lerobot_dataset.py:1598) 가 self.meta.image_keys 만 순회한다.
+    image_keys 는 dtype=='image' 인 카메라만 포함하고, 우리 record 흐름은
+    dtype=='video' 이므로 ← 누른 시점의 잔재 PNG 가 그대로 남는다. 다음 →
+    저장 시 encode_video_frames 가 디렉토리를 glob 하여 모두 인코딩하므로
+    mp4 에 잉여 프레임이 박히고 to_timestamp 도 그만큼 길어진다.
+    """
+    import shutil
+    import numpy as np
+
+    original_clear = LeRobotDataset.clear_episode_buffer
+
+    def _ep_idx_scalar(value):
+        if value is None:
+            return None
+        if isinstance(value, np.ndarray):
+            return int(value.item() if value.size == 1 else value.reshape(-1)[0])
+        if isinstance(value, (list, tuple)):
+            return int(value[0]) if value else None
+        return int(value)
+
+    def patched_clear(self, delete_images: bool = True) -> None:
+        if delete_images and self.episode_buffer is not None:
+            if self.image_writer is not None:
+                self._wait_image_writer()
+            ep_idx = _ep_idx_scalar(self.episode_buffer.get("episode_index"))
+            if ep_idx is not None:
+                for cam_key in set(getattr(self.meta, "camera_keys", [])):
+                    d = self._get_image_file_dir(ep_idx, cam_key)
+                    if d.is_dir():
+                        shutil.rmtree(d)
+                        print(f"[rerecord_cleanup] removed stale PNG dir: {d}", flush=True)
+        # 원본은 streaming_encoder cancel + episode_buffer reset 만 위임.
+        # _wait_image_writer 는 위에서 이미 호출했으므로 중복 방지를 위해 delete_images=False.
+        return original_clear(self, delete_images=False)
+
+    LeRobotDataset.clear_episode_buffer = patched_clear
+    print("[rerecord_cleanup] LeRobotDataset.clear_episode_buffer patched", flush=True)
+
+
+def apply_pil_load_truncated_images_patch() -> None:
+    """PIL 이 truncated PNG 에서도 raise 하지 않고 가능한 만큼 디코드하게 한다.
+
+    bug 012 회피: encode_video_frames (video_utils.py:432, 467) 가
+    PIL.Image.open 으로 PNG 를 차례로 읽어 PyAV 에 push 하는데,
+    image_writer 는 atomic write 가 아니라 partial flush 시점에 truncated
+    PNG 가 디스크에 남을 수 있다. LOAD_TRUNCATED_IMAGES=True 면 raise 대신
+    가능한 만큼 디코드한다 — 끝부분 한두 프레임이 미세 손상돼도 인코딩이
+    통과한다.
+    """
+    from PIL import ImageFile
+    ImageFile.LOAD_TRUNCATED_IMAGES = True
+    print("[pil_truncated] PIL.ImageFile.LOAD_TRUNCATED_IMAGES = True", flush=True)
+
+
 if __name__ == "__main__":
     apply_calibration_auto_accept_patch()
     apply_keep_torque_on_disconnect_patch()
@@ -688,4 +746,6 @@ if __name__ == "__main__":
     apply_record_timing_patch()
     apply_camera_daemon_patch()  # ← 카메라 하드웨어 직접 점유 → SHM 어댑터 전환
     apply_frame_upload_patch()
+    apply_rerecord_video_png_cleanup_patch()
+    apply_pil_load_truncated_images_patch()
     lerobot_record.main()
