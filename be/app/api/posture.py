@@ -20,14 +20,28 @@ class PostureData(BaseModel):
     delta_pitch: Optional[float] = None
     delta_cva: Optional[float] = None
     calibrated: bool = False
+    is_drowsy: Optional[bool] = None
+    ear_value: Optional[float] = None
 
 _current_posture: Optional[PostureData] = None
 _last_update_time: Optional[datetime] = None
 _last_status: str = "normal"
+_drowsy_start: Optional[datetime] = None
+
+_session_turtle_count: int = 0
+_session_drowsy_count: int = 0
+
+
+def reset_session_counts():
+    global _session_turtle_count, _session_drowsy_count, _drowsy_start
+    _session_turtle_count = 0
+    _session_drowsy_count = 0
+    _drowsy_start = None
 
 @router.post("/update")
 async def update_posture(data: PostureData, session: Session = Depends(get_session)):
-    global _current_posture, _last_update_time, _last_status
+    global _current_posture, _last_update_time, _last_status, _drowsy_start
+    global _session_turtle_count, _session_drowsy_count
 
     _current_posture = data
     _last_update_time = datetime.utcnow()
@@ -46,13 +60,49 @@ async def update_posture(data: PostureData, session: Session = Depends(get_sessi
     session.add(record)
     session.commit()
 
-    # 상태 변경 시 WS 브로드캐스트
+    # 자세 상태 변경 시 WS 브로드캐스트 + 거북목 세션 카운트
+    stats_updated = False
     if data.main_status != _last_status:
+        if data.main_status == "turtle_neck":
+            _session_turtle_count += 1
+            stats_updated = True
         _last_status = data.main_status
         await broadcast(json.dumps({
             "type": "posture",
             "timestamp": datetime.utcnow().isoformat() + "Z",
             "data": data.dict()
+        }))
+
+    # 졸음 감지 WS 브로드캐스트 + 졸음 세션 카운트
+    if data.is_drowsy is not None:
+        now = datetime.utcnow()
+        if data.is_drowsy:
+            if _drowsy_start is None:
+                _drowsy_start = now
+                _session_drowsy_count += 1
+                stats_updated = True
+            closed_duration = round((now - _drowsy_start).total_seconds(), 2)
+        else:
+            _drowsy_start = None
+            closed_duration = 0.0
+
+        await broadcast(json.dumps({
+            "type": "drowsiness",
+            "data": {
+                "isDrowsy": data.is_drowsy,
+                "earValue": data.ear_value,
+                "closedDuration": closed_duration,
+            },
+        }))
+
+    # 세션 카운트 변경 시 FE에 브로드캐스트
+    if stats_updated:
+        await broadcast(json.dumps({
+            "type": "session_stats",
+            "data": {
+                "turtleNeckCount": _session_turtle_count,
+                "drowsyCount": _session_drowsy_count,
+            },
         }))
 
     return {"code": 0, "message": "ok", "data": None}
