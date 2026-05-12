@@ -115,7 +115,10 @@ def main() -> None:
                 if detections:
                     objects_data = [det.to_dict() for det in detections]
                     client.send_perception(objects_data)
-                    logger.info("객체 전송 완료 (객체 수: %d)", len(objects_data))
+                    det_summary = ", ".join(
+                        f"{det.name}({det.confidence:.2f})" for det in detections
+                    )
+                    logger.info("객체 전송 완료 (객체 수: %d) [%s]", len(objects_data), det_summary)
                 enqueue_frame(upload_q, "top", color_image)
                 last_send_time = current_time
     except KeyboardInterrupt:
