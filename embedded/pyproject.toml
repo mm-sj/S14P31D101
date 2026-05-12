@@ -85,6 +85,10 @@ explicit = true
 torch = { index = "pytorch-cu126" }
 torchvision = { index = "pytorch-cu126" }
 torchaudio = { index = "pytorch-cu126" }
+# S14P31D101-321: ctranslate2 PyPI wheel 은 aarch64+CUDA 미지원 CPU-only 빌드.
+# JetPack 6.2 / CUDA 12.6 / Orin(SM_87) 용으로 소스 빌드한 CUDA wheel 을 사용.
+# 재빌드 절차: docs/whisper_gpu_migration_plan.md 참고.
+ctranslate2 = { path = "../jetson-wheels/ctranslate2-4.7.1-cp310-cp310-linux_aarch64.whl" }
 
 [tool.setuptools.packages.find]
 where = ["."]
