@@ -1,0 +1,21 @@
+# 테스트용 자세 감지 트리거 정책 설정
+# 실행: uv run python scripts/vision_to_server.py --config config/posture_thresholds_test.yaml
+
+trigger:
+  alert_threshold_sec: 10    # 10초 나쁜 자세 → 알림 (기본 30분)
+  recovery_sec: 3.0          # 3초 정상이면 누적 리셋 (기본 60초)
+  cooldown_sec:
+    1: 15                    # 1단계 15초 후 재알림 (기본 20분)
+    2: 30                    # 2단계 30초 후 재알림 (기본 30분)
+    3: 30                    # 3단계 30초 후 재알림
+  dismiss_sec: 20            # "괜찮아" 후 20초 비활성화 (기본 1시간)
+  bad_statuses:
+    - turtle_neck
+    - warning
+    - posture_lean
+  max_gap_sec: 5.0
+
+alert_messages:
+  1: "자세가 안 좋아 보여요. 잠깐 스트레칭 해보는 건 어떨까요?"
+  2: "거북목 자세가 오래 지속되고 있어요. 도움을 드릴게요."
+  3: "자세를 바르게 해주세요. 목 건강이 중요합니다."

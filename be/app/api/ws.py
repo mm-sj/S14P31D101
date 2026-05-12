@@ -35,6 +35,10 @@ router = APIRouter()
 # 연결된 FE 클라이언트 목록
 _clients: list[WebSocket] = []
 
+# 연결된 디바이스 클라이언트 (1호기 LCD 등) 목록
+# FE 와 별도 트래킹 — 디바이스용 메시지(e_stop 등)만 선별 송신.
+_device_clients: list[WebSocket] = []
+
 
 async def broadcast(message: str):
     """연결된 모든 FE 클라이언트에 메시지 전송.
@@ -54,6 +58,25 @@ async def broadcast(message: str):
         if client in _clients:
             _clients.remove(client)
             logger.info("[ws] FE 클라이언트 제거 (연결 끊김)")
+
+
+async def broadcast_to_devices(message: str):
+    """연결된 모든 디바이스(1호기 등) 에 메시지 전송.
+
+    FE 와 동일한 패턴(스냅샷 순회 + 끊긴 클라이언트 정리).
+    e_stop / e_stop_resume 처럼 디바이스가 직접 반응해야 하는 이벤트 송신용.
+    """
+    disconnected = []
+    for client in list(_device_clients):
+        try:
+            await client.send_text(message)
+        except Exception:
+            disconnected.append(client)
+
+    for client in disconnected:
+        if client in _device_clients:
+            _device_clients.remove(client)
+            logger.info("[ws] 디바이스 클라이언트 제거 (연결 끊김)")
 
 
 async def _heartbeat_loop():
@@ -109,6 +132,29 @@ async def websocket_endpoint(websocket: WebSocket):
     finally:
         if websocket in _clients:
             _clients.remove(websocket)
+
+
+@router.websocket("/ws/device")
+async def device_websocket_endpoint(websocket: WebSocket):
+    """디바이스(1호기 LCD 등) WebSocket 엔드포인트.
+
+    FE 와 별도 채널 — BE 는 e_stop / e_stop_resume 같은 디바이스 액션이 필요한
+    이벤트만 `broadcast_to_devices()` 로 송신. 디바이스가 BE 로 보내는 메시지도
+    여기서 받지만 현재는 로깅만 함.
+    """
+    await websocket.accept()
+    _device_clients.append(websocket)
+    logger.info(f"[ws/device] 디바이스 연결 (총 {len(_device_clients)}개)")
+
+    try:
+        while True:
+            data = await websocket.receive_text()
+            logger.debug(f"[ws/device] 디바이스로부터 수신: {data[:80]}")
+    except WebSocketDisconnect:
+        logger.info("[ws/device] 디바이스 연결 해제")
+    finally:
+        if websocket in _device_clients:
+            _device_clients.remove(websocket)
 
 
 def setup(app):
