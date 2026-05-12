@@ -1,58 +1,44 @@
-from fastapi import APIRouter
+"""E-Stop API.
+
+E-Stop 발동/해제 시 3개의 대상에 동시 전파:
+    jetson_two   → 2호기 로봇 (실제 정지 명령)
+    dashboard    → FE 웹 대시보드 (사용자 알림)
+    jetson_one   → 1호기 LCD (화면 갱신)
+"""
 import logging
+
+from fastapi import APIRouter
+
+from app.core.outbound import dashboard, jetson_one, jetson_two
 from app.core.state_manager import state_manager
-from app.core import jetson_bridge
 
 router = APIRouter()
 logger = logging.getLogger("app.api.e_stop")
 
+
 @router.post("/api/e-stop")
 async def e_stop():
     logger.critical("🚨 [API] /api/e-stop 호출됨! 긴급 정지 발동 🚨")
-    
-    # 1. 상태 매니저 업데이트
+
     state_manager.update_state({"e_stopped": True, "mode": "idle"})
-    
-    # 2. 2호기 로봇 서버로 명령 전송
-    await jetson_bridge.send_message({
-        "type": "e_stop",
-        "data": {"e_stopped": True, "reason": "Web UI Button"}
-    })
-    
-    # 3. 프론트엔드 시스템 로그로 알림 전송 및 e_stop 이벤트 브로드캐스트
-    await jetson_bridge.broadcast_to_fe({
-        "type": "notification",
-        "message": "🚨 [백엔드] 긴급 정지(E-STOP)가 발동되었습니다! 🚨"
-    })
-    await jetson_bridge.broadcast_to_fe({
-        "type": "e_stop",
-        "data": {"eStopped": True}
-    })
-    
+
+    await jetson_two.send_estop(reason="Web UI Button")
+    await dashboard.broadcast_notification("🚨 [백엔드] 긴급 정지(E-STOP)가 발동되었습니다! 🚨")
+    await dashboard.broadcast_estop(True)
+    await jetson_one.show_estop(reason="Web UI Button")
+
     return {"status": "stopped", "e_stop": True}
 
 
 @router.post("/api/e-stop/resume")
 async def e_stop_resume():
     logger.info("🔓 [API] /api/e-stop/resume 호출됨! 정지 해제")
-    
-    # 1. 상태 매니저 업데이트
+
     state_manager.update_state({"e_stopped": False})
-    
-    # 2. 2호기 로봇 서버로 해제 명령 전송
-    await jetson_bridge.send_message({
-        "type": "e_stop_resume",
-        "data": {"e_stopped": False}
-    })
-    
-    # 3. 프론트엔드 시스템 로그로 알림 전송 및 e_stop 이벤트 브로드캐스트
-    await jetson_bridge.broadcast_to_fe({
-        "type": "notification",
-        "message": "✅ [백엔드] 긴급 정지(E-STOP)가 해제되었습니다."
-    })
-    await jetson_bridge.broadcast_to_fe({
-        "type": "e_stop",
-        "data": {"eStopped": False}
-    })
-    
+
+    await jetson_two.send_estop_resume()
+    await dashboard.broadcast_notification("✅ [백엔드] 긴급 정지(E-STOP)가 해제되었습니다.")
+    await dashboard.broadcast_estop(False)
+    await jetson_one.hide_estop()
+
     return {"status": "resumed", "e_stop": False}
