@@ -17,7 +17,8 @@ POSTURE_CONFIG="test"   # prod=30분 / test=10초
 J1_DIR="$(cd "$(dirname "$0")" && pwd)"
 export LD_LIBRARY_PATH="${J1_DIR}/embedded/.venv/lib/python3.10/site-packages/nvidia/cu12/lib:${LD_LIBRARY_PATH}"
 
+cd "$J1_DIR"
 echo "🤖 1호기 가동 시작 (FrontCam:$FRONT_CAM, Panel:$TOUCH_PANEL, Spk_and_Mic:$SPEAKER_AND_MIC)"
-uv run python run_master.py --node j1 --backend-ip 192.168.10.2 \
+"${J1_DIR}/embedded/.venv/bin/python" "${J1_DIR}/run_master.py" --node j1 --backend-ip 192.168.10.2 \
     --front-cam $FRONT_CAM --touch-panel $TOUCH_PANEL --speaker-and-mic $SPEAKER_AND_MIC \
     --posture-config $POSTURE_CONFIG
