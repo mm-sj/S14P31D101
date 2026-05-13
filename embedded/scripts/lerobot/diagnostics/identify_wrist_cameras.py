@@ -200,9 +200,71 @@ def update_env(env_file: Path, block: str) -> None:
     env_file.write_text("\n".join(output).rstrip() + block)
 
 
+HOST_ENV_BLOCK_START = "# >>> WRIST CAMERA MAP (auto, from identify_wrist_cameras.py) >>>"
+HOST_ENV_BLOCK_END = "# <<< WRIST CAMERA MAP <<<"
+
+
+def render_host_env_block(left_device: str, right_device: str) -> str:
+    """host.local.env 에 박을 HOST_WRIST_*_DEVICE 블록 생성.
+
+    record.env / 32_run_policy.sh 가 ${HOST_WRIST_*_DEVICE} 를 읽으므로 이 값이
+    teleop.env 의 WRIST_*_DEVICE 와 동기화되어야 record 가 올바른 카메라를 연다.
+    """
+    return "\n".join(
+        [
+            "",
+            HOST_ENV_BLOCK_START,
+            "# 00_check_hw.sh -> identify_wrist_cameras.py 가 자동으로 update.",
+            "# 이 블록 손으로 수정하면 다음 00 실행 때 덮어써집니다.",
+            f"HOST_WRIST_LEFT_DEVICE={left_device}",
+            f"HOST_WRIST_RIGHT_DEVICE={right_device}",
+            HOST_ENV_BLOCK_END,
+            "",
+        ]
+    )
+
+
+def update_host_local_env(host_env_file: Path, left_device: str, right_device: str) -> None:
+    """host.local.env 에 HOST_WRIST_*_DEVICE 자동 update.
+
+    기존 HOST_WRIST_LEFT_DEVICE / HOST_WRIST_RIGHT_DEVICE 라인을 제거하고
+    파일 끝에 WRIST CAMERA MAP 블록을 추가/갱신. 다른 host-local 설정은 보존.
+    파일이 없으면 새로 생성.
+    """
+    original = host_env_file.read_text() if host_env_file.exists() else ""
+    lines = original.splitlines()
+    output: list[str] = []
+    skipping = False
+    keys_to_strip = {"HOST_WRIST_LEFT_DEVICE", "HOST_WRIST_RIGHT_DEVICE"}
+
+    for line in lines:
+        if line == HOST_ENV_BLOCK_START:
+            skipping = True
+            continue
+        if line == HOST_ENV_BLOCK_END:
+            skipping = False
+            continue
+        if skipping:
+            continue
+        key = line.split("=", 1)[0].strip()
+        if key in keys_to_strip:
+            # 블록 밖에 손으로 박혀있던 옛 줄도 제거 (블록이 진실의 원천)
+            continue
+        output.append(line)
+
+    block = render_host_env_block(left_device, right_device)
+    host_env_file.parent.mkdir(parents=True, exist_ok=True)
+    host_env_file.write_text("\n".join(output).rstrip() + block)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--env-file", default="config/lerobot/teleop.env")
+    parser.add_argument(
+        "--host-env-file",
+        default="config/lerobot/host.local.env",
+        help="HOST_WRIST_*_DEVICE 를 같이 update 할 host-local env (record.env 가 읽음).",
+    )
     parser.add_argument("--write-env", action="store_true")
     parser.add_argument("--no-preview", action="store_true")
     parser.add_argument("--width", type=int, default=640)
@@ -259,6 +321,11 @@ def main() -> int:
         block = render_env_block(assignments["left"], assignments["right"], args.width, args.height, args.fps, args.fourcc)
         update_env(env_file, block)
         print(f"[done] {env_file} 업데이트 완료")
+
+        # record.env 가 HOST_WRIST_*_DEVICE 를 읽으므로 host.local.env 도 같이 sync.
+        host_env_file = Path(args.host_env_file)
+        update_host_local_env(host_env_file, assignments["left"], assignments["right"])
+        print(f"[done] {host_env_file} 업데이트 완료 (HOST_WRIST_*_DEVICE)")
 
     return 0
 
