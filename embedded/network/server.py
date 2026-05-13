@@ -348,8 +348,8 @@ async def websocket_endpoint(websocket: WebSocket):
                 json_data = json.loads(data)
                 msg_type = json_data.get("type", "unknown")
                 
-                # 고빈도 메시지(heartbeat, perception)는 콘솔 로그 생략
-                if msg_type not in ("heartbeat", "perception"):
+                # 고빈도 메시지(heartbeat, perception, joint_state)는 콘솔 로그 생략
+                if msg_type not in ("heartbeat", "perception", "joint_state"):
                     logger.info(f"Received message type: {msg_type} | raw: {data}")
                 
                 if msg_type == "heartbeat":
@@ -379,6 +379,10 @@ async def websocket_endpoint(websocket: WebSocket):
                     # 통신망(BE 포함)에 있는 모든 인원에게 정보를 브로드캐스트 (릴레이 역할)
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": f"Successfully got {msg_type} and broadcasted!"}
+                elif msg_type == "joint_state":
+                    # 로봇팔 joint 값 브로드캐스트
+                    await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
+                    response = {"type": "ack", "message": "Successfully broadcasted joint_state"}
                 elif msg_type == "task_status":
                     # 로봇 태스크 상태(executing/complete/failed) → 모든 클라이언트에 broadcast
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))

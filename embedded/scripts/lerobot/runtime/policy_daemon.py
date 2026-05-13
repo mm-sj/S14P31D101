@@ -506,6 +506,85 @@ async def _idle_stream_loop(state: DaemonState, upload_q, interval: float = 0.2)
         await asyncio.sleep(interval)
 
 
+async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None:
+    """데몬 idle/run 중 관절 각도를 로컬 WS 9000으로 20Hz 전송 (FE 릴레이)."""
+    import websockets
+    from datetime import datetime, timezone
+
+    ws_uri = "ws://127.0.0.1:9000/ws"
+
+    while True:
+        try:
+            await state.ready.wait()
+            runtime = state.runtime
+            if runtime is None or not getattr(runtime.robot, "is_connected", False):
+                await asyncio.sleep(0.5)
+                continue
+
+            async with websockets.connect(ws_uri) as ws:
+                logger.info(f"Joint stream connected to {ws_uri}")
+                last_hb_time = 0.0
+
+                while True:
+                    await state.ready.wait()
+                    runtime = state.runtime
+                    if runtime is None or not getattr(runtime.robot, "is_connected", False):
+                        break # 연결 끊김 시 재접속
+
+                    try:
+                        # bus 접근 동기화 (sync_read)
+                        present = await asyncio.to_thread(runtime.robot.bus.sync_read, "Present_Position")
+
+                        angles = [
+                            float(present.get("shoulder_pan", 0.0)),
+                            float(present.get("shoulder_lift", 0.0)),
+                            float(present.get("elbow_flex", 0.0)),
+                            float(present.get("wrist_flex", 0.0)),
+                            float(present.get("wrist_roll", 0.0)),
+                            0.0
+                        ]
+                        gripper = float(present.get("gripper", 0.0))
+
+                        arm_side = runtime.env.get("SELECTED_SIDE", "left")
+
+                        joint_data = {
+                            "left": {"angles": [0.0]*6, "gripper": 0.0},
+                            "right": {"angles": [0.0]*6, "gripper": 0.0}
+                        }
+
+                        joint_data[arm_side] = {
+                            "angles": angles,
+                            "gripper": gripper
+                        }
+
+                        payload = {
+                            "type": "joint_state",
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "data": joint_data
+                        }
+
+                        await ws.send(json.dumps(payload, ensure_ascii=False))
+                    except Exception:
+                        pass
+
+                    # watchdog(10초 타임아웃) 회피용 heartbeat 5초마다 전송
+                    now = asyncio.get_event_loop().time()
+                    if now - last_hb_time >= 5.0:
+                        try:
+                            await ws.send(json.dumps({"type": "heartbeat"}, ensure_ascii=False))
+                        except Exception:
+                            pass
+                        last_hb_time = now
+
+                    await asyncio.sleep(interval)
+                    
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.debug(f"Joint stream ws connection error: {e}")
+            await asyncio.sleep(2.0)
+
+
 async def async_main() -> int:
     _install_safety_patches()
     state = DaemonState()
@@ -520,6 +599,7 @@ async def async_main() -> int:
     from vision.be_uploader import start_upload_worker
     upload_q = start_upload_worker(be_url)
     stream_task = asyncio.create_task(_idle_stream_loop(state, upload_q))
+    joint_stream_task = asyncio.create_task(_joint_stream_loop(state))
     logger.info("Idle streaming → %s", be_url)
 
     if SOCKET_PATH.exists():
@@ -531,8 +611,13 @@ async def async_main() -> int:
             await server.serve_forever()
     finally:
         stream_task.cancel()
+        joint_stream_task.cancel()
         try:
             await stream_task
+        except asyncio.CancelledError:
+            pass
+        try:
+            await joint_stream_task
         except asyncio.CancelledError:
             pass
         server.close()
