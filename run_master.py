@@ -10,7 +10,8 @@ def run_process(name, command, cwd=None, env=None, use_uv=True):
     cmd = command
     if use_uv:
         cmd = f"uv run {command}"
-    
+    cmd = f"exec {cmd}"
+
     full_env = os.environ.copy()
     if env:
         full_env.update(env)
