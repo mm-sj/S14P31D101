@@ -33,12 +33,6 @@ RUNTIME_DIR = Path(__file__).resolve().parent
 # _install_safety_patches() → record_with_safety → lerobot import 전에 설정 필수.
 os.environ.setdefault("HF_LEROBOT_CALIBRATION", str(ROOT_DIR / "calibration" / "lerobot" / "shared"))
 
-_CAM_ID_MAP: dict[str, str] = {
-    "wrist_left":  "arm-left",
-    "wrist_right": "arm-right",
-    "front":       "top",
-}
-
 sys.path.insert(0, str(ROOT_DIR))
 sys.path.insert(0, str(RUNTIME_DIR))
 
@@ -551,45 +545,6 @@ async def _handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWri
     await writer.wait_closed()
 
 
-async def _idle_stream_loop(state: DaemonState, upload_q, interval: float = 0.2) -> None:
-    """데몬 idle 중 카메라 프레임을 BE로 5fps 전송."""
-    import cv2
-    from vision.be_uploader import enqueue_frame
-    try:
-        from lerobot.cameras.configs import ColorMode
-    except ImportError:
-        ColorMode = None
-
-    while True:
-        try:
-            await state.ready.wait()
-            runtime = state.runtime
-            if runtime is None or not getattr(runtime.robot, "is_connected", False):
-                await asyncio.sleep(0.5)
-                continue
-
-            for cam_name, cam_obj in list(runtime.robot.cameras.items()):
-                camera_id = _CAM_ID_MAP.get(cam_name)
-                if not camera_id:
-                    continue
-                read_fn = getattr(cam_obj, "read_latest", None)
-                if not callable(read_fn):
-                    read_fn = cam_obj.read
-                frame = await asyncio.to_thread(read_fn)
-                if not state.ready.is_set():
-                    break
-                raw_mode = getattr(cam_obj, "color_mode", None)
-                mode = getattr(raw_mode, "value", raw_mode)
-                if str(mode).strip().lower() == "rgb":
-                    frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-                enqueue_frame(upload_q, camera_id, frame)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("idle stream error")
-        await asyncio.sleep(interval)
-
-
 async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None:
     """데몬 idle/run 중 관절 각도를 로컬 WS 9000으로 20Hz 전송 (FE 릴레이)."""
     import websockets
@@ -676,15 +631,9 @@ async def async_main() -> int:
     profile = os.environ.get("POLICY_DAEMON_PROFILE", "desk_clear_left")
     await state.get_runtime(profile)
 
-    be_url = os.environ.get("IDLE_STREAM_BE_URL", "")
-    if not be_url:
-        host = os.environ.get("BACKEND_HOST", "127.0.0.1")
-        be_url = f"http://{host}:8000"
-    from vision.be_uploader import start_upload_worker
-    upload_q = start_upload_worker(be_url)
-    stream_task = asyncio.create_task(_idle_stream_loop(state, upload_q))
+    # FE 송출 담당은 외부 sender (top_yolo_runner / wrist_to_server / vision_to_server) 전담.
+    # policy_daemon 은 SHM 소비자(ACT 추론) 역할만 가짐 — BE frame 업로드 책무 없음.
     joint_stream_task = asyncio.create_task(_joint_stream_loop(state))
-    logger.info("Idle streaming → %s", be_url)
 
     if SOCKET_PATH.exists():
         SOCKET_PATH.unlink()
@@ -694,12 +643,7 @@ async def async_main() -> int:
         async with server:
             await server.serve_forever()
     finally:
-        stream_task.cancel()
         joint_stream_task.cancel()
-        try:
-            await stream_task
-        except asyncio.CancelledError:
-            pass
         try:
             await joint_stream_task
         except asyncio.CancelledError:
