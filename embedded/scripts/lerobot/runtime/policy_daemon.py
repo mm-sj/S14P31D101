@@ -375,6 +375,83 @@ class PolicyRuntime:
 
         self.robot.get_observation = MethodType(guarded_get_observation, self.robot)
 
+    def _load_follower_rest_target(self) -> dict[str, float] | None:
+        """현재 selected_side 에 맞는 follower rest pose 를 로드.
+
+        반환값은 sync_write 형식(`.pos` 접미사 제거된 모터명 → 위치 dict).
+        rest pose JSON 이 없으면 None 을 반환해 rest 이동 단계가 안전하게 skip 되도록.
+        """
+        side = self.env.get("SELECTED_SIDE")
+        if side:
+            rest_path = ROOT_DIR / "config" / "lerobot" / f"follower_{side}_rest_pose.json"
+        else:
+            rest_path = ROOT_DIR / "config" / "lerobot" / "follower_rest_pose.json"
+
+        if not rest_path.is_file():
+            logger.warning("Follower rest pose JSON 없음 — rest 이동 skip: %s", rest_path)
+            return None
+        try:
+            data = json.loads(rest_path.read_text())
+            return {k.removesuffix(".pos"): float(v) for k, v in data["pose"].items()}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Follower rest pose 로드 실패 — skip: %s", exc)
+            return None
+
+    def _goto_follower_rest(self, duration_s: float = 3.0) -> None:
+        """ACT 정상 종료 후 follower arm 을 rest pose 로 smoothstep 보간 이동.
+
+        leader 없이 daemon 이 보유한 follower 핸들만 사용 — port lock 충돌 없음.
+        rest pose JSON 미설정, present 읽기 실패, E-STOP 감지 시 안전하게 조기 종료.
+        """
+        if _estop_seen():
+            logger.info("E-STOP 감지 — rest pose 이동 skip")
+            return
+
+        target = self._load_follower_rest_target()
+        if target is None:
+            return
+
+        try:
+            current = self.robot.bus.sync_read("Present_Position")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Present_Position 읽기 실패 — rest pose skip: %s", exc)
+            return
+
+        common = [k for k in target if k in current]
+        if not common:
+            logger.warning("rest target/present 공통 모터 없음 — skip")
+            return
+
+        steps = max(30, int(duration_s * 30))  # 30 Hz
+        logger.info("Follower rest pose 이동 시작 (duration=%.1fs, motors=%d)", duration_s, len(common))
+        for i in range(1, steps + 1):
+            if _estop_seen():
+                logger.warning("rest 이동 중 E-STOP 감지 — 중단")
+                return
+            t = i / steps
+            smooth = t * t * (3.0 - 2.0 * t)  # smoothstep ease-in-out
+            goal = {
+                k: float(current[k]) + (target[k] - float(current[k])) * smooth
+                for k in common
+            }
+            try:
+                self.robot.bus.sync_write("Goal_Position", goal)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("rest sync_write 실패 — 중단: %s", exc)
+                return
+            time.sleep(duration_s / steps)
+        # 이동 완료 후 Goal=Present 로 정렬 — snap-back 방지
+        # (docs/bug/lerobot/001_aux_camera_arm_snap_back.md 참고)
+        if _estop_seen():
+            logger.warning("rest 완료 직후 E-STOP 감지 — finalize skip")
+            return
+        try:
+            present = self.robot.bus.sync_read("Present_Position")
+            self.robot.bus.sync_write("Goal_Position", present)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Goal=Present 동기화 실패 — 무시: %s", exc)
+        logger.info("Follower rest pose 도달")
+
     def run(self, task_id: str = "daemon") -> dict[str, str]:
         if _estop_seen():
             return {"status": "estop"}
@@ -408,11 +485,18 @@ class PolicyRuntime:
                 if _estop_seen():
                     return {"status": "estop"}
                 dataset.save_episode()
+            # ACT 정상 종료 → follower arm rest pose 로 복귀 (idle 자세 정렬)
+            # 실패해도 ACT 성공 결과는 유지 — 예외는 로그만 남기고 done 반환
+            try:
+                self._goto_follower_rest()
+            except Exception:  # noqa: BLE001
+                logger.exception("rest pose 이동 중 예외 — done 반환은 유지")
             return {"status": "done", "dataset_repo_id": repo_id}
         except EstopError:
             events["exit_early"] = True
             return {"status": "estop"}
         except Exception as exc:  # noqa: BLE001
+            # 실패 시 로봇 상태 미지 — 자동 rest 이동 안 함 (운영자 수동 개입 필요)
             logger.exception("Policy run failed")
             return {"status": "error", "msg": f"{type(exc).__name__}: {exc}"}
         finally:
