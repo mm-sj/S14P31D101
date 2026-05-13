@@ -10,7 +10,8 @@ def run_process(name, command, cwd=None, env=None, use_uv=True):
     cmd = command
     if use_uv:
         cmd = f"uv run {command}"
-    
+    cmd = f"exec {cmd}"
+
     full_env = os.environ.copy()
     if env:
         full_env.update(env)
@@ -42,6 +43,8 @@ def main():
     parser.add_argument("--right-arm-cam", choices=["on", "off"], default="on")
     
     parser.add_argument("--mock-all", action="store_true", help="전체 시뮬레이션 모드")
+    parser.add_argument("--mock-mode", action="store_true",
+                        help="BE mock_generator 전체 활성화 (m.sh 전용). j1/j2.sh 에서는 절대 켜지 말 것.")
     parser.add_argument("--posture-config", choices=["prod", "test"], default="prod",
                         help="거북목 감지 설정 (prod=30분, test=10초)")
     
@@ -59,8 +62,10 @@ def main():
     args.top_cam = "off"
 
     # 백엔드 시뮬레이터에 전달할 환경 변수
+    # MOCK_MODE: m.sh 만 true. j1/j2.sh 운영 실행에선 false → BE mock_generator 전체 비활성화.
     common_env = {
         "BACKEND_HOST": args.backend_ip,
+        "MOCK_MODE": "true" if args.mock_mode else "false",
         "MOCK_TOP_CAM": "true" if args.top_cam == "off" else "false",
         "MOCK_FRONT_CAM": "true" if args.front_cam == "off" else "false",
         "MOCK_TOUCH": "true" if args.touch_panel == "off" else "false",

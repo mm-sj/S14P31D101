@@ -265,8 +265,8 @@ def main() -> int:
     def _sigterm(signum, frame):
         log.info(f"signal {signum} → coordinator stop")
         coord.stop()
+        sys.exit(0)
 
-    signal.signal(signal.SIGINT, _sigterm)
     signal.signal(signal.SIGTERM, _sigterm)
 
     log.info("coordinator.run() 진입 — Ctrl+C 로 종료")
