@@ -440,6 +440,16 @@ class PolicyRuntime:
                 logger.warning("rest sync_write 실패 — 중단: %s", exc)
                 return
             time.sleep(duration_s / steps)
+        # 이동 완료 후 Goal=Present 로 정렬 — snap-back 방지
+        # (docs/bug/lerobot/001_aux_camera_arm_snap_back.md 참고)
+        if _estop_seen():
+            logger.warning("rest 완료 직후 E-STOP 감지 — finalize skip")
+            return
+        try:
+            present = self.robot.bus.sync_read("Present_Position")
+            self.robot.bus.sync_write("Goal_Position", present)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Goal=Present 동기화 실패 — 무시: %s", exc)
         logger.info("Follower rest pose 도달")
 
     def run(self, task_id: str = "daemon") -> dict[str, str]:
@@ -486,6 +496,7 @@ class PolicyRuntime:
             events["exit_early"] = True
             return {"status": "estop"}
         except Exception as exc:  # noqa: BLE001
+            # 실패 시 로봇 상태 미지 — 자동 rest 이동 안 함 (운영자 수동 개입 필요)
             logger.exception("Policy run failed")
             return {"status": "error", "msg": f"{type(exc).__name__}: {exc}"}
         finally:
