@@ -141,8 +141,8 @@ async def run_mode_sequence(mode: str, task_id: str) -> None:
     logger.info(f"🚀 [{mode}] task={task_id} 시퀀스 시작 (steps={len(steps)})")
 
     if not steps:
-        # 해당 모드에 policy 가 없으면 즉시 완료 처리
-        logger.info(f"ℹ️  [{mode}] 정의된 steps 없음 → 로봇 동작 없이 complete")
+        # 해당 모드에 policy 가 없으면 즉시 완료 처리 (모드는 유지 — focus/movie/game 같은 모니터링 모드)
+        logger.info(f"ℹ️  [{mode}] 정의된 steps 없음 → 로봇 동작 없이 complete (모드 유지)")
         await manager.broadcast(json.dumps({
             "type": "task_status",
             "data": {"task_id": task_id, "status": "complete", "target": f"{mode} 전환 완료"}
@@ -163,13 +163,21 @@ async def run_mode_sequence(mode: str, task_id: str) -> None:
                 "type": "task_status",
                 "data": {"task_id": task_id, "status": "failed", "target": step_name}
             }, ensure_ascii=False))
-            logger.error(f"🛑 [{mode}] task={task_id} — [{step_name}] 실패로 시퀀스 중단")
+            await manager.broadcast(json.dumps({
+                "type": "mode_change",
+                "data": {"mode": "idle"}
+            }, ensure_ascii=False))
+            logger.error(f"🛑 [{mode}] task={task_id} — [{step_name}] 실패로 시퀀스 중단 → idle")
             return
 
     # 모든 단계 완료
     await manager.broadcast(json.dumps({
         "type": "task_status",
         "data": {"task_id": task_id, "status": "complete", "target": f"{mode} 정리 완료"}
+    }, ensure_ascii=False))
+    await manager.broadcast(json.dumps({
+        "type": "mode_change",
+        "data": {"mode": "idle"}
     }, ensure_ascii=False))
     logger.info(f"✅ [{mode}] task={task_id} 전체 시퀀스 완료 → idle")
 
@@ -348,8 +356,8 @@ async def websocket_endpoint(websocket: WebSocket):
                 json_data = json.loads(data)
                 msg_type = json_data.get("type", "unknown")
                 
-                # 고빈도 메시지(heartbeat, perception)는 콘솔 로그 생략
-                if msg_type not in ("heartbeat", "perception"):
+                # 고빈도 메시지(heartbeat, perception, joint_state)는 콘솔 로그 생략
+                if msg_type not in ("heartbeat", "perception", "joint_state"):
                     logger.info(f"Received message type: {msg_type} | raw: {data}")
                 
                 if msg_type == "heartbeat":
@@ -379,6 +387,10 @@ async def websocket_endpoint(websocket: WebSocket):
                     # 통신망(BE 포함)에 있는 모든 인원에게 정보를 브로드캐스트 (릴레이 역할)
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": f"Successfully got {msg_type} and broadcasted!"}
+                elif msg_type == "joint_state":
+                    # 로봇팔 joint 값 브로드캐스트
+                    await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
+                    response = {"type": "ack", "message": "Successfully broadcasted joint_state"}
                 elif msg_type == "task_status":
                     # 로봇 태스크 상태(executing/complete/failed) → 모든 클라이언트에 broadcast
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))

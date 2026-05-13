@@ -296,6 +296,7 @@ def main():
     if not posture_enabled:
         logger.info("자세 전송 비활성화 상태로 계속합니다.")
 
+    from mode.state import MODE_STATE
     logger.info("Front 카메라 파이프라인 시작.")
     last_posture_time = 0.0
 
@@ -311,7 +312,7 @@ def main():
                 status = ws_posture.get("main_status", "none") if ws_posture else "캘리브레이션 중"
                 logger.info(f"자세 WS 전송 완료 (status={status})")
 
-                if be_url and be_posture:
+                if be_url and be_posture and MODE_STATE.get() == "focus":
                     _push_posture_to_be(be_url, be_posture)
                     logger.info(f"자세 BE push 완료 (main_status={be_posture.get('main_status')})")
 
