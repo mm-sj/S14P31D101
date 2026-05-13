@@ -10,6 +10,7 @@ from app.api.posture import router as posture_router
 from app.api.test import router as test_router
 from app.api.system import router as system_router
 from app.api import ws as ws_module
+from app.core.config import is_mock_mode
 from app.core.database import create_db
 
 app = FastAPI()
@@ -22,7 +23,9 @@ app.include_router(history_router)
 app.include_router(vision_router)
 app.include_router(brain_router)
 app.include_router(posture_router)
-app.include_router(test_router)
+# /api/test 는 PC mock 실행(m.sh)에서만 마운트 — j1/j2.sh 운영에선 가짜 페이로드 송출 차단.
+if is_mock_mode():
+    app.include_router(test_router)
 app.include_router(system_router)
 app.include_router(ws_module.router)
 

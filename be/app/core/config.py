@@ -1,3 +1,5 @@
+import os
+
 from pydantic_settings import BaseSettings
 
 
@@ -12,3 +14,9 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def is_mock_mode() -> bool:
+    """coarse-grained 가드. m.sh → true, j1/j2.sh → false.
+    fine-grained MOCK_TOP_CAM 등은 이 함수가 true 일 때만 의미가 있음."""
+    return os.getenv("MOCK_MODE", "false").lower() == "true"

@@ -11,6 +11,7 @@ from app.api.ws import broadcast
 from app.core.database import get_session
 from app.core.models import History
 from app.core import jetson_bridge
+from app.core.config import is_mock_mode
 from app.core.mock_generator import mock_gen
 import asyncio
 
@@ -121,9 +122,9 @@ async def post_command(cmd: RobotCommand, session: Session = Depends(get_session
         import os
         mock_l_arm = os.getenv("MOCK_LEFT_ARM", "false").lower() == "true"
         mock_r_arm = os.getenv("MOCK_RIGHT_ARM", "false").lower() == "true"
-        
-        # 시뮬레이션 모드라면 에러를 무시하고 진행
-        if mock_l_arm or mock_r_arm:
+
+        # 시뮬레이션 모드라면 에러를 무시하고 진행 — MOCK_MODE 가 true 일 때만 fine-grained 토글 유효.
+        if is_mock_mode() and (mock_l_arm or mock_r_arm):
             print("⚠️ [PostCommand] Jetson 미연결 상태이나 Mock 모드이므로 계속 진행합니다.")
         else:
             new_history.status = "failed"
@@ -156,7 +157,9 @@ async def post_command(cmd: RobotCommand, session: Session = Depends(get_session
         }))
 
     # 프론트엔드 연동 테스트를 위해 백그라운드에서 가짜 로봇 동작(task_status) 이벤트 발생
-    asyncio.create_task(mock_gen.trigger_mock_task(task_id, cmd.action, cmd.target))
+    # MOCK_MODE 가드: 운영 실행(j1/j2.sh)에선 가짜 task_status 생성 안 함.
+    if is_mock_mode():
+        asyncio.create_task(mock_gen.trigger_mock_task(task_id, cmd.action, cmd.target))
 
     return {
         "code": 0,
@@ -351,7 +354,7 @@ async def set_mode(body: ModeSwitch, session: Session = Depends(get_session)):
 
     # 3. 실연결 실패 시 mock 모드 아니면 FE 롤백 유도 (4xx)
     if not success:
-        mock_arm = (
+        mock_arm = is_mock_mode() and (
             _os.getenv("MOCK_LEFT_ARM", "false").lower() == "true"
             or _os.getenv("MOCK_RIGHT_ARM", "false").lower() == "true"
         )
