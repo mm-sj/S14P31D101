@@ -194,8 +194,8 @@ VRAM 통과해도 카메라 + 추론 동시 부하에서 OOM 안 나야 진짜 �
 **BE→2호기 WS pipeline 살아있는지** 확인 목적.
 
 ```bash
-# BE 가 j1 에 떠 있다고 가정 (j1.sh 가 Backend 띄움). 다른 호스트에서:
-curl -X POST http://<j1_ip>:8000/api/robot/mode \
+# BE 는 2호기(j2) 에 떠 있음 (j2.sh 가 Backend 띄움). 다른 호스트에서:
+curl -X POST http://<j2_ip>:8000/api/robot/mode \
      -H "Content-Type: application/json" \
      -d '{"mode":"focus"}'
 ```
@@ -219,7 +219,7 @@ curl -X POST http://<j1_ip>:8000/api/robot/mode \
 
 - 응답 `code=0` + j2.log 에 `run_mode_sequence(focus, ...)` 보임 → ✅ pipeline OK, 5-1 진행
 - `code=4002` (`e_stop active`) → e_stop 해제 후 재시도
-- 응답 timeout / `code != 0` → BE↔2호기 WS 끊김 (`/tmp/j1.log` 에서 `jetson_bridge` 검색)
+- 응답 timeout / `code != 0` → BE↔2호기 WS 끊김 (`/tmp/j2.log` 에서 `jetson_bridge` 검색)
 - **VRAM 로그가 새로 찍히면 → bug** (focus 는 정책 안 돌아야 함)
 
 ### 실행 5-1: cached_profiles 확인
