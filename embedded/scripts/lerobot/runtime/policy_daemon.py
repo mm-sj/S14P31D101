@@ -764,6 +764,16 @@ class DaemonState:
             raise RuntimeError("runtime not initialized — boot first")
         runtime = self.runtime
 
+        # S14P31D101-363: VRAM 측정 (캐시 사이징 검증용)
+        vram_before_mb = 0.0
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+                vram_before_mb = torch.cuda.memory_allocated() / 1024**2
+        except Exception:
+            pass
+
         # Step 1. 새 profile env 로드
         new_env = _load_runtime_env(profile)
         # Step 2. 신규 cfg 파싱 (robot 재빌드 X — CLI 인자만 만듦)
@@ -813,6 +823,19 @@ class DaemonState:
             new_post.reset()
         finally:
             warm_dataset.finalize()
+
+        # S14P31D101-363: VRAM 측정 — 이 모델 로드로 GPU 가 정확히 몇 MB 증가했는지
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+                vram_after_mb = torch.cuda.memory_allocated() / 1024**2
+                logger.info(
+                    "VRAM[%s] +%.0f MB (total %.0f MB)",
+                    profile, vram_after_mb - vram_before_mb, vram_after_mb,
+                )
+        except Exception:
+            pass
 
         return {
             "policy":           new_policy,
@@ -1187,6 +1210,19 @@ async def async_main() -> int:
     for prof, status in preload_results.items():
         logger.info("  preload[%s]: %s", prof, status)
     logger.info("Cached profiles: %s", state.cached_profiles())
+    # S14P31D101-363: preload 완료 후 총 VRAM — 캐시 사이징 검증용
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+            total_mb = torch.cuda.memory_allocated() / 1024**2
+            reserved_mb = torch.cuda.memory_reserved() / 1024**2
+            logger.info(
+                "VRAM total after preload: allocated %.0f MB, reserved %.0f MB (%d profiles)",
+                total_mb, reserved_mb, len(state.cached_profiles()),
+            )
+    except Exception:
+        pass
 
     be_url = os.environ.get("IDLE_STREAM_BE_URL", "")
     if not be_url:
