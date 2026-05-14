@@ -117,10 +117,10 @@ export default function DashboardPage() {
             performance={{ min: 0.5 }}
           >
             <color attach="background" args={['#18181b']} />
-            <ambientLight intensity={0.8} />
-            <directionalLight position={[0, 2, 2]} intensity={2.0} castShadow shadow-mapSize={[512, 512]} />
-            <directionalLight position={[0, 2, -2]} intensity={0.5} />
-            <Environment preset="city" />
+            <ambientLight intensity={0.4} />
+            <directionalLight position={[0, 2, 2]} intensity={0.9} castShadow shadow-mapSize={[512, 512]} />
+            <directionalLight position={[0, 2, -2]} intensity={0.25} />
+            <Environment preset="city" environmentIntensity={0.4} />
 
             <Grid infiniteGrid position={[0, -0.7, 0]} fadeDistance={4} cellColor="#3f3f46" sectionColor="#52525b" />
 
