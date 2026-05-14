@@ -23,7 +23,7 @@ from pathlib import Path
 from types import MethodType
 from typing import Any
 
-SOCKET_PATH = Path("/tmp/policy_daemon.sock")
+SOCKET_PATH = Path(os.environ.get("POLICY_DAEMON_SOCKET", "/tmp/policy_daemon.sock"))
 ESTOP_FILE = Path("/tmp/.estop")
 ROOT_DIR = Path(__file__).resolve().parents[3]  # embedded/
 LEGACY_ESTOP_FILE = ROOT_DIR.parent / ".estop"
@@ -34,10 +34,32 @@ RUNTIME_DIR = Path(__file__).resolve().parent
 os.environ.setdefault("HF_LEROBOT_CALIBRATION", str(ROOT_DIR / "calibration" / "lerobot" / "shared"))
 
 _CAM_ID_MAP: dict[str, str] = {
+    # 단팔 모드 (so_follower 키)
     "wrist_left":  "arm-left",
     "wrist_right": "arm-right",
     "front":       "top",
+    # 양팔 모드 (bi_so_follower 자식 arm 의 카메라 키에 left_/right_ prefix 부여한 것)
+    "left_front":  "top",
+    "left_wrist":  "arm-left",
+    "right_wrist": "arm-right",
 }
+
+
+def _iterate_robot_cameras(robot):
+    """bi_so_follower 양팔 카메라를 prefix 붙여 unique key 로 iterate.
+
+    bi_so_follower.cameras (line 66) 의 flat merge 는 'wrist' 키 충돌로 한쪽이
+    덮어쓰임. left_arm.cameras / right_arm.cameras 를 분리 iterate 해서 충돌 회피.
+    """
+    if hasattr(robot, "left_arm") and hasattr(robot, "right_arm"):
+        for cam_name, cam_obj in robot.left_arm.cameras.items():
+            yield f"left_{cam_name}", cam_obj
+        for cam_name, cam_obj in robot.right_arm.cameras.items():
+            yield f"right_{cam_name}", cam_obj
+    else:
+        # SOFollower fallback
+        for cam_name, cam_obj in robot.cameras.items():
+            yield cam_name, cam_obj
 
 sys.path.insert(0, str(ROOT_DIR))
 sys.path.insert(0, str(RUNTIME_DIR))
@@ -152,40 +174,66 @@ def _resolve_realsense_serial(serial: str) -> str:
     return serial
 
 
-def _build_robot_cameras(env: dict[str, str]) -> str:
+def _build_bi_so_cameras(env: dict[str, str]) -> tuple[str, str]:
+    """양팔 bi_so_follower 용 (left_cameras_json, right_cameras_json) 생성.
+
+    Q1+Q2 결정: daemon 은 ARM_SIDE 와 무관하게 항상 bi_so_follower 사용.
+    bi_so_follower 가 자식 arm 의 카메라 키 앞에 left_/right_ prefix 자동 부여.
+      - left_arm.cameras["front"]  → bi_so_follower 가 "left_front" 로 노출
+      - left_arm.cameras["wrist"]  → "left_wrist"
+      - right_arm.cameras["wrist"] → "right_wrist"
+    이후 lerobot_camera_adapter.LEROBOT_TO_DAEMON_ID 가 SHM 매핑.
+
+    ARM_SIDE 별 카메라 활성:
+      - ARM_SIDE=left : left {front, wrist}, right {}
+      - ARM_SIDE=right: left {front},        right {wrist}
+      - ARM_SIDE=both : left {front, wrist}, right {wrist}
+    """
+    arm_side = env.get("ARM_SIDE", "left")
+    if arm_side not in ("left", "right", "both"):
+        raise RuntimeError(f"unsupported ARM_SIDE for camera builder: {arm_side!r}")
+
     front_serial = _resolve_realsense_serial(env.get("EVAL_FRONT_SERIAL", "auto"))
     wrist_left = env.get("EVAL_WRIST_LEFT_DEVICE", "")
     wrist_right = env.get("EVAL_WRIST_RIGHT_DEVICE", "")
-    if not wrist_left:
-        raise RuntimeError("EVAL_WRIST_LEFT_DEVICE is required for policy daemon")
 
-    wrist_right_active = not (
-        _bool_text(env.get("AUX_CAMERA_ARM_ENABLE"), True) == "false"
-        and env.get("CAMERA_MODE", "") == "front_wrist_left"
-    )
-    if wrist_right_active and not wrist_right:
-        raise RuntimeError("EVAL_WRIST_RIGHT_DEVICE is required for this policy")
+    need_wrist_left = arm_side in ("left", "both")
+    need_wrist_right = arm_side in ("right", "both")
+    if need_wrist_left and not wrist_left:
+        raise RuntimeError("EVAL_WRIST_LEFT_DEVICE is required for ARM_SIDE=left|both")
+    if need_wrist_right and not wrist_right:
+        raise RuntimeError("EVAL_WRIST_RIGHT_DEVICE is required for ARM_SIDE=right|both")
 
-    cameras = (
-        "{ "
-        f'front: {{type: intelrealsense, serial_number_or_name: "{front_serial}", '
-        f'width: {env.get("EVAL_FRONT_WIDTH", "640")}, height: {env.get("EVAL_FRONT_HEIGHT", "480")}, '
-        f'fps: {env.get("EVAL_FRONT_FPS", "15")}, warmup_s: {env.get("EVAL_FRONT_WARMUP_S", "1")}, '
-        f'use_depth: {_bool_text(env.get("EVAL_FRONT_USE_DEPTH"), False)}}}, '
-        f'wrist_left: {{type: opencv, index_or_path: "{wrist_left}", '
-        f'width: {env.get("EVAL_WRIST_LEFT_WIDTH", "640")}, height: {env.get("EVAL_WRIST_LEFT_HEIGHT", "480")}, '
-        f'fps: {env.get("EVAL_WRIST_LEFT_FPS", "30")}, warmup_s: {env.get("EVAL_WRIST_LEFT_WARMUP_S", "1")}, '
-        f'fourcc: "{env.get("EVAL_WRIST_LEFT_FOURCC", "MJPG")}", backend: {env.get("EVAL_WRIST_LEFT_BACKEND", "200")}}}'
-    )
-    if wrist_right_active:
-        cameras += (
-            f', wrist_right: {{type: opencv, index_or_path: "{wrist_right}", '
-            f'width: {env.get("EVAL_WRIST_RIGHT_WIDTH", "640")}, height: {env.get("EVAL_WRIST_RIGHT_HEIGHT", "480")}, '
-            f'fps: {env.get("EVAL_WRIST_RIGHT_FPS", "30")}, warmup_s: {env.get("EVAL_WRIST_RIGHT_WARMUP_S", "1")}, '
-            f'fourcc: "{env.get("EVAL_WRIST_RIGHT_FOURCC", "MJPG")}", backend: {env.get("EVAL_WRIST_RIGHT_BACKEND", "200")}}}'
+    # 카메라 chunk 빌더 (중복 제거)
+    def _front_chunk() -> str:
+        return (
+            f'front: {{type: intelrealsense, serial_number_or_name: "{front_serial}", '
+            f'width: {env.get("EVAL_FRONT_WIDTH", "640")}, height: {env.get("EVAL_FRONT_HEIGHT", "480")}, '
+            f'fps: {env.get("EVAL_FRONT_FPS", "15")}, warmup_s: {env.get("EVAL_FRONT_WARMUP_S", "1")}, '
+            f'use_depth: {_bool_text(env.get("EVAL_FRONT_USE_DEPTH"), False)}}}'
         )
-    cameras += " }"
-    return cameras
+
+    def _wrist_chunk(device: str, prefix: str) -> str:
+        return (
+            f'wrist: {{type: opencv, index_or_path: "{device}", '
+            f'width: {env.get(f"EVAL_WRIST_{prefix}_WIDTH", "640")}, height: {env.get(f"EVAL_WRIST_{prefix}_HEIGHT", "480")}, '
+            f'fps: {env.get(f"EVAL_WRIST_{prefix}_FPS", "30")}, warmup_s: {env.get(f"EVAL_WRIST_{prefix}_WARMUP_S", "1")}, '
+            f'fourcc: "{env.get(f"EVAL_WRIST_{prefix}_FOURCC", "MJPG")}", backend: {env.get(f"EVAL_WRIST_{prefix}_BACKEND", "200")}}}'
+        )
+
+    # left_arm cameras (front 는 모든 모드에서 left_arm 에 등록 — SO-ARM101 HW 컨벤션)
+    left_parts = [_front_chunk()]
+    if need_wrist_left:
+        left_parts.append(_wrist_chunk(wrist_left, "LEFT"))
+    left_cams = "{ " + ", ".join(left_parts) + " }"
+
+    # right_arm cameras
+    right_parts = []
+    if need_wrist_right:
+        right_parts.append(_wrist_chunk(wrist_right, "RIGHT"))
+    right_cams = "{ " + ", ".join(right_parts) + " }"
+
+    return left_cams, right_cams
 
 
 def _make_dataset_repo_id(env: dict[str, str], task_id: str) -> str:
@@ -225,11 +273,31 @@ def _parse_record_config(args: list[str]):
 
 
 def _config_args(env: dict[str, str], dataset_repo_id: str) -> list[str]:
+    """bi_so_follower 용 lerobot-record CLI 인자 생성.
+
+    Q1+Q2: daemon 은 ARM_SIDE 와 무관하게 항상 bi_so_follower 빌드 → robot 재빌드 없는 hot-swap.
+    28_record_bimanual_task_session.sh:335-360 의 CLI 패턴 참고.
+    """
+    left_cams, right_cams = _build_bi_so_cameras(env)
+
+    arm_left_port = env.get("ARM_LEFT_ROBOT_PORT", "")
+    arm_right_port = env.get("ARM_RIGHT_ROBOT_PORT", "")
+    if not arm_left_port or not arm_right_port:
+        raise RuntimeError("ARM_LEFT_ROBOT_PORT and ARM_RIGHT_ROBOT_PORT required (set in robot.env)")
+
+    # 28_record_bimanual_task_session.sh 의 default 와 동일.
+    # calibration 파일 bimanual_follower_left.json / bimanual_follower_right.json 와 매핑.
+    bimanual_id = env.get("BIMANUAL_FOLLOWER_ID", "bimanual_follower")
+
     args = [
-        f"--robot.type={env['ROBOT_TYPE']}",
-        f"--robot.port={env['ROBOT_PORT']}",
-        f"--robot.id={env['ROBOT_ID']}",
-        f"--robot.cameras={env['ROBOT_CAMERAS']}",
+        "--robot.type=bi_so_follower",
+        f"--robot.id={bimanual_id}",
+        f"--robot.left_arm_config.port={arm_left_port}",
+        f"--robot.right_arm_config.port={arm_right_port}",
+        "--robot.left_arm_config.use_degrees=true",
+        "--robot.right_arm_config.use_degrees=true",
+        f"--robot.left_arm_config.cameras={left_cams}",
+        f"--robot.right_arm_config.cameras={right_cams}",
         f"--policy.path={env['POLICY_REPO_ID']}",
         f"--dataset.repo_id={dataset_repo_id}",
         f"--dataset.single_task={env['SINGLE_TASK']}",
@@ -241,12 +309,83 @@ def _config_args(env: dict[str, str], dataset_repo_id: str) -> list[str]:
         "--play_sounds=false",
     ]
     if env.get("MAX_RELATIVE_TARGET"):
-        args.append(f"--robot.max_relative_target={env['MAX_RELATIVE_TARGET']}")
+        args.append(f"--robot.left_arm_config.max_relative_target={env['MAX_RELATIVE_TARGET']}")
+        args.append(f"--robot.right_arm_config.max_relative_target={env['MAX_RELATIVE_TARGET']}")
     if env.get("EVAL_DATASET_ROOT"):
         args.append(f"--dataset.root={env['EVAL_DATASET_ROOT']}")
     if env.get("DISPLAY_DATA"):
         args.append(f"--display_data={env['DISPLAY_DATA']}")
     return args
+
+
+class ArmSideMismatch(ValueError):
+    """ARM_SIDE env 선언 vs policy/dataset 실측 schema 불일치."""
+
+
+# SO-ARM101 표준 모터 6개 — bridge / dataset features 와 동일 소스
+_SO_ARM_MOTORS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
+
+# 허용 schema 3종 — daemon 이 받아주는 dataset key 집합 (exact match)
+ALLOWED_STATE_NAMES: dict[str, set[str]] = {
+    "left":  {f"{m}.pos" for m in _SO_ARM_MOTORS},
+    "right": {f"{m}.pos" for m in _SO_ARM_MOTORS},
+    "both":  ({f"left_{m}.pos"  for m in _SO_ARM_MOTORS}
+              | {f"right_{m}.pos" for m in _SO_ARM_MOTORS}),
+}
+ALLOWED_ACTION_NAMES: dict[str, set[str]] = ALLOWED_STATE_NAMES  # 같은 룰
+
+
+def validate_arm_side(arm_side: str, policy, ds_meta) -> None:
+    """ARM_SIDE env vs policy/dataset 실측 schema **exact match** 검증.
+
+    v4.2 Codex Q3 fix: 휴리스틱 (state_dim >= 12) 폐기. dataset 의 motor 이름
+    집합으로 정확히 비교 → custom 12D 단팔, prefix 누락 양팔 등 false positive
+    차단. 불일치 시 ArmSideMismatch fail-fast.
+
+    Args:
+        arm_side: env 선언값 ("left" | "right" | "both")
+        policy:   make_policy() 결과
+        ds_meta:  warm_dataset.meta (motor names 의 진실 소스)
+    """
+    if arm_side not in ALLOWED_STATE_NAMES:
+        raise ArmSideMismatch(f"ARM_SIDE={arm_side!r} 지원 안 함 (left|right|both 만)")
+
+    try:
+        state_names = set(ds_meta.features["observation.state"]["names"])
+        action_names = set(ds_meta.features["action"]["names"])
+    except (KeyError, TypeError) as exc:
+        raise ArmSideMismatch(f"ds_meta.features 에서 names 추출 실패: {exc}")
+
+    expected_state = ALLOWED_STATE_NAMES[arm_side]
+    expected_action = ALLOWED_ACTION_NAMES[arm_side]
+
+    if state_names != expected_state:
+        raise ArmSideMismatch(
+            f"ARM_SIDE={arm_side} 와 dataset observation.state.names 불일치.\n"
+            f"  expected: {sorted(expected_state)}\n"
+            f"  got:      {sorted(state_names)}"
+        )
+    if action_names != expected_action:
+        raise ArmSideMismatch(
+            f"ARM_SIDE={arm_side} 와 dataset action.names 불일치.\n"
+            f"  expected: {sorted(expected_action)}\n"
+            f"  got:      {sorted(action_names)}"
+        )
+
+    # 카메라 키 sanity 체크
+    image_keys = {k for k in policy.config.input_features if k.startswith("observation.images.")}
+    has_prefix = any(
+        k.split("observation.images.")[1].startswith(("left_", "right_"))
+        for k in image_keys
+    )
+    if arm_side == "both" and not has_prefix:
+        raise ArmSideMismatch(
+            f"ARM_SIDE=both 인데 카메라 키에 left_/right_ prefix 없음: {sorted(image_keys)}"
+        )
+    if arm_side in ("left", "right") and has_prefix:
+        raise ArmSideMismatch(
+            f"ARM_SIDE={arm_side} 인데 카메라 키에 prefix 있음: {sorted(image_keys)}"
+        )
 
 
 def _install_safety_patches() -> None:
@@ -277,7 +416,8 @@ class PolicyRuntime:
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
         self.profile = profile
         self.env = _load_runtime_env(profile)
-        self.env["ROBOT_CAMERAS"] = self.env.get("ROBOT_CAMERAS_DIRECT") or _build_robot_cameras(self.env)
+        # Q1+Q2: daemon 은 항상 bi_so_follower 사용 → _config_args 가 내부에서
+        # _build_bi_so_cameras 호출. 기존 ROBOT_CAMERAS env 할당은 제거 (불필요).
         os.environ.update(self.env)
 
         from lerobot.datasets.lerobot_dataset import LeRobotDataset
@@ -292,18 +432,9 @@ class PolicyRuntime:
             self.robot_action_processor,
             self.robot_observation_processor,
         ) = lerobot_record.make_default_processors()
-        self.dataset_features = lerobot_record.combine_feature_dicts(
-            lerobot_record.aggregate_pipeline_dataset_features(
-                pipeline=self.teleop_action_processor,
-                initial_features=lerobot_record.create_initial_features(action=self.robot.action_features),
-                use_videos=self.cfg.dataset.video,
-            ),
-            lerobot_record.aggregate_pipeline_dataset_features(
-                pipeline=self.robot_observation_processor,
-                initial_features=lerobot_record.create_initial_features(observation=self.robot.observation_features),
-                use_videos=self.cfg.dataset.video,
-            ),
-        )
+        # v4.2 Codex Q2 fix: dataset_features 를 ARM_SIDE 별 bridge-facing schema 로 빌드.
+        # swap_policy 가 같은 헬퍼 재호출 (Phase 5).
+        self.dataset_features = self._build_dataset_features(self.env["ARM_SIDE"])
         warm_dataset = LeRobotDataset.create(
             self.cfg.dataset.repo_id,
             self.cfg.dataset.fps,
@@ -321,6 +452,8 @@ class PolicyRuntime:
         )
         try:
             self.policy = lerobot_record.make_policy(self.cfg.policy, ds_meta=warm_dataset.meta)
+            # v4.2 Codex Q3 fix: ARM_SIDE 실측 schema exact match 검증 (fail-fast)
+            validate_arm_side(self.env["ARM_SIDE"], self.policy, warm_dataset.meta)
             self.preprocessor, self.postprocessor = lerobot_record.make_pre_post_processors(
                 policy_cfg=self.cfg.policy,
                 pretrained_path=self.cfg.policy.pretrained_path,
@@ -330,13 +463,77 @@ class PolicyRuntime:
                     "rename_observations_processor": {"rename_map": self.cfg.dataset.rename_map},
                 },
             )
+            # v4.2 Codex Q4 fix: boot 시점에도 reset 3종 호출 (run_inference 가 매 episode 시작 시
+            # 다시 호출하지만, 명시적으로 cold-start 상태 보장)
+            self.policy.reset()
+            self.preprocessor.reset()
+            self.postprocessor.reset()
         finally:
             warm_dataset.finalize()
 
         logger.info("Connecting robot/cameras for profile=%s", profile)
         self.robot.connect()
         self._raw_get_observation = None
-        logger.info("Policy runtime warm: profile=%s policy=%s", profile, self.env["POLICY_REPO_ID"])
+
+        # Phase 4: bridge 생성 (ARM_SIDE 따라 PassthroughBridge or SingleArmBridge)
+        from .bridge import make_bridge
+        self.bridge = make_bridge(self.env["ARM_SIDE"])
+
+        logger.info("Policy runtime warm: profile=%s policy=%s arm_side=%s",
+                    profile, self.env["POLICY_REPO_ID"], self.env["ARM_SIDE"])
+
+    def _build_dataset_features(self, arm_side: str) -> dict:
+        """ARM_SIDE 별 bridge-facing dataset features 빌드 (v4.2 Codex Q2 fix).
+
+        bi_so_follower 의 raw observation/action features 는 `left_xxx`/`right_xxx`
+        prefix 가 붙어있음. 단팔 정책은 unprefixed schema 를 기대하므로 prefix 제거
+        + 카메라 키 rename 필요.
+
+        - arm_side='both' : raw features 그대로 (passthrough)
+        - arm_side='left' : left_* 키만 남기고 prefix 떼기 + 카메라 키 rename
+        - arm_side='right': right_* 키만 + front 카메라 (left_front → front)
+        """
+        from lerobot.scripts import lerobot_record
+
+        # 카메라 키 rename (Phase 4 bridge.py 의 CAM_BIMANUAL_TO_SINGLE 와 동일 규칙)
+        cam_rename_map = {
+            "left":  {"left_front": "front",  "left_wrist": "wrist_left"},
+            "right": {"left_front": "front",  "right_wrist": "wrist_right"},
+        }
+
+        def _transform_single(features: dict, side: str) -> dict:
+            cam_rename = cam_rename_map[side]
+            prefix = f"{side}_"
+            result = {}
+            for key, value in features.items():
+                if key in cam_rename:
+                    result[cam_rename[key]] = value
+                elif key.startswith(prefix):
+                    result[key[len(prefix):]] = value
+                # else: 반대편 키는 drop
+            return result
+
+        if arm_side == "both":
+            obs_features = self.robot.observation_features
+            action_features = self.robot.action_features
+        elif arm_side in ("left", "right"):
+            obs_features = _transform_single(self.robot.observation_features, arm_side)
+            action_features = _transform_single(self.robot.action_features, arm_side)
+        else:
+            raise ValueError(f"unknown ARM_SIDE: {arm_side!r}")
+
+        return lerobot_record.combine_feature_dicts(
+            lerobot_record.aggregate_pipeline_dataset_features(
+                pipeline=self.teleop_action_processor,
+                initial_features=lerobot_record.create_initial_features(action=action_features),
+                use_videos=self.cfg.dataset.video,
+            ),
+            lerobot_record.aggregate_pipeline_dataset_features(
+                pipeline=self.robot_observation_processor,
+                initial_features=lerobot_record.create_initial_features(observation=obs_features),
+                use_videos=self.cfg.dataset.video,
+            ),
+        )
 
     def close(self) -> None:
         if getattr(self, "robot", None) is not None and self.robot.is_connected:
@@ -457,33 +654,31 @@ class PolicyRuntime:
             return {"status": "estop"}
 
         from lerobot.datasets.video_utils import VideoEncodingManager
-        from lerobot.scripts import lerobot_record
+        from .inference_loop import run_inference
 
         self._arm_estop_guard()
         repo_id = _make_dataset_repo_id(self.env, task_id)
         dataset = self._dataset_for_request(repo_id)
-        events = {"stop_recording": False, "exit_early": False, "rerecord_episode": False}
         try:
             with VideoEncodingManager(dataset):
-                lerobot_record.record_loop(
+                # v4.2 Phase 4: record_loop 우회. bridge 통합 inference_loop 사용.
+                # policy/pre/post.reset() 은 run_inference 내부에서 호출.
+                result = run_inference(
                     robot=self.robot,
-                    events=events,
-                    fps=self.cfg.dataset.fps,
-                    teleop_action_processor=self.teleop_action_processor,
-                    robot_action_processor=self.robot_action_processor,
-                    robot_observation_processor=self.robot_observation_processor,
-                    teleop=None,
                     policy=self.policy,
+                    bridge=self.bridge,
                     preprocessor=self.preprocessor,
                     postprocessor=self.postprocessor,
+                    robot_observation_processor=self.robot_observation_processor,
+                    robot_action_processor=self.robot_action_processor,
                     dataset=dataset,
+                    fps=self.cfg.dataset.fps,
                     control_time_s=self.cfg.dataset.episode_time_s,
                     single_task=self.cfg.dataset.single_task,
-                    display_data=self.cfg.display_data,
-                    display_compressed_images=self.cfg.display_compressed_images,
+                    estop_check=_estop_seen,
                 )
-                if _estop_seen():
-                    return {"status": "estop"}
+                if result["status"] == "estop":
+                    return result
                 dataset.save_episode()
             # ACT 정상 종료 → follower arm rest pose 로 복귀 (idle 자세 정렬)
             # 실패해도 ACT 성공 결과는 유지 — 예외는 로그만 남기고 done 반환
@@ -511,15 +706,138 @@ class DaemonState:
         self.ready = asyncio.Event()  # set=runtime 준비 완료, clear=초기화 중/종료
 
     async def get_runtime(self, profile: str) -> PolicyRuntime:
+        """boot 또는 robot 자체를 새로 빌드해야 하는 경우 (cold start)."""
         async with self.lock:
             if self.runtime is not None and self.runtime.profile == profile:
                 return self.runtime
             if self.runtime is not None:
-                self.ready.clear()  # 교체 중 스트리밍 일시 중단
+                self.ready.clear()
                 self.runtime.close()
             self.runtime = await asyncio.to_thread(PolicyRuntime, profile)
             self.ready.set()
             return self.runtime
+
+    async def swap_policy(self, profile: str) -> dict:
+        """robot disconnect 없이 policy + bridge + processor 만 교체 (v4.2 hot-swap).
+
+        v4.2 swap 순서 (Codex Q2 BLOCKER fix — 절대 순서 바꾸지 말 것):
+          Step 1. 새 profile env 로드
+          Step 2. 새 cfg 파싱
+          Step 3. _build_dataset_features 로 bridge-facing features 재계산
+          Step 4. warm_dataset 생성 (Step 3 features 적용)
+          Step 5. make_policy(cfg, ds_meta=warm_dataset.meta)
+          Step 6. validate_arm_side (policy/dataset schema 실측 ↔ ARM_SIDE)
+          Step 7. make_pre_post_processors
+          Step 8. new_policy.reset() / pre.reset() / post.reset()   ← Codex Q4 fix
+          Step 9. 기존 policy 정리 (cuda empty_cache) + atomic swap
+        """
+        from lerobot.datasets.lerobot_dataset import LeRobotDataset
+        from lerobot.scripts import lerobot_record
+        from .bridge import make_bridge
+
+        async with self.lock:
+            if self.runtime is None:
+                return {"status": "error", "msg": "runtime not initialized — boot first"}
+
+            self.ready.clear()  # swap 중 inference/telemetry 차단
+            try:
+                # === Step 1. 새 profile env 로드 ===
+                new_env = _load_runtime_env(profile)
+
+                # === Step 2. 신규 cfg 파싱 (robot 재빌드 X — CLI 인자만 만듦) ===
+                warm_repo_id = _make_dataset_repo_id(new_env, "daemon_warm_swap")
+                new_cfg = _parse_record_config(_config_args(new_env, warm_repo_id))
+
+                # === Step 3. dataset_features 재계산 (Q2 BLOCKER fix) ===
+                # 단팔↔양팔 swap 시 schema 달라짐 → 매번 새로 빌드.
+                runtime = self.runtime
+                original_arm_side = runtime.env["ARM_SIDE"]
+                original_features = runtime.dataset_features
+                new_features = runtime._build_dataset_features(new_env["ARM_SIDE"])
+
+                # === Step 4. warm_dataset 생성 (새 features 적용) ===
+                warm_dataset = await asyncio.to_thread(
+                    LeRobotDataset.create,
+                    new_cfg.dataset.repo_id, new_cfg.dataset.fps,
+                    root=new_cfg.dataset.root,
+                    robot_type=runtime.robot.name,
+                    features=new_features,
+                    use_videos=new_cfg.dataset.video,
+                    image_writer_processes=new_cfg.dataset.num_image_writer_processes,
+                    image_writer_threads=new_cfg.dataset.num_image_writer_threads_per_camera * len(runtime.robot.cameras),
+                    batch_encoding_size=new_cfg.dataset.video_encoding_batch_size,
+                    vcodec=new_cfg.dataset.vcodec,
+                    streaming_encoding=new_cfg.dataset.streaming_encoding,
+                    encoder_queue_maxsize=new_cfg.dataset.encoder_queue_maxsize,
+                    encoder_threads=new_cfg.dataset.encoder_threads,
+                )
+                try:
+                    # === Step 5. make_policy (Step 4 의 ds_meta 사용) ===
+                    new_policy = await asyncio.to_thread(
+                        lerobot_record.make_policy, new_cfg.policy, ds_meta=warm_dataset.meta
+                    )
+
+                    # === Step 6. validate_arm_side (fail-fast) ===
+                    validate_arm_side(new_env["ARM_SIDE"], new_policy, warm_dataset.meta)
+
+                    # === Step 7. make_pre_post_processors ===
+                    new_pre, new_post = lerobot_record.make_pre_post_processors(
+                        policy_cfg=new_cfg.policy,
+                        pretrained_path=new_cfg.policy.pretrained_path,
+                        dataset_stats=lerobot_record.rename_stats(
+                            warm_dataset.meta.stats, new_cfg.dataset.rename_map
+                        ),
+                        preprocessor_overrides={
+                            "device_processor": {"device": new_cfg.policy.device},
+                            "rename_observations_processor": {"rename_map": new_cfg.dataset.rename_map},
+                        },
+                    )
+
+                    # === Step 8. reset 3종 명시 호출 (Codex Q4 RISK fix) ===
+                    # policy.reset() 이 ACT _action_queue + temporal_ensembler 통합 reset.
+                    new_policy.reset()
+                    new_pre.reset()
+                    new_post.reset()
+
+                finally:
+                    warm_dataset.finalize()
+
+                # === Step 9. 기존 policy 정리 + atomic swap (robot 그대로!) ===
+                old_policy = runtime.policy
+                runtime.policy = new_policy
+                runtime.preprocessor = new_pre
+                runtime.postprocessor = new_post
+                runtime.bridge = make_bridge(new_env["ARM_SIDE"])
+                runtime.cfg = new_cfg
+                runtime.env = new_env
+                runtime.profile = profile
+                runtime.dataset_features = new_features
+
+                # GPU 메모리 해제
+                del old_policy
+                try:
+                    import torch
+                    torch.cuda.empty_cache()
+                except Exception:
+                    pass
+
+                logger.info(
+                    "Policy hot-swapped: %s → %s (arm_side: %s → %s)",
+                    "old", profile, original_arm_side, new_env["ARM_SIDE"],
+                )
+                return {
+                    "status":   "loaded",
+                    "profile":  profile,
+                    "arm_side": new_env["ARM_SIDE"],
+                }
+            except ArmSideMismatch as exc:
+                logger.warning("swap_policy ARM_SIDE mismatch: %s", exc)
+                return {"status": "error", "reason": "arm_side_mismatch", "msg": str(exc)}
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("swap_policy failed")
+                return {"status": "error", "reason": type(exc).__name__, "msg": str(exc)}
+            finally:
+                self.ready.set()
 
     async def close(self) -> None:
         async with self.lock:
@@ -530,17 +848,43 @@ class DaemonState:
 
 
 async def _handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, state: DaemonState) -> None:
+    response: dict[str, Any]
     try:
         raw = await asyncio.wait_for(reader.readline(), timeout=5.0)
         request = json.loads(raw.decode())
-        if request.get("action") != "run":
-            response: dict[str, Any] = {"status": "error", "msg": "unsupported action"}
-        else:
-            profile = str(request.get("policy_name") or request.get("profile") or os.environ.get("POLICY_DAEMON_PROFILE", "buds_left"))
+        action = request.get("action")
+
+        if action == "run":
+            profile = str(
+                request.get("policy_name") or request.get("profile")
+                or os.environ.get("POLICY_DAEMON_PROFILE", "desk_clear_left")
+            )
             task_id = str(request.get("task_id") or "daemon")
             runtime = await state.get_runtime(profile)
             async with state._run_lock:
                 response = await asyncio.to_thread(runtime.run, task_id)
+
+        elif action == "load_policy":
+            # v4.2 hot-swap: robot 그대로, policy + bridge + processor 만 교체
+            profile = str(request.get("profile") or request.get("policy_name") or "")
+            if not profile:
+                response = {"status": "error", "msg": "profile required"}
+            else:
+                response = await state.swap_policy(profile)
+
+        elif action == "status":
+            if state.runtime is None:
+                response = {"status": "ok", "profile": None, "arm_side": None, "ready": False}
+            else:
+                response = {
+                    "status":   "ok",
+                    "profile":  state.runtime.profile,
+                    "arm_side": state.runtime.env.get("ARM_SIDE"),
+                    "ready":    state.ready.is_set(),
+                }
+
+        else:
+            response = {"status": "error", "msg": f"unsupported action: {action!r}"}
     except Exception as exc:  # noqa: BLE001
         logger.exception("Socket request failed")
         response = {"status": "error", "msg": f"{type(exc).__name__}: {exc}"}
@@ -568,7 +912,8 @@ async def _idle_stream_loop(state: DaemonState, upload_q, interval: float = 0.2)
                 await asyncio.sleep(0.5)
                 continue
 
-            for cam_name, cam_obj in list(runtime.robot.cameras.items()):
+            # v4.2 Phase 6: bi_so_follower flat merge 의 wrist 키 충돌 회피.
+            for cam_name, cam_obj in list(_iterate_robot_cameras(runtime.robot)):
                 camera_id = _CAM_ID_MAP.get(cam_name)
                 if not camera_id:
                     continue
@@ -590,10 +935,34 @@ async def _idle_stream_loop(state: DaemonState, upload_q, interval: float = 0.2)
         await asyncio.sleep(interval)
 
 
+def _build_joint_entry(positions: dict[str, float], prefix: str) -> dict:
+    """양팔 통합 positions dict → FE 의 한쪽 팔 entry 형식 변환.
+
+    positions 키는 {prefix}{motor_name} 형식 (예: 'left_shoulder_pan').
+    motor 값이 없으면 0.0 fallback (해당 팔 카메라/모터 비활성 케이스).
+    """
+    return {
+        "angles": [
+            positions.get(f"{prefix}shoulder_pan", 0.0),
+            positions.get(f"{prefix}shoulder_lift", 0.0),
+            positions.get(f"{prefix}elbow_flex", 0.0),
+            positions.get(f"{prefix}wrist_flex", 0.0),
+            positions.get(f"{prefix}wrist_roll", 0.0),
+            0.0,
+        ],
+        "gripper": positions.get(f"{prefix}gripper", 0.0),
+    }
+
+
 async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None:
-    """데몬 idle/run 중 관절 각도를 로컬 WS 9000으로 20Hz 전송 (FE 릴레이)."""
+    """데몬 idle/run 중 양팔 관절 각도를 로컬 WS 9000으로 20Hz 전송 (FE 릴레이).
+
+    v4.2 Phase 6: telemetry_adapter.read_joint_positions 사용 (카메라 read 부담 0).
+    daemon 이 항상 bi_so_follower 빌드 → 양팔 동시 송출 (반대편 0.0 패딩 제거).
+    """
     import websockets
     from datetime import datetime, timezone
+    from .telemetry_adapter import read_joint_positions
 
     ws_uri = "ws://127.0.0.1:9000/ws"
 
@@ -613,38 +982,32 @@ async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None
                     await state.ready.wait()
                     runtime = state.runtime
                     if runtime is None or not getattr(runtime.robot, "is_connected", False):
-                        break # 연결 끊김 시 재접속
+                        break  # 연결 끊김 시 재접속
 
                     try:
-                        # bus 접근 동기화 (sync_read)
-                        present = await asyncio.to_thread(runtime.robot.bus.sync_read, "Present_Position")
+                        # v4.2 Q5 fix: telemetry_adapter 사용 (lerobot 내부 API 격리)
+                        positions = await asyncio.to_thread(read_joint_positions, runtime.robot)
 
-                        angles = [
-                            float(present.get("shoulder_pan", 0.0)),
-                            float(present.get("shoulder_lift", 0.0)),
-                            float(present.get("elbow_flex", 0.0)),
-                            float(present.get("wrist_flex", 0.0)),
-                            float(present.get("wrist_roll", 0.0)),
-                            0.0
-                        ]
-                        gripper = float(present.get("gripper", 0.0))
-
-                        arm_side = runtime.env.get("SELECTED_SIDE", "left")
-
-                        joint_data = {
-                            "left": {"angles": [0.0]*6, "gripper": 0.0},
-                            "right": {"angles": [0.0]*6, "gripper": 0.0}
-                        }
-
-                        joint_data[arm_side] = {
-                            "angles": angles,
-                            "gripper": gripper
-                        }
+                        # bi_so_follower 결과는 left_*/right_* prefix 키.
+                        # SOFollower fallback 은 unprefixed → SELECTED_SIDE 로 라우팅.
+                        if any(k.startswith(("left_", "right_")) for k in positions):
+                            joint_data = {
+                                "left":  _build_joint_entry(positions, prefix="left_"),
+                                "right": _build_joint_entry(positions, prefix="right_"),
+                            }
+                        else:
+                            # 단팔 fallback (사실상 daemon 운영 시 도달 안 함)
+                            arm_side = runtime.env.get("SELECTED_SIDE", "left")
+                            joint_data = {
+                                "left":  {"angles": [0.0] * 6, "gripper": 0.0},
+                                "right": {"angles": [0.0] * 6, "gripper": 0.0},
+                            }
+                            joint_data[arm_side] = _build_joint_entry(positions, prefix="")
 
                         payload = {
                             "type": "joint_state",
                             "timestamp": datetime.now(timezone.utc).isoformat(),
-                            "data": joint_data
+                            "data": joint_data,
                         }
 
                         await ws.send(json.dumps(payload, ensure_ascii=False))

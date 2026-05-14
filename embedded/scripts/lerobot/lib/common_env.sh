@@ -5,6 +5,7 @@ normalize_side_input() {
   case "$raw" in
     left|LEFT|l|L) printf 'left' ;;
     right|RIGHT|r|R) printf 'right' ;;
+    both|BOTH|b|B|bimanual|BIMANUAL) printf 'both' ;;
     *) return 1 ;;
   esac
 }
@@ -18,7 +19,7 @@ normalize_camera_key() {
 normalize_side_strict() {
   local raw="${1:-}"
   case "$raw" in
-    left|right) printf '%s' "$raw" ;;
+    left|right|both) printf '%s' "$raw" ;;
     *) return 1 ;;
   esac
 }

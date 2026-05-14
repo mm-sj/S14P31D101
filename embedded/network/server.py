@@ -19,7 +19,7 @@ logger = logging.getLogger("Jabis2_Server")
 
 # embedded/ 루트 경로 (network/server.py 기준 두 단계 위)
 EMBEDDED_ROOT = Path(__file__).parent.parent
-POLICY_DAEMON_SOCKET = Path("/tmp/policy_daemon.sock")
+POLICY_DAEMON_SOCKET = Path(os.environ.get("POLICY_DAEMON_SOCKET", "/tmp/policy_daemon.sock"))
 
 # =============================================================
 # 🦾 모드별 순차 Policy 정의
