@@ -85,3 +85,4 @@ LeRobot 도메인(`scripts/lerobot/`, `config/lerobot/`, `calibration/lerobot/`,
 | [011](./011_uv_torch_jetson_index_blocks_x86.md) | Jetson 전용 torch 인덱스가 x86 record 흐름 차단 (RealSense 오진 + dataset 손상 cascade) | ✅ 해결 (platform marker 분기 + resolve_realsense_serial 분기 분리 + dataset 격리 패턴) |
 | [013](./013_dataset_episodes_self_ref_corruption.md) | `buds_left_o1_plus_fix` 의 `meta/episodes` self-reference(`file_index`) 손상으로 `aggregate_datasets` FileNotFoundError | 부분 해결 (회피 적용·영구 fix 미실행) |
 | [014](./014_record_video_encoding_truncated_png.md) | record episode 종료 시 `encode_video_frames` 의 `PIL.Image.open` 이 image_writer 가 partial flush 한 PNG 에 'image file is truncated' raise → 해당 episode 유실 | 조사 중 (회피 후보 식별) |
+| [015](./015_orphan_png_buffer_cleanup.md) | record `images/<cam>/episode-NNN/` orphan PNG (← 키 폐기 잔재 + power-off / SIGKILL 시 save_episode 미실행 → mp4/parquet 미커밋) | 조사 중 (← 키 회피 patch 있음, power-off 케이스 미해결) |
