@@ -126,8 +126,8 @@ export default function DashboardPage() {
 
             <DeskEnv position={[0, 0, 0]} />
 
-            <RobotTwin side="left" position={[-0.55, 0, 0.12]} rotation={[0, 0, 0]} />
-            <RobotTwin side="right" position={[0.55, 0, 0.12]} rotation={[0, Math.PI, 0]} />
+            <RobotTwin side="left"  position={[-0.55, 0, 0.12]} rotation={[0, 0, 0]} />
+            <RobotTwin side="right" position={[ 0.55, 0, 0.12]} rotation={[0, 0, 0]} scale={[-1, 1, 1]} />
 
             <DetectionBoxes />
 

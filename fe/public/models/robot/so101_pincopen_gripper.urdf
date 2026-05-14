@@ -3,13 +3,13 @@
 <robot name="so101_pincopen">
 
   <material name="3d_printed">
-    <color rgba="1.0 0.82 0.12 1.0"/>
+    <color rgba="0.05 0.05 0.05 1.0"/>
   </material>
   <material name="sts3215">
-    <color rgba="0.1 0.1 0.1 1.0"/>
+    <color rgba="0.01 0.01 0.01 1.0"/>
   </material>
   <material name="pincopen_body">
-    <color rgba="1.0 0.82 0.12 1.0"/>
+    <color rgba="0.1 0.05 0.40 1.0"/>
   </material>
 
   <!-- ==================== SO-ARM101 원본 ==================== -->

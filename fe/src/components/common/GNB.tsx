@@ -10,6 +10,7 @@ import { Monitor, BarChart3 } from 'lucide-react';
 import { EStopButton } from './EStopButton';
 import { ConnectionStatus } from '../dashboard/ConnectionStatus';
 import { useRobotStore } from '@/stores/useRobotStore';
+import { usePerceptionStore } from '@/stores/usePerceptionStore';
 import { setRobotMode } from '@/api/robot';
 import type { RobotMode } from '@/types/robot';
 
@@ -41,13 +42,28 @@ export function GNB() {
   const accent = MODE_ACCENT[currentMode];
   const storeSetMode = useRobotStore((s) => s.setMode);
 
+  const MONITORING_MODES = ['focus', 'movie', 'game'];
+
   const handleModeChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
     const newMode = e.target.value as RobotMode;
+    const prevSessionRunning = usePerceptionStore.getState().focusSessionRunning;
+
+    // 모니터링 모드에서 나갈 때 세션 정리
+    if (MONITORING_MODES.includes(currentMode)) {
+      usePerceptionStore.getState().setFocusSessionRunning(false);
+    }
+
     storeSetMode(newMode); // 낙관적 업데이트
     try {
       await setRobotMode(newMode);
     } catch {
-      storeSetMode(currentMode); // 실패 시 롤백
+      storeSetMode(currentMode); // 모드 롤백
+      // 세션 롤백: usePosturePolling effect 실행 후 덮어쓰도록 setTimeout 사용
+      if (MONITORING_MODES.includes(currentMode)) {
+        setTimeout(() => {
+          usePerceptionStore.getState().setFocusSessionRunning(prevSessionRunning);
+        }, 0);
+      }
     }
   };
 
