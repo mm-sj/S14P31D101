@@ -25,6 +25,8 @@
 #   4c. training/lerobot_gpu/outputs/${TRAIN_JOB_NAME}/ 디렉토리가 있으면 체크포인트 유무 검사:
 #       - 체크포인트(pretrained_model/training_state) 있음 → 보존하고 abort (TRAIN_RESUME=true 안내).
 #       - 없음(실패한 이전 시도가 남긴 빈 껍데기) → 자동 삭제.
+#   4d. 마스킹/크롭된 dataset 자체를 27_push_dataset_to_hub.sh 로 hub 에 background push.
+#       학습과 병렬 진행, push 실패해도 학습은 계속. 로그: /tmp/dataset_push_<name>_<mode>.log.
 #   5. tmux new-session 으로 train_<dataset>_<mode> 백그라운드 학습 시작.
 #      학습은 training/lerobot_gpu/ cwd 에서 실행되어 outputs 가 거기 저장됨 (한 곳 통일).
 #      학습 성공 시 41_upload_selected.sh 가 5 epoch 단위로 hub push (예: 5 10 15 20 25 30).
@@ -196,6 +198,14 @@ if [[ -d "$OUTPUT_DIR" ]]; then
     rm -rf "$OUTPUT_DIR"
 fi
 
+# _masked / _cropped dataset 자체를 hub 에 background push (학습과 병렬). 실패해도 학습은 계속.
+PUSH_LOG="/tmp/dataset_push_${NAME}${SUFFIX}.log"
+echo "[step 4d] dataset hub push (background) → $DST_DATASET"
+echo "          push log: $PUSH_LOG"
+nohup bash -c "DATASET_REPO_ID='$DST_DATASET' '$ROOT/scripts/lerobot/27_push_dataset_to_hub.sh'" > "$PUSH_LOG" 2>&1 &
+PUSH_PID=$!
+echo "          push pid: $PUSH_PID"
+
 SESSION_NAME="train_${NAME}${SUFFIX}"
 if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
     echo "[error] tmux session '$SESSION_NAME' already exists. kill it first: tmux kill-session -t $SESSION_NAME" >&2
@@ -215,5 +225,6 @@ tmux new-session -d -s "$SESSION_NAME" \
 
 echo ""
 echo "[done] tmux session '$SESSION_NAME' started on GPU $GPU"
-echo "  tmux attach -t $SESSION_NAME    # 실시간 로그 (Ctrl+B D 로 detach)"
+echo "  tmux attach -t $SESSION_NAME    # 학습 실시간 로그 (Ctrl+B D 로 detach)"
 echo "  tmux ls                          # 세션 목록"
+echo "  tail -f $PUSH_LOG                # dataset hub push 진행/결과"
