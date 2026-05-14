@@ -16,6 +16,9 @@
 #   4. _template_<mask|crop>ed_train.env 복사 + placeholder/batch/gpu 치환.
 #      dataset wrist 키가 wrist_right 가 아니면(예: wrist_left) env 의 wrist_right 도 자동 치환.
 #      wrist 카메라가 2개 이상(bimanual) 이거나 0개면 warn 만, 수동 조정 필요.
+#   4c. outputs/${TRAIN_JOB_NAME}/ 디렉토리가 있으면 체크포인트 유무 검사:
+#       - 체크포인트(pretrained_model/training_state) 있음 → 보존하고 abort (TRAIN_RESUME=true 안내).
+#       - 없음(실패한 이전 시도가 남긴 빈 껍데기) → 자동 삭제.
 #   5. tmux new-session 으로 train_<dataset>_<mode> 백그라운드 학습 시작.
 #
 # 사후 확인:
@@ -100,6 +103,19 @@ fi
 
 echo "[step 4] env file = $ENV_FILE"
 grep -E "^(DATASET_REPO_ID|CUDA_VISIBLE_DEVICES_VALUE|EXPECTED_CAMERA_KEYS|TRAIN_BATCH_SIZE|STEPS_PER_EPOCH|TRAIN_STEPS|TRAIN_SAVE_FREQ)=" "$ENV_FILE"
+
+# 이전 학습 시도가 남긴 outputs 디렉토리 정리. 체크포인트 있으면 보존하고 abort.
+OUTPUT_DIR=$(grep '^TRAIN_OUTPUT_DIR=' "$ENV_FILE" | cut -d= -f2-)
+if [[ -d "$OUTPUT_DIR" ]]; then
+    if [[ -n "$(find "$OUTPUT_DIR" -name 'pretrained_model' -o -name 'training_state' 2>/dev/null | head -1)" ]]; then
+        echo "[error] $OUTPUT_DIR 에 체크포인트가 있습니다. 자동 삭제 안 함." >&2
+        echo "        보존 원치 않으면 사용자가 직접 'rm -rf $OUTPUT_DIR' 후 재실행." >&2
+        echo "        이어서 학습하려면 env 의 TRAIN_RESUME=true 로 변경." >&2
+        exit 1
+    fi
+    echo "[step 4c] $OUTPUT_DIR 가 비어있거나 체크포인트 없음 → 자동 정리"
+    rm -rf "$OUTPUT_DIR"
+fi
 
 SESSION_NAME="train_${NAME}${SUFFIX}"
 if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
