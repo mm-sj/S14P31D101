@@ -16,6 +16,8 @@
 #      front 카메라 자동 감지 (이름에 'front' 포함된 키 — single arm '...front', bimanual 'left_front' 등).
 #   3. 생성된 dataset 의 total_frames 읽어 STEPS 계산.
 #   4. _template_<mask|crop>ed_train.env 복사 + placeholder/batch/gpu 치환.
+#      추가로 TRAIN_OUTPUT_DIR/TRAIN_JOB_NAME/POLICY_REPO_ID 안의 `_b96_` → `_b<BATCH>_`,
+#      `_ep30_` → `_ep<EPOCHS>_` 자동 치환해 실제 인자와 라벨 일치.
 #      카메라 구조에 따라 분기:
 #        - single arm (front + wrist_left|wrist_right): wrist_right 자동 치환만.
 #        - 그 외 (bimanual / multi-front): POLICY_INPUT_FEATURES, EXPECTED_CAMERA_KEYS 라인을
@@ -126,6 +128,8 @@ sed -i \
     -e "s|TRAIN_SAVE_FREQ=<CALC>|TRAIN_SAVE_FREQ=$SPE|" \
     -e "s|TRAIN_BATCH_SIZE=96|TRAIN_BATCH_SIZE=$BATCH|" \
     -e "s|CUDA_VISIBLE_DEVICES_VALUE=0|CUDA_VISIBLE_DEVICES_VALUE=$GPU|" \
+    -e "s|_b96_|_b${BATCH}_|g" \
+    -e "s|_ep30_|_ep${EPOCHS}_|g" \
     "$ENV_FILE"
 
 # 카메라 구조 분류:
