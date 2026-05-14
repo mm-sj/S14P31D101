@@ -12,8 +12,10 @@
 # 동작:
 #   1. DATASET 원본을 LeRobot 캐시에 다운로드 (이미 있으면 skip).
 #   2. 60_make_processed_dataset.py --mode <MODE> --codec h264 로 _masked/_cropped dataset 생성.
-#   3. 생성된 dataset 의 total_frames 읽어 STEPS_PER_EPOCH/TRAIN_STEPS/TRAIN_SAVE_FREQ 계산.
+#   3. 생성된 dataset 의 total_frames + wrist 카메라 키 읽어 STEPS 계산 + env 변환에 활용.
 #   4. _template_<mask|crop>ed_train.env 복사 + placeholder/batch/gpu 치환.
+#      dataset wrist 키가 wrist_right 가 아니면(예: wrist_left) env 의 wrist_right 도 자동 치환.
+#      wrist 카메라가 2개 이상(bimanual) 이거나 0개면 warn 만, 수동 조정 필요.
 #   5. tmux new-session 으로 train_<dataset>_<mode> 백그라운드 학습 시작.
 #
 # 사후 확인:
@@ -59,9 +61,10 @@ echo "[step 2] $MODE processing -> $DST_DATASET"
 
 CACHE_DIR="$HOME/.cache/huggingface/lerobot/$DST_DATASET"
 TOTAL=$(python3 -c "import json; print(json.load(open('$CACHE_DIR/meta/info.json'))['total_frames'])")
+WRIST_KEYS=$(python3 -c "import json; info=json.load(open('$CACHE_DIR/meta/info.json')); print(' '.join(sorted({k.split('.')[-1] for k in info['features'] if k.startswith('observation.images.wrist')})))")
 SPE=$(( (TOTAL + BATCH - 1) / BATCH ))
 TS=$(( SPE * EPOCHS ))
-echo "[step 3] TOTAL=$TOTAL BATCH=$BATCH EPOCHS=$EPOCHS STEPS_PER_EPOCH=$SPE TRAIN_STEPS=$TS"
+echo "[step 3] TOTAL=$TOTAL WRIST=${WRIST_KEYS:-<none>} BATCH=$BATCH EPOCHS=$EPOCHS STEPS_PER_EPOCH=$SPE TRAIN_STEPS=$TS"
 
 TEMPLATE="training/lerobot_gpu/configs/_template_${MODE}ed_train.env"
 ENV_FILE="training/lerobot_gpu/configs/${NAME}${SUFFIX}_train.env"
@@ -84,8 +87,19 @@ sed -i \
     -e "s|CUDA_VISIBLE_DEVICES_VALUE=0|CUDA_VISIBLE_DEVICES_VALUE=$GPU|" \
     "$ENV_FILE"
 
+# template 은 wrist_right 기준. dataset 의 실제 wrist 키가 다르면 자동 치환.
+NUM_WRIST=$(echo "$WRIST_KEYS" | wc -w)
+if [[ "$NUM_WRIST" -eq 1 && "$WRIST_KEYS" != "wrist_right" ]]; then
+    echo "[step 4b] auto-adjust env: wrist_right -> $WRIST_KEYS (dataset 실제 키)"
+    sed -i "s|wrist_right|$WRIST_KEYS|g" "$ENV_FILE"
+elif [[ "$NUM_WRIST" -gt 1 ]]; then
+    echo "[warn] dataset 에 wrist 카메라가 $NUM_WRIST 개 ($WRIST_KEYS). bimanual env 수동 조정 필요"
+elif [[ "$NUM_WRIST" -eq 0 ]]; then
+    echo "[warn] dataset 에 wrist 카메라 없음. template 의 wrist_right 라인을 env 에서 수동 제거 필요"
+fi
+
 echo "[step 4] env file = $ENV_FILE"
-grep -E "^(DATASET_REPO_ID|CUDA_VISIBLE_DEVICES_VALUE|TRAIN_BATCH_SIZE|STEPS_PER_EPOCH|TRAIN_STEPS|TRAIN_SAVE_FREQ)=" "$ENV_FILE"
+grep -E "^(DATASET_REPO_ID|CUDA_VISIBLE_DEVICES_VALUE|EXPECTED_CAMERA_KEYS|TRAIN_BATCH_SIZE|STEPS_PER_EPOCH|TRAIN_STEPS|TRAIN_SAVE_FREQ)=" "$ENV_FILE"
 
 SESSION_NAME="train_${NAME}${SUFFIX}"
 if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
