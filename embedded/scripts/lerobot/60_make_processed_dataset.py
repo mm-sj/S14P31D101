@@ -64,7 +64,11 @@ def parse_args() -> argparse.Namespace:
                    help="output codec (default: av1)")
     p.add_argument("--crf", type=int, default=None,
                    help="encoder CRF (default: 30 av1, 23 h264)")
-    p.add_argument("--front-key", default=FRONT_KEY)
+    p.add_argument("--front-key", default=FRONT_KEY,
+                   help="(single-camera 용 alias) --mask-keys 와 동시 사용 불가. 미지정 시 observation.images.front.")
+    p.add_argument("--mask-keys", nargs='+', default=None,
+                   help="mask/crop 적용 카메라 키들 (예: observation.images.left_front observation.images.right_front). "
+                        "지정 시 --front-key 무시. bimanual / multi-front 케이스용.")
     p.add_argument("--dry-run", action="store_true")
     return p.parse_args()
 
@@ -118,11 +122,14 @@ def main() -> None:
 
     modify_info = (args.mode == "crop") or (args.codec != "av1")
 
+    target_keys = list(args.mask_keys) if args.mask_keys else [args.front_key]
+
     print(f"[info] src           = {src_dir}")
     print(f"[info] dst           = {dst_dir}")
     print(f"[info] mode          = {args.mode}")
     print(f"[info] codec         = {args.codec}")
-    print(f"[info] front shape   = {new_h}x{new_w}")
+    print(f"[info] target keys   = {target_keys}")
+    print(f"[info] new shape     = {new_h}x{new_w}")
     print(f"[info] info.json     = {'rewritten' if modify_info else 'symlinked (unchanged)'}")
     print(f"[info] vf filter     = {vf}")
 
@@ -143,12 +150,15 @@ def main() -> None:
     if modify_info:
         with open(src_meta / "info.json") as f:
             info = json.load(f)
-        feat = info["features"][args.front_key]
-        feat["shape"] = [new_h, new_w, 3]
-        feat["info"]["video.height"] = new_h
-        feat["info"]["video.width"] = new_w
-        if args.codec != "av1":
-            feat["info"]["video.codec"] = args.codec
+        for key in target_keys:
+            if key not in info["features"]:
+                sys.exit(f"[error] key not in dataset features: {key}")
+            feat = info["features"][key]
+            feat["shape"] = [new_h, new_w, 3]
+            feat["info"]["video.height"] = new_h
+            feat["info"]["video.width"] = new_w
+            if args.codec != "av1":
+                feat["info"]["video.codec"] = args.codec
         with open(dst_dir / "meta" / "info.json", "w") as f:
             json.dump(info, f, indent=2)
 
@@ -156,15 +166,16 @@ def main() -> None:
     dst_videos = dst_dir / "videos"
     dst_videos.mkdir()
 
+    target_set = set(target_keys)
     for cam_dir in sorted(src_videos.iterdir()):
         cam_name = cam_dir.name
-        if cam_name != args.front_key:
+        if cam_name not in target_set:
             symlink_abs(cam_dir, dst_videos / cam_name)
             continue
         dst_cam = dst_videos / cam_name
         dst_cam.mkdir()
         mp4_files = sorted(cam_dir.rglob("*.mp4"))
-        print(f"[info] processing {len(mp4_files)} front videos with codec={args.codec}...")
+        print(f"[info] processing {len(mp4_files)} videos of {cam_name} with codec={args.codec}...")
         for i, mp4 in enumerate(mp4_files, 1):
             rel = mp4.relative_to(cam_dir)
             out = dst_cam / rel
