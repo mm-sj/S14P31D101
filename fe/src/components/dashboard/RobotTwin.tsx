@@ -14,11 +14,16 @@ import { Mesh, MathUtils, Object3D } from 'three';
 
 const LERP = 0.2;
 
+// ─── idle 자세 조정 (도 단위) ───────────────────
+// joint 순서: shoulder_pan / shoulder_lift / elbow_flex / wrist_flex / wrist_roll
+const IDLE_ANGLES_DEG = [-90, -100, 90, 60, 0];
+// ────────────────────────────────────────────────
+
 // 모듈 레벨 상수 — useFrame 내부에서 매 프레임 재생성 방지
 const ARM_JOINT_NAMES = ['shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll'] as const;
 
 interface LutJointAngles {
-  left_proximal: number;
+  left_proximal: number;  
   left_distal: number;
   right_proximal: number;
   right_distal: number;
@@ -36,6 +41,8 @@ interface RobotTwinProps {
   position?: [number, number, number];
   /** R3F 모델 초기 회전 */
   rotation?: [number, number, number];
+  /** R3F 모델 스케일 — 오른팔 mirror 대칭에 사용 ([-1,1,1]) */
+  scale?: [number, number, number];
 }
 
 let lutCache: LutEntry[] | null = null;
@@ -48,9 +55,9 @@ interface CachedJoints {
   lp?: JointRef; ld?: JointRef; rp?: JointRef; rd?: JointRef;
 }
 
-export function RobotTwin({ side, position, rotation }: RobotTwinProps) {
+export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
   const [robot, setRobot] = useState<URDFRobot | null>(null);
-  const smoothAngles  = useRef<number[]>([0, 0, 0, 0, 0]);
+  const smoothAngles  = useRef<number[]>(IDLE_ANGLES_DEG.map(MathUtils.degToRad));
   const smoothGripper = useRef<number>(0);
   // 조인트 레퍼런스 캐시 — 로봇 로드 후 한 번만 빌드, useFrame에서 문자열 조회 제거
   const jointsRef = useRef<CachedJoints | null>(null);
@@ -67,16 +74,25 @@ export function RobotTwin({ side, position, rotation }: RobotTwinProps) {
     // 2. URDF 로드
     const loader = new URDFLoader();
     loader.load('/models/robot/so101_pincopen_gripper.urdf', (r: URDFRobot) => {
-      r.traverse((c: Object3D) => {
-        if (c instanceof Mesh) {
-          c.castShadow = true;
-          c.receiveShadow = true;
-        }
-      });
       r.rotation.x = -Math.PI / 2;
       setRobot(r);
     });
   }, []);
+
+  // 그림자 세팅 — STL/DAE 비동기 로드 대응을 위해 별도 effect 에서 polling.
+  useEffect(() => {
+    if (!robot) return;
+    const applyToTree = () => {
+      robot.traverse((c: Object3D) => {
+        if (!(c instanceof Mesh)) return;
+        c.castShadow = true;
+        c.receiveShadow = true;
+      });
+    };
+    applyToTree();
+    const timers = [100, 300, 600, 1000].map((ms) => setTimeout(applyToTree, ms));
+    return () => timers.forEach(clearTimeout);
+  }, [robot]);
 
   // 로봇 로드 완료 시 조인트 레퍼런스 캐시 빌드
   useEffect(() => {
@@ -94,10 +110,11 @@ export function RobotTwin({ side, position, rotation }: RobotTwinProps) {
     if (!robot || !lutCache || !jointsRef.current) return;
 
     const state = useRobotStore.getState().jointState;
-    if (!state[side]) return;
-
-    const angles     = state[side].angles;
-    const gripperPct = state[side].gripper;
+    const armState = state[side];
+    // 초기값(all zeros)이면 데이터 없음으로 간주 → IDLE_ANGLES_DEG로 lerp
+    const hasRealData = armState && armState.angles.some((a) => a !== 0);
+    const angles     = hasRealData ? armState.angles : IDLE_ANGLES_DEG;
+    const gripperPct = armState?.gripper ?? 0;
     const { arm, lp, ld, rp, rd } = jointsRef.current;
 
     // 1~5축 lerp + 적용 (문자열 조회 없이 캐시된 레퍼런스 사용)
@@ -140,7 +157,7 @@ export function RobotTwin({ side, position, rotation }: RobotTwinProps) {
   if (!robot) return null;
 
   return (
-    <group position={position} rotation={rotation}>
+    <group position={position} rotation={rotation} scale={scale}>
       <primitive object={robot} />
     </group>
   );
