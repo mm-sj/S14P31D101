@@ -11,11 +11,15 @@
 #
 # 동작:
 #   1. DATASET 원본을 LeRobot 캐시에 다운로드 (이미 있으면 skip).
-#   2. 60_make_processed_dataset.py --mode <MODE> --codec h264 로 _masked/_cropped dataset 생성.
-#   3. 생성된 dataset 의 total_frames + wrist 카메라 키 읽어 STEPS 계산 + env 변환에 활용.
+#      이어서 dataset meta/info.json 에서 카메라 키 / state dim / action dim 추출.
+#   2. 60_make_processed_dataset.py --mode <MODE> --codec h264 --mask-keys <front 카메라들> 호출.
+#      front 카메라 자동 감지 (이름에 'front' 포함된 키 — single arm '...front', bimanual 'left_front' 등).
+#   3. 생성된 dataset 의 total_frames 읽어 STEPS 계산.
 #   4. _template_<mask|crop>ed_train.env 복사 + placeholder/batch/gpu 치환.
-#      dataset wrist 키가 wrist_right 가 아니면(예: wrist_left) env 의 wrist_right 도 자동 치환.
-#      wrist 카메라가 2개 이상(bimanual) 이거나 0개면 warn 만, 수동 조정 필요.
+#      카메라 구조에 따라 분기:
+#        - single arm (front + wrist_left|wrist_right): wrist_right 자동 치환만.
+#        - 그 외 (bimanual / multi-front): POLICY_INPUT_FEATURES, EXPECTED_CAMERA_KEYS 라인을
+#          dataset 의 실제 카메라 셋 + state dim 으로 동적 재작성.
 #   4c. training/lerobot_gpu/outputs/${TRAIN_JOB_NAME}/ 디렉토리가 있으면 체크포인트 유무 검사:
 #       - 체크포인트(pretrained_model/training_state) 있음 → 보존하고 abort (TRAIN_RESUME=true 안내).
 #       - 없음(실패한 이전 시도가 남긴 빈 껍데기) → 자동 삭제.
@@ -58,19 +62,50 @@ echo "[info] gpu     = $GPU"
 echo "[step 1] downloading source dataset (skip if cached)"
 python3 -c "from lerobot.datasets.lerobot_dataset import LeRobotDataset; LeRobotDataset('$DATASET')"
 
-echo "[step 2] $MODE processing -> $DST_DATASET"
+# dataset 카메라 / state / action 구조 분석 → bimanual 케이스도 자동 처리.
+SRC_CACHE="$HOME/.cache/huggingface/lerobot/$DATASET"
+CAMS_INFO=$(python3 - <<PYEOF
+import json
+info = json.load(open("$SRC_CACHE/meta/info.json"))
+cams = sorted(k for k in info['features'] if k.startswith('observation.images.'))
+front = [c for c in cams if 'front' in c.split('.')[-1].lower()]
+wrist = [c for c in cams if 'wrist' in c.split('.')[-1].lower()]
+short = [c.split('.')[-1] for c in cams]
+print(' '.join(front))
+print(' '.join(wrist))
+print(' '.join(cams))
+print(' '.join(short))
+print(info['features']['observation.state']['shape'][0])
+print(info['features']['action']['shape'][0])
+PYEOF
+)
+FRONT_FULL=$(echo "$CAMS_INFO" | sed -n '1p')
+WRIST_FULL=$(echo "$CAMS_INFO" | sed -n '2p')
+ALL_FULL=$(echo "$CAMS_INFO" | sed -n '3p')
+SHORT_NAMES=$(echo "$CAMS_INFO" | sed -n '4p')
+STATE_DIM=$(echo "$CAMS_INFO" | sed -n '5p')
+ACTION_DIM=$(echo "$CAMS_INFO" | sed -n '6p')
+echo "[info] cameras = $SHORT_NAMES (front=[$FRONT_FULL], wrist=[$WRIST_FULL])"
+echo "[info] state_dim=$STATE_DIM action_dim=$ACTION_DIM"
+
+if [[ -z "$FRONT_FULL" ]]; then
+    echo "[error] dataset 에 *front* 패턴 카메라 키 없음. wrapper 가 어디에 mask 적용할지 결정 못함." >&2
+    exit 1
+fi
+
+echo "[step 2] $MODE processing -> $DST_DATASET  (mask 대상: $FRONT_FULL)"
 "./scripts/lerobot/60_make_processed_dataset.py" \
     --src "$DATASET" \
     --dst "$DST_DATASET" \
     --mode "$MODE" \
-    --codec h264
+    --codec h264 \
+    --mask-keys $FRONT_FULL
 
 CACHE_DIR="$HOME/.cache/huggingface/lerobot/$DST_DATASET"
 TOTAL=$(python3 -c "import json; print(json.load(open('$CACHE_DIR/meta/info.json'))['total_frames'])")
-WRIST_KEYS=$(python3 -c "import json; info=json.load(open('$CACHE_DIR/meta/info.json')); print(' '.join(sorted({k.split('.')[-1] for k in info['features'] if k.startswith('observation.images.wrist')})))")
 SPE=$(( (TOTAL + BATCH - 1) / BATCH ))
 TS=$(( SPE * EPOCHS ))
-echo "[step 3] TOTAL=$TOTAL WRIST=${WRIST_KEYS:-<none>} BATCH=$BATCH EPOCHS=$EPOCHS STEPS_PER_EPOCH=$SPE TRAIN_STEPS=$TS"
+echo "[step 3] TOTAL=$TOTAL BATCH=$BATCH EPOCHS=$EPOCHS STEPS_PER_EPOCH=$SPE TRAIN_STEPS=$TS"
 
 TEMPLATE="training/lerobot_gpu/configs/_template_${MODE}ed_train.env"
 ENV_FILE="training/lerobot_gpu/configs/${NAME}${SUFFIX}_train.env"
@@ -93,15 +128,50 @@ sed -i \
     -e "s|CUDA_VISIBLE_DEVICES_VALUE=0|CUDA_VISIBLE_DEVICES_VALUE=$GPU|" \
     "$ENV_FILE"
 
-# template 은 wrist_right 기준. dataset 의 실제 wrist 키가 다르면 자동 치환.
-NUM_WRIST=$(echo "$WRIST_KEYS" | wc -w)
-if [[ "$NUM_WRIST" -eq 1 && "$WRIST_KEYS" != "wrist_right" ]]; then
-    echo "[step 4b] auto-adjust env: wrist_right -> $WRIST_KEYS (dataset 실제 키)"
-    sed -i "s|wrist_right|$WRIST_KEYS|g" "$ENV_FILE"
-elif [[ "$NUM_WRIST" -gt 1 ]]; then
-    echo "[warn] dataset 에 wrist 카메라가 $NUM_WRIST 개 ($WRIST_KEYS). bimanual env 수동 조정 필요"
-elif [[ "$NUM_WRIST" -eq 0 ]]; then
-    echo "[warn] dataset 에 wrist 카메라 없음. template 의 wrist_right 라인을 env 에서 수동 제거 필요"
+# 카메라 구조 분류:
+#  - single arm: SHORT_NAMES == "front wrist_left" 또는 "front wrist_right" → template 그대로 + wrist 치환
+#  - 그 외 (bimanual / multi-front 등): POLICY_INPUT_FEATURES / EXPECTED_CAMERA_KEYS / state shape 동적 재작성
+IS_SINGLE_ARM=false
+if [[ "$SHORT_NAMES" == "front wrist_left" || "$SHORT_NAMES" == "front wrist_right" ]]; then
+    IS_SINGLE_ARM=true
+fi
+
+if [[ "$IS_SINGLE_ARM" == "true" ]]; then
+    WRIST_SHORT=$(echo "$WRIST_FULL" | sed 's|observation\.images\.||')
+    if [[ "$WRIST_SHORT" != "wrist_right" ]]; then
+        echo "[step 4b] single-arm: wrist_right -> $WRIST_SHORT 자동 치환"
+        sed -i "s|wrist_right|$WRIST_SHORT|g" "$ENV_FILE"
+    else
+        echo "[step 4b] single-arm: template 그대로 (wrist_right)"
+    fi
+else
+    # bimanual / multi-front: env 라인 동적 재작성.
+    NEW_PIF=$(python3 - <<PYEOF
+import json
+info = json.load(open("$SRC_CACHE/meta/info.json"))
+feats = {"observation.state": {"type": "STATE", "shape": [$STATE_DIM]}}
+for cam in "$ALL_FULL".split():
+    H, W, C = info['features'][cam]['shape']
+    feats[cam] = {"type": "VISUAL", "shape": [C, H, W]}
+print(json.dumps(feats, separators=(',', ':')))
+PYEOF
+)
+    # POLICY_INPUT_FEATURES 라인 통째 교체 (single quotes 안의 JSON).
+    python3 - "$ENV_FILE" "$NEW_PIF" "$SHORT_NAMES" <<'PYEOF'
+import sys
+env_file, new_pif, short_names = sys.argv[1], sys.argv[2], sys.argv[3]
+lines = open(env_file).read().splitlines()
+out = []
+for ln in lines:
+    if ln.startswith('POLICY_INPUT_FEATURES='):
+        out.append("POLICY_INPUT_FEATURES='" + new_pif + "'")
+    elif ln.startswith('EXPECTED_CAMERA_KEYS='):
+        out.append('EXPECTED_CAMERA_KEYS="' + short_names + '"')
+    else:
+        out.append(ln)
+open(env_file, 'w').write('\n'.join(out) + '\n')
+PYEOF
+    echo "[step 4b] multi-cam ($SHORT_NAMES): POLICY_INPUT_FEATURES / EXPECTED_CAMERA_KEYS 동적 재작성"
 fi
 
 echo "[step 4] env file = $ENV_FILE"
