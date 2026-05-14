@@ -16,10 +16,13 @@
 #   4. _template_<mask|crop>ed_train.env 복사 + placeholder/batch/gpu 치환.
 #      dataset wrist 키가 wrist_right 가 아니면(예: wrist_left) env 의 wrist_right 도 자동 치환.
 #      wrist 카메라가 2개 이상(bimanual) 이거나 0개면 warn 만, 수동 조정 필요.
-#   4c. outputs/${TRAIN_JOB_NAME}/ 디렉토리가 있으면 체크포인트 유무 검사:
+#   4c. training/lerobot_gpu/outputs/${TRAIN_JOB_NAME}/ 디렉토리가 있으면 체크포인트 유무 검사:
 #       - 체크포인트(pretrained_model/training_state) 있음 → 보존하고 abort (TRAIN_RESUME=true 안내).
 #       - 없음(실패한 이전 시도가 남긴 빈 껍데기) → 자동 삭제.
 #   5. tmux new-session 으로 train_<dataset>_<mode> 백그라운드 학습 시작.
+#      학습은 training/lerobot_gpu/ cwd 에서 실행되어 outputs 가 거기 저장됨 (한 곳 통일).
+#      학습 성공 시 41_upload_selected.sh 가 5 epoch 단위로 hub push (예: 5 10 15 20 25 30).
+#      ※ huggingface-cli login 사전 필요.
 #
 # 사후 확인:
 #   tmux ls
@@ -105,7 +108,9 @@ echo "[step 4] env file = $ENV_FILE"
 grep -E "^(DATASET_REPO_ID|CUDA_VISIBLE_DEVICES_VALUE|EXPECTED_CAMERA_KEYS|TRAIN_BATCH_SIZE|STEPS_PER_EPOCH|TRAIN_STEPS|TRAIN_SAVE_FREQ)=" "$ENV_FILE"
 
 # 이전 학습 시도가 남긴 outputs 디렉토리 정리. 체크포인트 있으면 보존하고 abort.
-OUTPUT_DIR=$(grep '^TRAIN_OUTPUT_DIR=' "$ENV_FILE" | cut -d= -f2-)
+# 학습은 training/lerobot_gpu/ cwd 에서 실행되므로 outputs 도 거기 기준 경로.
+TRAIN_OUTPUT_REL=$(grep '^TRAIN_OUTPUT_DIR=' "$ENV_FILE" | cut -d= -f2-)
+OUTPUT_DIR="training/lerobot_gpu/$TRAIN_OUTPUT_REL"
 if [[ -d "$OUTPUT_DIR" ]]; then
     if [[ -n "$(find "$OUTPUT_DIR" -name 'pretrained_model' -o -name 'training_state' 2>/dev/null | head -1)" ]]; then
         echo "[error] $OUTPUT_DIR 에 체크포인트가 있습니다. 자동 삭제 안 함." >&2
@@ -123,8 +128,16 @@ if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
     exit 1
 fi
 
+# 학습 후 자동 hub push: 5 epoch 단위로 EPOCHS 까지 (예: EPOCHS=30 → 5 10 15 20 25 30).
+EP_LIST=$(seq 5 5 "$EPOCHS" | tr '\n' ' ' | sed 's/ $//')
+[[ -z "$EP_LIST" ]] && EP_LIST="$EPOCHS"
+echo "[step 5] tmux 명령: 30_train.sh (학습) → 성공 시 41_upload_selected.sh $EP_LIST 자동 push"
+
+# ENV_FILE 절대경로 — tmux 안에서 cd 후 호출하므로.
+ENV_FILE_ABS="$(readlink -f "$ENV_FILE")"
+
 tmux new-session -d -s "$SESSION_NAME" \
-    "./training/lerobot_gpu/scripts/30_train.sh $ENV_FILE"
+    "cd training/lerobot_gpu && ./scripts/30_train.sh '$ENV_FILE_ABS' && ./scripts/41_upload_selected.sh '$ENV_FILE_ABS' $EP_LIST"
 
 echo ""
 echo "[done] tmux session '$SESSION_NAME' started on GPU $GPU"
