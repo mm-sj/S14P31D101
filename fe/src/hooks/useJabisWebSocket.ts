@@ -121,7 +121,14 @@ export function useJabisWebSocket() {
           // jetson_bridge 에서 embedded status → mode_change 변환 후 브로드캐스트
           case 'mode_change': {
             const d = msg.data as ModeChangeData | null;
-            if (d?.mode) setMode(d.mode);
+            if (d?.mode) {
+              const prevMode = useRobotStore.getState().mode;
+              setMode(d.mode);
+              // 모니터링 모드에서 벗어날 때 세션 정리 (ACT 자동 종료 / E-Stop 경로)
+              if (['focus', 'movie', 'game'].includes(prevMode)) {
+                usePerceptionStore.getState().setFocusSessionRunning(false);
+              }
+            }
             break;
           }
 
