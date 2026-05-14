@@ -9,6 +9,7 @@ import logging
 
 from fastapi import APIRouter
 
+from app.core import jetson_bridge
 from app.core.outbound import dashboard, jetson_one, jetson_two
 from app.core.state_manager import state_manager
 
@@ -26,6 +27,12 @@ async def e_stop():
     await dashboard.broadcast_notification("🚨 [백엔드] 긴급 정지(E-STOP)가 발동되었습니다! 🚨")
     await dashboard.broadcast_estop(True)
     await jetson_one.show_estop(reason="Web UI Button")
+
+    # E-Stop 시 BE state 는 mode=idle 이지만 FE store 와 어긋남 — mode_change 도 함께 broadcast
+    await jetson_bridge.broadcast_to_fe({
+        "type": "mode_change",
+        "data": {"mode": "idle"},
+    })
 
     return {"status": "stopped", "e_stop": True}
 

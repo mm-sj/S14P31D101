@@ -141,8 +141,8 @@ async def run_mode_sequence(mode: str, task_id: str) -> None:
     logger.info(f"🚀 [{mode}] task={task_id} 시퀀스 시작 (steps={len(steps)})")
 
     if not steps:
-        # 해당 모드에 policy 가 없으면 즉시 완료 처리
-        logger.info(f"ℹ️  [{mode}] 정의된 steps 없음 → 로봇 동작 없이 complete")
+        # 해당 모드에 policy 가 없으면 즉시 완료 처리 (모드는 유지 — focus/movie/game 같은 모니터링 모드)
+        logger.info(f"ℹ️  [{mode}] 정의된 steps 없음 → 로봇 동작 없이 complete (모드 유지)")
         await manager.broadcast(json.dumps({
             "type": "task_status",
             "data": {"task_id": task_id, "status": "complete", "target": f"{mode} 전환 완료"}
@@ -163,13 +163,21 @@ async def run_mode_sequence(mode: str, task_id: str) -> None:
                 "type": "task_status",
                 "data": {"task_id": task_id, "status": "failed", "target": step_name}
             }, ensure_ascii=False))
-            logger.error(f"🛑 [{mode}] task={task_id} — [{step_name}] 실패로 시퀀스 중단")
+            await manager.broadcast(json.dumps({
+                "type": "mode_change",
+                "data": {"mode": "idle"}
+            }, ensure_ascii=False))
+            logger.error(f"🛑 [{mode}] task={task_id} — [{step_name}] 실패로 시퀀스 중단 → idle")
             return
 
     # 모든 단계 완료
     await manager.broadcast(json.dumps({
         "type": "task_status",
         "data": {"task_id": task_id, "status": "complete", "target": f"{mode} 정리 완료"}
+    }, ensure_ascii=False))
+    await manager.broadcast(json.dumps({
+        "type": "mode_change",
+        "data": {"mode": "idle"}
     }, ensure_ascii=False))
     logger.info(f"✅ [{mode}] task={task_id} 전체 시퀀스 완료 → idle")
 

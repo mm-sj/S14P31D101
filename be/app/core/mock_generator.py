@@ -6,6 +6,7 @@ import os
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
+from app.core.config import is_mock_mode
 from app.core.state_manager import state_manager
 
 class MockGenerator:
@@ -22,8 +23,13 @@ class MockGenerator:
         self.broadcast_func = func
 
     async def run_simulation(self):
+        # MOCK_MODE 가드: m.sh 만 true. j1/j2.sh 운영 실행에선 false 라 가짜 데이터 절대 송출 안 함.
+        if not is_mock_mode():
+            print("🚫 [Mock Master] MOCK_MODE=false → 시뮬레이션 비활성화 (운영 실행)")
+            return
+
         self.is_running = True
-        
+
         # 좌우 개별 장비 Mock 여부 읽기
         mock_top = os.getenv("MOCK_TOP_CAM", "false").lower() == "true"
         mock_front = os.getenv("MOCK_FRONT_CAM", "false").lower() == "true"
@@ -113,6 +119,9 @@ class MockGenerator:
 
     async def trigger_mock_task(self, task_id: str, action: str, target: str):
         """명령 수신 시 5초간 동작을 시뮬레이션하고 상태를 전송함 (FE 연동 테스트용)"""
+        # MOCK_MODE 가드: 운영 실행(j1/j2.sh)에서는 가짜 task_status 송출 안 함.
+        if not is_mock_mode():
+            return
         if not self.broadcast_func:
             return
             
@@ -206,8 +215,10 @@ class MockGenerator:
             }
         return None
 
-    def get_mock_action_pending_payload(self) -> dict:
-        """가짜 action_pending 알림 페이로드 반환"""
+    def get_mock_action_pending_payload(self) -> Optional[dict]:
+        """가짜 action_pending 알림 페이로드 반환. MOCK_MODE=false 면 None."""
+        if not is_mock_mode():
+            return None
         import uuid
         from datetime import datetime, timezone
         return {
@@ -227,6 +238,11 @@ class MockGenerator:
 
     def create_mock_stt_command(self, scenario: str) -> dict:
         """환경 변수 검사 및 시나리오 데이터 조립을 모두 처리하여 반환"""
+        if not is_mock_mode():
+            return {"error": {
+                "code": 403,
+                "message": "MOCK_MODE=false: mock STT disabled in production run (j1/j2.sh)"
+            }}
         mock_voice = os.getenv("MOCK_VOICE", "false").lower() == "true"
         if not mock_voice:
             return {"error": {

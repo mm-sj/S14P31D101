@@ -149,6 +149,13 @@ async def run_bridge():
                                 }))
                             continue
 
+                        # 2호기에서 오는 mode_change 처리 (현재는 ACT 시퀀스 종료 시 idle 복귀)
+                        # state_manager 동기화 후 아래 _relay(raw) 로 FE 전달
+                        elif msg_type == "mode_change":
+                            new_mode = msg.get("data", {}).get("mode")
+                            if new_mode:
+                                state_manager.update_state({"mode": new_mode})
+
                         # 음성/LCD 터치 등으로 발생한 긴급 정지를 감지하여 알림 + LCD 갱신
                         elif msg_type == "e_stop":
                             reason = msg.get("data", {}).get("reason", "알 수 없는 원인")

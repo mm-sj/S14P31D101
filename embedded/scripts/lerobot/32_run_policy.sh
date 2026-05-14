@@ -375,47 +375,28 @@ build_direct_robot_cameras() {
     return "${rc:-2}"
   fi
 
-  : "${EVAL_WRIST_LEFT_DEVICE:?EVAL_WRIST_LEFT_DEVICE is required for direct camera backend}"
-
-  # no-wrist-right policy 분기.
-  # AUX_CAMERA_ARM_ENABLE=false + CAMERA_MODE=front_wrist_left 일 때만 wrist_right
-  # 카메라를 require/JSON 에서 제외한다. 학습 시 카메라 구성과 정확히 일치시키기 위함.
-  # 호출자: server.py(71), gpu/policy_runner.py(82), 33_run_policy_no_wrist_right.sh.
-  # record/replay 스크립트는 32_run_policy.sh 를 호출하지 않으므로 영향 없음.
-  local wrist_right_active=true
-  if [[ "${AUX_CAMERA_ARM_ENABLE:-true}" == "false" && "${CAMERA_MODE:-}" == "front_wrist_left" ]]; then
-    wrist_right_active=false
-  fi
-
-  if [[ "$wrist_right_active" == "true" ]]; then
-    : "${EVAL_WRIST_RIGHT_DEVICE:?EVAL_WRIST_RIGHT_DEVICE is required for direct camera backend}"
-  fi
-
-  if [[ "$EVAL_WRIST_LEFT_DEVICE" == *"REPLACE_WITH"* ]]; then
-    echo "[error] robot.env 의 wrist_left camera device placeholder를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
-    echo "        EVAL_WRIST_LEFT_DEVICE=${EVAL_WRIST_LEFT_DEVICE}" >&2
-    return 2
-  fi
-  if [[ "$wrist_right_active" == "true" && "$EVAL_WRIST_RIGHT_DEVICE" == *"REPLACE_WITH"* ]]; then
-    echo "[error] robot.env 의 wrist_right camera device placeholder를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
-    echo "        EVAL_WRIST_RIGHT_DEVICE=${EVAL_WRIST_RIGHT_DEVICE}" >&2
-    return 2
-  fi
-
   local cameras_json
-  printf -v cameras_json '{ front: {type: intelrealsense, serial_number_or_name: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, use_depth: %s}, wrist_left: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}' \
+  printf -v cameras_json '{ front: {type: intelrealsense, serial_number_or_name: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, use_depth: %s}' \
     "$front_serial" \
-    "${EVAL_FRONT_WIDTH:-640}" "${EVAL_FRONT_HEIGHT:-480}" "${EVAL_FRONT_FPS:-15}" "${EVAL_FRONT_WARMUP_S:-3}" "${EVAL_FRONT_USE_DEPTH:-false}" \
-    "$EVAL_WRIST_LEFT_DEVICE" "${EVAL_WRIST_LEFT_WIDTH:-640}" "${EVAL_WRIST_LEFT_HEIGHT:-480}" "${EVAL_WRIST_LEFT_FPS:-30}" "${EVAL_WRIST_LEFT_WARMUP_S:-1}" "${EVAL_WRIST_LEFT_FOURCC:-MJPG}" "${EVAL_WRIST_LEFT_BACKEND:-200}"
+    "${EVAL_FRONT_WIDTH:-640}" "${EVAL_FRONT_HEIGHT:-480}" "${EVAL_FRONT_FPS:-15}" "${EVAL_FRONT_WARMUP_S:-3}" "${EVAL_FRONT_USE_DEPTH:-false}"
 
-  if [[ "$wrist_right_active" == "true" ]]; then
-    local wrist_right_part
-    printf -v wrist_right_part ', wrist_right: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}' \
-      "$EVAL_WRIST_RIGHT_DEVICE" "${EVAL_WRIST_RIGHT_WIDTH:-640}" "${EVAL_WRIST_RIGHT_HEIGHT:-480}" "${EVAL_WRIST_RIGHT_FPS:-30}" "${EVAL_WRIST_RIGHT_WARMUP_S:-1}" "${EVAL_WRIST_RIGHT_FOURCC:-MJPG}" "${EVAL_WRIST_RIGHT_BACKEND:-200}"
-    cameras_json+="$wrist_right_part"
+  # ARM_SIDE / CAMERA_MODE 에 따라 활성화할 wrist 카메라 결정.
+  # bug 016: CAMERA_MODE=front_wrist_right 분기 누락으로 학습은 2cam 인데 eval 이
+  # 3cam 다 열려서 USB 대역폭/timing 영향 → 모델 OOD 출력. resolve_wrist_camera_sides
+  # 가 mode/side 보고 활성 side 목록 반환 (common_env.sh::resolve_wrist_camera_sides).
+  local -a wrist_sides=()
+  local side wrist_part
+  mapfile -t wrist_sides < <(resolve_wrist_camera_sides "${ARM_SIDE:-}" "${CAMERA_MODE:-auto}")
+  if [[ ${#wrist_sides[@]} -eq 0 ]]; then
+    echo "[error] ARM_SIDE / CAMERA_MODE 가 wrist 카메라 side 를 결정 못 함." >&2
+    return 2
   fi
+  for side in "${wrist_sides[@]}"; do
+    wrist_part="$(append_eval_wrist_camera_json "$side")" || return $?
+    cameras_json+="$wrist_part"
+  done
 
-  cameras_json+='}'
+  cameras_json+=' }'
   printf '%s' "$cameras_json"
 }
 
@@ -437,17 +418,20 @@ select_robot_cameras
 
 validate_direct_camera_devices() {
 
-  # no-wrist-right policy 분기 (build_direct_robot_cameras 와 동일 조건).
-  local wrist_right_active=true
-  if [[ "${AUX_CAMERA_ARM_ENABLE:-true}" == "false" && "${CAMERA_MODE:-}" == "front_wrist_left" ]]; then
-    wrist_right_active=false
-  fi
+  # ARM_SIDE / CAMERA_MODE 보고 활성 wrist side 만 검증 (build_direct_robot_cameras 와 동일).
+  local -a active_sides=()
+  mapfile -t active_sides < <(resolve_wrist_camera_sides "${ARM_SIDE:-}" "${CAMERA_MODE:-auto}")
 
   local ok=true
-  local label device
+  local label device side active
   for label in wrist_left wrist_right; do
-    if [[ "$label" == "wrist_right" && "$wrist_right_active" == "false" ]]; then
-      echo "[camera] wrist_right: skipped (no-wrist-right policy)"
+    side="${label#wrist_}"
+    active=false
+    for s in "${active_sides[@]}"; do
+      [[ "$s" == "$side" ]] && active=true
+    done
+    if [[ "$active" != "true" ]]; then
+      echo "[camera] ${label}: skipped (ARM_SIDE=${ARM_SIDE:-?} CAMERA_MODE=${CAMERA_MODE:-?})"
       continue
     fi
     case "$label" in
