@@ -33,6 +33,7 @@ from record_with_safety import (
     apply_pil_load_truncated_images_patch,
     apply_record_timing_patch,
     apply_rerecord_video_png_cleanup_patch,
+    apply_startup_stale_png_cleanup_patch,
 )
 
 
@@ -46,5 +47,6 @@ if __name__ == "__main__":
     # apply_camera_daemon_patch() 제외 — x86 워크트리는 camera_daemon 미가동.
     apply_frame_upload_patch()
     apply_rerecord_video_png_cleanup_patch()
+    apply_startup_stale_png_cleanup_patch()
     apply_pil_load_truncated_images_patch()
     lerobot_record.main()
