@@ -56,7 +56,20 @@ export default function DashboardPage() {
   const setFocusSessionRunning = usePerceptionStore((s) => s.setFocusSessionRunning);
   const bboxIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [simRunning, setSimRunning] = useState(false);
+  const [devPanelVisible, setDevPanelVisible] = useState(true);
   usePosturePolling();
+
+  // F1 키로 DEV 패널 토글
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'F1') {
+        e.preventDefault();
+        setDevPanelVisible((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     if (!simRunning) return;
@@ -111,7 +124,7 @@ export default function DashboardPage() {
 
           <Canvas
             orthographic
-            camera={{ position: [0, 1, 0.9], zoom: 700 }}
+            camera={{ position: [0.7, 0.8, 0.8], zoom: 500 }}
             dpr={[1, 1.5]}
             gl={{ antialias: true, powerPreference: 'high-performance' }}
             performance={{ min: 0.5 }}
@@ -147,7 +160,8 @@ export default function DashboardPage() {
         )}
       </section>
 
-      {/* [DEV] 플로팅 테스트 패널 — Jetson 연결 후 제거 */}
+      {/* [DEV] 플로팅 테스트 패널 — F1 토글, Jetson 연결 후 제거 */}
+      {devPanelVisible && (
       <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex flex-wrap justify-center items-center gap-x-2 gap-y-1.5 px-3 py-2 max-w-[calc(100vw-2rem)] bg-zinc-900/90 border border-zinc-700/60 rounded-2xl shadow-2xl backdrop-blur-sm pointer-events-auto">
         <span className="text-[10px] text-zinc-600 font-mono uppercase tracking-widest select-none pr-1">DEV</span>
         <button onClick={() => setSimRunning(!simRunning)} className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full font-semibold transition-colors ${simRunning ? 'bg-red-500 hover:bg-red-600 text-white animate-pulse' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}`}>
@@ -179,6 +193,7 @@ export default function DashboardPage() {
           <button key={m} onClick={() => useRobotStore.setState({ mode: m })} className={`text-xs px-2.5 py-1 rounded-full transition-colors ${mode === m ? 'bg-zinc-500 text-white' : 'bg-zinc-700 hover:bg-zinc-600 text-zinc-300'}`}>{m}</button>
         ))}
       </div>
+      )}
 
       {/* ── Right: 모드별 패널 ── */}
       <section

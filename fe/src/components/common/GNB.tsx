@@ -34,7 +34,7 @@ const MODE_OPTIONS: { value: RobotMode; label: string }[] = [
   { value: 'focus', label: '집중' },
   { value: 'movie', label: '영화' },
   { value: 'game', label: '게임' },
-  { value: 'outing', label: '퇴근' },
+  { value: 'outing', label: '외출' },
 ];
 
 export function GNB() {
@@ -106,17 +106,20 @@ export function GNB() {
         <div className="flex items-center gap-3">
           <ConnectionStatus />
           {/* 모드 드롭다운 */}
-          <select
-            value={currentMode}
-            onChange={handleModeChange}
-            className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs outline-none text-zinc-300 cursor-pointer"
-          >
-            {MODE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                모드: {opt.label}
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs text-zinc-500 select-none">모드</span>
+            <select
+              value={currentMode}
+              onChange={handleModeChange}
+              className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs outline-none text-zinc-300 cursor-pointer"
+            >
+              {MODE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
           <select className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs outline-none text-zinc-300 cursor-pointer">
             <option>LLM: 7B (Local)</option>
             <option>LLM: 14B (GalaxyBook)</option>
