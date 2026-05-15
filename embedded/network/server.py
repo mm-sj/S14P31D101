@@ -44,7 +44,22 @@ MODE_STEPS: dict[str, list[tuple[str, str]]] = {
         # ("버즈 트레이에 놓기", "buds_left") ,   # → config/lerobot/eval_buds_left.env
         # ("차키 트레이에 놓기", "keys_left"),   # → config/lerobot/eval_keys_left.env
     ],
+      "outing": [
+          ("버즈 트레이에 놓기", "buds_remove_o1_masked_act_b16_ep10_cs50_as40_lr75e6"),
+          ("카드키 트레이에 놓기", "card_remove_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
+      ],
 
+      # ── 영화 모드 ──
+      "movie": [
+          ("흰 마우스 치우기", "wm_remove_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
+          ("코딩키보드 밀기", "kboard_create_bimanual_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
+      ],
+
+      # ── 게임 모드 ──
+      "game": [
+          ("split 키보드 가져다 놓기", "kboard_creat_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
+          ("검은 마우스 가져오기", "bm_remove_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
+      ],
     # ── 집중 모드 ───────────────────────────────────────────────
     # ACT 모델 변경: 학습 완료 후 아래 profile 이름을 채우세요. 지금은 steps 없음 = 로봇 정지 상태.
     # "focus": [

@@ -476,7 +476,7 @@ class PolicyRuntime:
         self._raw_get_observation = None
 
         # Phase 4: bridge 생성 (ARM_SIDE 따라 PassthroughBridge or SingleArmBridge)
-        from .bridge import make_bridge
+        from bridge import make_bridge
         self.bridge = make_bridge(self.env["ARM_SIDE"])
 
         logger.info("Policy runtime warm: profile=%s policy=%s arm_side=%s",
@@ -654,7 +654,7 @@ class PolicyRuntime:
             return {"status": "estop"}
 
         from lerobot.datasets.video_utils import VideoEncodingManager
-        from .inference_loop import run_inference
+        from inference_loop import run_inference
 
         self._arm_estop_guard()
         repo_id = _make_dataset_repo_id(self.env, task_id)
@@ -758,7 +758,7 @@ class DaemonState:
         """
         from lerobot.datasets.lerobot_dataset import LeRobotDataset
         from lerobot.scripts import lerobot_record
-        from .bridge import make_bridge
+        from bridge import make_bridge
 
         if self.runtime is None:
             raise RuntimeError("runtime not initialized — boot first")
@@ -1122,7 +1122,7 @@ async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None
     """
     import websockets
     from datetime import datetime, timezone
-    from .telemetry_adapter import read_joint_positions
+    from telemetry_adapter import read_joint_positions
 
     ws_uri = "ws://127.0.0.1:9000/ws"
 
