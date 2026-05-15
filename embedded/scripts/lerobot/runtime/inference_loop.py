@@ -115,9 +115,12 @@ def run_inference(
 
         # 11. dataset frame — bridge 이후 단팔 schema 기준 (dataset.features 와 정합)
         if dataset is not None:
-            action_frame = build_dataset_frame(dataset.features, action_values, prefix=ACTION)
-            frame = {**observation_frame, **action_frame, "task": single_task}
-            dataset.add_frame(frame)
+            try:
+                action_frame = build_dataset_frame(dataset.features, action_values, prefix=ACTION)
+                frame = {**observation_frame, **action_frame, "task": single_task}
+                dataset.add_frame(frame)
+            except (IndexError, KeyError, TypeError) as exc:
+                logger.warning("dataset.add_frame skip (shape mismatch): %s", exc)
 
         # 12. timing 유지 (30Hz)
         dt_s = time.perf_counter() - start_loop_t
