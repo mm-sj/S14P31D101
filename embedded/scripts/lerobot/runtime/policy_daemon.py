@@ -1011,9 +1011,23 @@ async def _handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWri
                 or os.environ.get("POLICY_DAEMON_PROFILE", "desk_clear_left")
             )
             task_id = str(request.get("task_id") or "daemon")
-            runtime = await state.get_runtime(profile)
-            async with state._run_lock:
-                response = await asyncio.to_thread(runtime.run, task_id)
+
+            # S14P31D101-363: boot 전엔 cold start, 이후엔 캐시 hot-swap.
+            # 과거 매번 get_runtime → robot disconnect+재빌드라 PRELOAD 캐시 우회 +
+            # USB/카메라 busy 로 모드 전환 즉시 실패. swap_policy 가 hit/miss 모두 robot 보존.
+            if state.runtime is None:
+                await state.get_runtime(profile)
+                response = None
+            else:
+                swap_result = await state.swap_policy(profile)
+                if swap_result.get("status") != "loaded":
+                    response = {"status": "error", "msg": f"swap failed: {swap_result}"}
+                else:
+                    response = None
+
+            if response is None:
+                async with state._run_lock:
+                    response = await asyncio.to_thread(state.runtime.run, task_id)
 
         elif action == "load_policy":
             # v4.2 hot-swap: robot 그대로, policy + bridge + processor 만 교체
