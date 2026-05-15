@@ -70,7 +70,17 @@ def run_inference(
             return {"status": "estop"}
 
         # 1. observation 수집 (bi_so_follower → left_/right_ prefix 키)
-        obs = robot.get_observation()
+        # retry: lerobot 의 sync_read 1회 실패 (SerialException / ConnectionError) 시
+        # 모터 통신 glitch 흡수. 5회 모두 실패 시에만 raise.
+        for _retry in range(5):
+            try:
+                obs = robot.get_observation()
+                break
+            except Exception as exc:
+                if _retry == 4:
+                    raise
+                logger.warning("get_observation retry %d/5: %s", _retry + 1, exc)
+                time.sleep(0.05)
 
         # 2. observation processor (이미지 색공간 변환 등, default Identity)
         obs_processed = robot_observation_processor(obs)
