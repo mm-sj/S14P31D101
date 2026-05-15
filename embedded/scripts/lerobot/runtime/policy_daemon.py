@@ -659,7 +659,18 @@ class PolicyRuntime:
         from inference_loop import run_inference
 
         self._arm_estop_guard()
+        # 정책 시작 전 follower arm 을 rest pose 로 이동 (S14P31D101-363 fix).
+        # idle → movie 등 모드 전환 시 팔이 임의 자세에 있으면 첫 프레임에서
+        # 극단적 position 명령 → MAX_RELATIVE_TARGET 으로 clamp 되더라도
+        # 물리적 한계 방향으로 누적 이동 → Dynamixel fault 유발.
+        # rest pose 에서 시작하면 정책이 학습 시작 자세와 유사한 상태에서 동작.
+        # 실패해도 run 은 계속 진행 (rest pose JSON 미설정 케이스 포함).
+        try:
+            self._goto_follower_rest(duration_s=2.0)
+        except Exception:  # noqa: BLE001
+            logger.warning("Pre-run rest pose 이동 실패 — 그대로 inference 시작")
         repo_id = _make_dataset_repo_id(self.env, task_id)
+
         dataset = self._dataset_for_request(repo_id)
         try:
             with VideoEncodingManager(dataset):
@@ -1111,12 +1122,22 @@ async def _idle_stream_loop(state: DaemonState, upload_q, interval: float = 0.2)
         await asyncio.sleep(interval)
 
 
+# SO-ARM101 그리퍼 모터 범위 (pincopen_lookup_table.json calibration 기준)
+# FE RobotTwin 은 gripper 를 0~1 비율로 기대 → motorAngleDeg = gripper * 130 → LUT 조회.
+# sync_read("Present_Position") 는 use_degrees=true 로 degree(0~130) 반환.
+# 정규화 없이 raw degree 그대로 보내면: 예) gripper=65 → 65*130=8450 → clamp→130 → 완전 열림.
+_GRIPPER_MAX_DEG: float = 130.0
+
+
 def _build_joint_entry(positions: dict[str, float], prefix: str) -> dict:
     """양팔 통합 positions dict → FE 의 한쪽 팔 entry 형식 변환.
 
     positions 키는 {prefix}{motor_name} 형식 (예: 'left_shoulder_pan').
     motor 값이 없으면 0.0 fallback (해당 팔 카메라/모터 비활성 케이스).
+    gripper 는 degree → 0~1 비율로 정규화 (FE LUT 조회 포맷).
     """
+    raw_gripper = positions.get(f"{prefix}gripper", 0.0)
+    gripper_ratio = max(0.0, min(1.0, raw_gripper / _GRIPPER_MAX_DEG))
     return {
         "angles": [
             positions.get(f"{prefix}shoulder_pan", 0.0),
@@ -1126,7 +1147,7 @@ def _build_joint_entry(positions: dict[str, float], prefix: str) -> dict:
             positions.get(f"{prefix}wrist_roll", 0.0),
             0.0,
         ],
-        "gripper": positions.get(f"{prefix}gripper", 0.0),
+        "gripper": gripper_ratio,
     }
 
 
