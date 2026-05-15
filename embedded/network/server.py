@@ -36,45 +36,22 @@ POLICY_DAEMON_SOCKET = Path(os.environ.get("POLICY_DAEMON_SOCKET", "/tmp/policy_
 #
 MODE_STEPS: dict[str, list[tuple[str, str]]] = {
     # ── 외출 모드 ───────────────────────────────────────────────
-    # ACT 모델 변경: 아래 profile 이름을 새 eval_*.env 파일명으로 바꾸세요.
     "outing": [
-        ("버즈, 차키, 카드키 트레이에 모두 놓기", "desk_clear_left"),   # → config/lerobot/eval_desk_clear_left.env
-        
-        # keys 정책 새 direct 학습 완료 시 주석 해제
-        # ("버즈 트레이에 놓기", "buds_left") ,   # → config/lerobot/eval_buds_left.env
-        # ("차키 트레이에 놓기", "keys_left"),   # → config/lerobot/eval_keys_left.env
+        ("버즈 트레이에 놓기", "buds_remove_o1_masked_act_b16_ep10_cs50_as40_lr75e6"),
+        ("카드키 트레이에 놓기", "card_remove_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
     ],
-      "outing": [
-          ("버즈 트레이에 놓기", "buds_remove_o1_masked_act_b16_ep10_cs50_as40_lr75e6"),
-          ("카드키 트레이에 놓기", "card_remove_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
-      ],
-
-      # ── 영화 모드 ──
-      "movie": [
-          ("흰 마우스 치우기", "wm_remove_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
-          ("코딩키보드 밀기", "kboard_create_bimanual_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
-      ],
-
-      # ── 게임 모드 ──
-      "game": [
-          ("split 키보드 가져다 놓기", "kboard_creat_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
-          ("검은 마우스 가져오기", "bm_remove_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
-      ],
-    # ── 집중 모드 ───────────────────────────────────────────────
-    # ACT 모델 변경: 학습 완료 후 아래 profile 이름을 채우세요. 지금은 steps 없음 = 로봇 정지 상태.
-    # "focus": [
-    #     ("단계 이름", "eval profile"),
-    # ],
-
     # ── 영화 모드 ───────────────────────────────────────────────
-    # "movie": [
-    #     ("단계 이름", "eval profile"),
-    # ],
-
+    "movie": [
+        ("흰 마우스 치우기", "wm_remove_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
+        ("코딩키보드 밀기", "kboard_create_bimanual_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
+    ],
     # ── 게임 모드 ───────────────────────────────────────────────
-    # "game": [
-    #     ("단계 이름", "eval profile"),
-    # ],
+    "game": [
+        ("split 키보드 가져다 놓기", "kboard_creat_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
+        ("검은 마우스 가져오기", "bm_remove_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
+    ],
+    # ── 집중 모드 ───────────────────────────────────────────────
+    # ML 모델 안 씀 — 항목 미정의 = MODE_STEPS.get("focus", []) → [] → 즉시 complete
 }
 # ⬆️  ACT 모델을 바꾸거나 새 모드를 추가할 때는 여기만 수정하세요 ⬆️
 # =============================================================
