@@ -18,12 +18,25 @@ def read_joint_positions(robot) -> dict[str, float]:
     """
     # BiSOFollower: 양팔 분리 read
     if hasattr(robot, "left_arm") and hasattr(robot, "right_arm"):
-        left_present  = robot.left_arm.bus.sync_read("Present_Position")
-        right_present = robot.right_arm.bus.sync_read("Present_Position")
-        return {
-            **{f"left_{k}":  float(v) for k, v in left_present.items()},
-            **{f"right_{k}": float(v) for k, v in right_present.items()},
-        }
+        res = {}
+        # Left arm
+        try:
+            left_present = robot.left_arm.bus.sync_read("Present_Position")
+            res.update({f"left_{k}": float(v) for k, v in left_present.items()})
+        except Exception as e:
+            import logging
+            logging.getLogger("telemetry").debug(f"Left arm telemetry read failed: {e}")
+            
+        # Right arm
+        try:
+            right_present = robot.right_arm.bus.sync_read("Present_Position")
+            res.update({f"right_{k}": float(v) for k, v in right_present.items()})
+        except Exception as e:
+            import logging
+            logging.getLogger("telemetry").debug(f"Right arm telemetry read failed: {e}")
+            
+        return res
+
     # SOFollower fallback
     present = robot.bus.sync_read("Present_Position")
     return {k: float(v) for k, v in present.items()}

@@ -1185,6 +1185,11 @@ async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None
                         # v4.2 Q5 fix: telemetry_adapter 사용 (lerobot 내부 API 격리)
                         positions = await asyncio.to_thread(read_joint_positions, runtime.robot)
 
+                        if not positions:
+                            # 양팔 모두 읽기 실패 시 skip
+                            await asyncio.sleep(interval)
+                            continue
+
                         # bi_so_follower 결과는 left_*/right_* prefix 키.
                         # SOFollower fallback 은 unprefixed → SELECTED_SIDE 로 라우팅.
                         if any(k.startswith(("left_", "right_")) for k in positions):
@@ -1193,7 +1198,7 @@ async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None
                                 "right": _build_joint_entry(positions, prefix="right_"),
                             }
                         else:
-                            # 단팔 fallback (사실상 daemon 운영 시 도달 안 함)
+                            # 단팔 fallback
                             arm_side = runtime.env.get("SELECTED_SIDE", "left")
                             joint_data = {
                                 "left":  {"angles": [0.0] * 6, "gripper": 0.0},
@@ -1208,8 +1213,9 @@ async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None
                         }
 
                         await ws.send(json.dumps(payload, ensure_ascii=False))
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        logger.warning(f"Telemetry loop iteration failed: {e}")
+
 
                     # watchdog(10초 타임아웃) 회피용 heartbeat 5초마다 전송
                     now = asyncio.get_event_loop().time()
