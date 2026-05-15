@@ -280,10 +280,18 @@ async def _execute_policy(task_id: str, action: str, target: str, arm: Optional[
             "task_id": task_id,
             "status": status,
             "action": action,
+            "target": target,
             "policy_name": result["policy_name"],
             "message": result["message"],
         },
     }, ensure_ascii=False))
+
+    # 액션 수행 후 idle 모드로 복귀 (카메라 시점 원복 및 다음 모드 전환 준비)
+    await manager.broadcast(json.dumps({
+        "type": "mode_change",
+        "data": {"mode": "idle"}
+    }, ensure_ascii=False))
+
 
 @app.get("/health")
 def health_check():
