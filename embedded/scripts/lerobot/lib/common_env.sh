@@ -24,6 +24,106 @@ normalize_side_strict() {
   esac
 }
 
+# ARM_SIDE 또는 사용자 입력을 정규화. both/bimanual 도 받음.
+# 사용처: 카메라 키 분기, record/eval cameras_json 빌더.
+normalize_camera_arm_side() {
+  local raw="${1:-}"
+  case "$raw" in
+    left|LEFT|l|L) printf 'left' ;;
+    right|RIGHT|r|R) printf 'right' ;;
+    both|BOTH|bimanual|BIMANUAL|all|ALL) printf 'both' ;;
+    *) return 1 ;;
+  esac
+}
+
+# ARM_SIDE → CAMERA_MODE 자동 파생.
+# left  -> front_wrist_left
+# right -> front_wrist_right
+# both  -> front_wrist_left_wrist_right
+camera_mode_for_arm_side() {
+  case "$(normalize_camera_arm_side "${1:-}")" in
+    left) printf 'front_wrist_left' ;;
+    right) printf 'front_wrist_right' ;;
+    both) printf 'front_wrist_left_wrist_right' ;;
+  esac
+}
+
+# ARM_SIDE + CAMERA_MODE 보고 활성화할 wrist 카메라 side 목록을 stdout 으로
+# 줄단위 출력. CAMERA_MODE=auto 면 ARM_SIDE 에서 파생.
+# 사용처: record/eval cameras_json 빌더가 어느 wrist 카메라 키를 만들지 결정.
+resolve_wrist_camera_sides() {
+  local arm_side="${1:-${ARM_SIDE:-}}"
+  local camera_mode="${2:-${CAMERA_MODE:-auto}}"
+  local side mode
+  side="$(normalize_camera_arm_side "$arm_side" 2>/dev/null || true)"
+  mode="${camera_mode,,}"
+  mode="${mode//-/_}"
+
+  case "$mode" in
+    front_wrist_left_wrist_right|front_wrist_right_wrist_left|front_wrist_both|both|bimanual)
+      printf 'left\nright\n'
+      return 0
+      ;;
+    front_wrist_left)
+      [[ "$side" == "right" ]] && printf 'right\n' || printf 'left\n'
+      return 0
+      ;;
+    front_wrist_right)
+      [[ "$side" == "left" ]] && printf 'left\n' || printf 'right\n'
+      return 0
+      ;;
+  esac
+
+  # mode=auto 또는 비어있으면 ARM_SIDE 단독 결정
+  case "$side" in
+    left|right) printf '%s\n' "$side" ;;
+    both) printf 'left\nright\n' ;;
+    *) printf 'left\n' ;;
+  esac
+}
+
+# eval 용 wrist 카메라 한 개 (left 또는 right) 의 JSON fragment (콤마 앞쪽 포함)
+# 출력. EVAL_WRIST_{LEFT|RIGHT}_DEVICE 가 비었거나 placeholder 면 fail.
+append_eval_wrist_camera_json() {
+  local side key device width height fps warmup_s fourcc backend
+  side="$(normalize_side_strict "$1")"
+  case "$side" in
+    left)
+      key=wrist_left
+      device="${EVAL_WRIST_LEFT_DEVICE:-}"
+      width="${EVAL_WRIST_LEFT_WIDTH:-640}"
+      height="${EVAL_WRIST_LEFT_HEIGHT:-480}"
+      fps="${EVAL_WRIST_LEFT_FPS:-30}"
+      warmup_s="${EVAL_WRIST_LEFT_WARMUP_S:-1}"
+      fourcc="${EVAL_WRIST_LEFT_FOURCC:-MJPG}"
+      backend="${EVAL_WRIST_LEFT_BACKEND:-200}"
+      ;;
+    right)
+      key=wrist_right
+      device="${EVAL_WRIST_RIGHT_DEVICE:-}"
+      width="${EVAL_WRIST_RIGHT_WIDTH:-640}"
+      height="${EVAL_WRIST_RIGHT_HEIGHT:-480}"
+      fps="${EVAL_WRIST_RIGHT_FPS:-30}"
+      warmup_s="${EVAL_WRIST_RIGHT_WARMUP_S:-1}"
+      fourcc="${EVAL_WRIST_RIGHT_FOURCC:-MJPG}"
+      backend="${EVAL_WRIST_RIGHT_BACKEND:-200}"
+      ;;
+  esac
+
+  if [[ -z "$device" ]]; then
+    echo "[error] ${key} camera device 가 필요합니다 (EVAL_WRIST_${side^^}_DEVICE)." >&2
+    return 2
+  fi
+  if [[ "$device" == *"REPLACE_WITH"* ]]; then
+    echo "[error] robot.env 의 ${key} camera device placeholder 를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
+    echo "        EVAL_WRIST_${side^^}_DEVICE=${device}" >&2
+    return 2
+  fi
+
+  printf ', %s: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}' \
+    "$key" "$device" "$width" "$height" "$fps" "$warmup_s" "$fourcc" "$backend"
+}
+
 arm_sides() {
   local raw side
   [[ -n "${ARM_SIDES:-}" ]] || return 1
@@ -174,9 +274,9 @@ PY
 }
 
 # robot.env 의 EVAL_FRONT_*/EVAL_WRIST_*_DEVICE 변수로 lerobot direct camera dict
-# 한 줄을 빌드해 stdout 으로 출력. AUX_CAMERA_ARM_ENABLE=false + CAMERA_MODE=front_wrist_left
-# 일 때만 wrist_right 를 제외 (학습 시 카메라 구성과 일치).
-# 32_run_policy.sh 의 build_direct_robot_cameras 와 동일 로직 — 향후 통합 대상.
+# 한 줄을 빌드해 stdout 으로 출력. ARM_SIDE / CAMERA_MODE 에 따라 활성화할 wrist 카메라
+# side 를 resolve_wrist_camera_sides 가 결정. 32_run_policy.sh 의 build_direct_robot_cameras
+# 와 동일 로직 — 향후 통합 대상.
 build_robot_cameras_direct() {
   local front_serial rc
   front_serial="$(resolve_realsense_serial "${EVAL_FRONT_SERIAL:-auto}")"
@@ -185,40 +285,18 @@ build_robot_cameras_direct() {
     return "${rc:-2}"
   fi
 
-  : "${EVAL_WRIST_LEFT_DEVICE:?EVAL_WRIST_LEFT_DEVICE is required for direct camera backend}"
-
-  local wrist_right_active=true
-  if [[ "${AUX_CAMERA_ARM_ENABLE:-true}" == "false" && "${CAMERA_MODE:-}" == "front_wrist_left" ]]; then
-    wrist_right_active=false
-  fi
-
-  if [[ "$wrist_right_active" == "true" ]]; then
-    : "${EVAL_WRIST_RIGHT_DEVICE:?EVAL_WRIST_RIGHT_DEVICE is required for direct camera backend}"
-  fi
-
-  if [[ "$EVAL_WRIST_LEFT_DEVICE" == *"REPLACE_WITH"* ]]; then
-    echo "[error] robot.env 의 wrist_left camera device placeholder 를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
-    echo "        EVAL_WRIST_LEFT_DEVICE=${EVAL_WRIST_LEFT_DEVICE}" >&2
-    return 2
-  fi
-  if [[ "$wrist_right_active" == "true" && "$EVAL_WRIST_RIGHT_DEVICE" == *"REPLACE_WITH"* ]]; then
-    echo "[error] robot.env 의 wrist_right camera device placeholder 를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
-    echo "        EVAL_WRIST_RIGHT_DEVICE=${EVAL_WRIST_RIGHT_DEVICE}" >&2
-    return 2
-  fi
-
   local cameras_json
-  printf -v cameras_json '{ front: {type: intelrealsense, serial_number_or_name: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, use_depth: %s}, wrist_left: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}' \
+  printf -v cameras_json '{ front: {type: intelrealsense, serial_number_or_name: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, use_depth: %s}' \
     "$front_serial" \
-    "${EVAL_FRONT_WIDTH:-640}" "${EVAL_FRONT_HEIGHT:-480}" "${EVAL_FRONT_FPS:-15}" "${EVAL_FRONT_WARMUP_S:-3}" "${EVAL_FRONT_USE_DEPTH:-false}" \
-    "$EVAL_WRIST_LEFT_DEVICE" "${EVAL_WRIST_LEFT_WIDTH:-640}" "${EVAL_WRIST_LEFT_HEIGHT:-480}" "${EVAL_WRIST_LEFT_FPS:-30}" "${EVAL_WRIST_LEFT_WARMUP_S:-1}" "${EVAL_WRIST_LEFT_FOURCC:-MJPG}" "${EVAL_WRIST_LEFT_BACKEND:-200}"
+    "${EVAL_FRONT_WIDTH:-640}" "${EVAL_FRONT_HEIGHT:-480}" "${EVAL_FRONT_FPS:-15}" "${EVAL_FRONT_WARMUP_S:-3}" "${EVAL_FRONT_USE_DEPTH:-false}"
 
-  if [[ "$wrist_right_active" == "true" ]]; then
-    local wrist_right_part
-    printf -v wrist_right_part ', wrist_right: {type: opencv, index_or_path: "%s", width: %s, height: %s, fps: %s, warmup_s: %s, fourcc: "%s", backend: %s}' \
-      "$EVAL_WRIST_RIGHT_DEVICE" "${EVAL_WRIST_RIGHT_WIDTH:-640}" "${EVAL_WRIST_RIGHT_HEIGHT:-480}" "${EVAL_WRIST_RIGHT_FPS:-30}" "${EVAL_WRIST_RIGHT_WARMUP_S:-1}" "${EVAL_WRIST_RIGHT_FOURCC:-MJPG}" "${EVAL_WRIST_RIGHT_BACKEND:-200}"
-    cameras_json+="$wrist_right_part"
-  fi
+  local -a wrist_sides=()
+  local side wrist_part
+  mapfile -t wrist_sides < <(resolve_wrist_camera_sides "${ARM_SIDE:-}" "${CAMERA_MODE:-auto}")
+  for side in "${wrist_sides[@]}"; do
+    wrist_part="$(append_eval_wrist_camera_json "$side")" || return $?
+    cameras_json+="$wrist_part"
+  done
 
   cameras_json+=" }"
   printf '%s' "$cameras_json"

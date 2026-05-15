@@ -39,6 +39,10 @@ fi
 source "$RECORD_ENV"
 set +a
 
+# common_env.sh: camera_mode_for_arm_side, resolve_wrist_camera_sides 등 helper
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/lib/common_env.sh"
+
 [[ -n "$DATASET_REPO_ID_OVERRIDE" ]] && DATASET_REPO_ID="$DATASET_REPO_ID_OVERRIDE"
 [[ -n "$SINGLE_TASK_OVERRIDE" ]] && SINGLE_TASK="$SINGLE_TASK_OVERRIDE"
 [[ -n "$ARM_SIDE_OVERRIDE" ]] && ARM_SIDE="$ARM_SIDE_OVERRIDE"
@@ -142,6 +146,7 @@ local keys=(
     DATASET_REPO_ID
     SINGLE_TASK
     ARM_SIDE
+    CAMERA_MODE
     SESSION_ZONE
     OBJECT_START_PATTERN
     NUM_EPISODES
@@ -266,6 +271,13 @@ case "$ARM_SIDE" in
     ;;
 esac
 
+# CAMERA_MODE 자동 파생: ARM_SIDE=right → front_wrist_right (dataset 키도 wrist_right)
+# 사용자 record.env override 있으면 그 값을 존중 (auto 가 아닌 경우).
+if [[ -z "${CAMERA_MODE:-}" || "${CAMERA_MODE,,}" == "auto" ]]; then
+  CAMERA_MODE="$(camera_mode_for_arm_side "$ARM_SIDE")"
+  echo "[session] CAMERA_MODE auto-derived: $CAMERA_MODE (ARM_SIDE=$ARM_SIDE)"
+fi
+
 if [[ "$ARM_SIDE" == "left" ]]; then
   SESSION_ZONE="$(prompt_choice "zone" "${SESSION_ZONE:-left_safe_zone}" left_safe_zone left_extended_zone left_box_zone custom)"
 else
@@ -360,6 +372,7 @@ export AUX_CAMERA_SETUP_WAIT_S
 export AUX_CAMERA_PARK_DURATION_S
 export RECORD_CAMERA_BACKEND
 export DISPLAY_DATA
+export CAMERA_MODE
 export RECORD_FRONT_SERIAL
 export RECORD_FRONT_WIDTH
 export RECORD_FRONT_HEIGHT

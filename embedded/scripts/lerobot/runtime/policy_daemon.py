@@ -1240,15 +1240,20 @@ async def async_main() -> int:
     except Exception:
         pass
 
-    be_url = os.environ.get("IDLE_STREAM_BE_URL", "")
-    if not be_url:
-        host = os.environ.get("BACKEND_HOST", "127.0.0.1")
-        be_url = f"http://{host}:8000"
-    from vision.be_uploader import start_upload_worker
-    upload_q = start_upload_worker(be_url)
-    stream_task = asyncio.create_task(_idle_stream_loop(state, upload_q))
+    # FE 송출 담당은 외부 sender (top_yolo_runner / wrist_to_server / vision_to_server) 전담 — 기본 off.
+    # 외부 sender 와 동일 camera_id 로 동시 업로드 시 ColorMode 차이로 R/B 깜빡임 발생 (S14P31D101-362).
+    # 외부 sender 가 없는 환경에서만 POLICY_DAEMON_IDLE_STREAM=1 로 명시 활성.
+    stream_task = None
+    if _env_flag("POLICY_DAEMON_IDLE_STREAM", False):
+        be_url = os.environ.get("IDLE_STREAM_BE_URL", "")
+        if not be_url:
+            host = os.environ.get("BACKEND_HOST", "127.0.0.1")
+            be_url = f"http://{host}:8000"
+        from vision.be_uploader import start_upload_worker
+        upload_q = start_upload_worker(be_url)
+        stream_task = asyncio.create_task(_idle_stream_loop(state, upload_q))
+        logger.info("Idle streaming → %s", be_url)
     joint_stream_task = asyncio.create_task(_joint_stream_loop(state))
-    logger.info("Idle streaming → %s", be_url)
 
     if SOCKET_PATH.exists():
         SOCKET_PATH.unlink()
@@ -1258,12 +1263,14 @@ async def async_main() -> int:
         async with server:
             await server.serve_forever()
     finally:
-        stream_task.cancel()
+        if stream_task is not None:
+            stream_task.cancel()
         joint_stream_task.cancel()
-        try:
-            await stream_task
-        except asyncio.CancelledError:
-            pass
+        if stream_task is not None:
+            try:
+                await stream_task
+            except asyncio.CancelledError:
+                pass
         try:
             await joint_stream_task
         except asyncio.CancelledError:

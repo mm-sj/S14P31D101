@@ -79,7 +79,6 @@ export function useJabisWebSocket() {
   const setWsConnected = useSystemStore((s) => s.setWebsocketConnected);
   const setHeartbeat = useSystemStore((s) => s.setHeartbeat);
 
-  const setJointState = useRobotStore((s) => s.setJointState);
   const setMode = useRobotStore((s) => s.setMode);
   const setEStopped = useRobotStore((s) => s.setEStopped);
 
@@ -108,12 +107,12 @@ export function useJabisWebSocket() {
         // 2. 메시지 type에 따라 해당 스토어에 저장
         switch (msg.type) {
           // 관절 각도 업데이트 (20Hz)
-          // 백엔드 포맷: { type: 'joint_state', data: { left, right } }
+          // 백엔드 포맷: { type: 'joint_state', data: { left?, right? } }
+          // 1호기/2호기가 따로 발행할 수 있어 한쪽만 와도 안전하게 부분 업데이트.
           case 'joint_state': {
-            const d = msg.data as JointState;
-            if (d?.left && d?.right) {
-              setJointState(d);
-            }
+            const d = msg.data as Partial<JointState>;
+            if (d?.left)  useRobotStore.getState().setLeftArm(d.left);
+            if (d?.right) useRobotStore.getState().setRightArm(d.right);
             break;
           }
 
@@ -121,7 +120,14 @@ export function useJabisWebSocket() {
           // jetson_bridge 에서 embedded status → mode_change 변환 후 브로드캐스트
           case 'mode_change': {
             const d = msg.data as ModeChangeData | null;
-            if (d?.mode) setMode(d.mode);
+            if (d?.mode) {
+              const prevMode = useRobotStore.getState().mode;
+              setMode(d.mode);
+              // 모니터링 모드에서 벗어날 때 세션 정리 (ACT 자동 종료 / E-Stop 경로)
+              if (['focus', 'movie', 'game'].includes(prevMode)) {
+                usePerceptionStore.getState().setFocusSessionRunning(false);
+              }
+            }
             break;
           }
 
@@ -243,7 +249,6 @@ export function useJabisWebSocket() {
       }
     },
     [
-      setJointState,
       setMode,
       setEStopped,
       setDetections,
