@@ -4,7 +4,7 @@ import { useSystemStore } from '@/stores/useSystemStore';
 import { useActionStore } from '@/stores/useActionStore';
 import type { ArmJointState } from '@/types/robot';
 import { Canvas } from '@react-three/fiber';
-import { OrbitControls, Environment, Grid } from '@react-three/drei';
+import { OrbitControls, Environment, Grid, GizmoHelper, GizmoViewcube } from '@react-three/drei';
 import { RobotTelemetry } from '@/components/dashboard/RobotTelemetry';
 import { SystemLog } from '@/components/dashboard/SystemLog';
 import { RobotTwin } from '@/components/dashboard/RobotTwin';
@@ -145,6 +145,17 @@ export default function DashboardPage() {
             <DetectionBoxes />
 
             <OrbitControls makeDefault target={[0, 0, 0.12]} minPolarAngle={0} maxPolarAngle={Math.PI / 2 + 0.1} />
+
+            {/* 우상단 Viewport Navigation Gizmo — 큐브 면/모서리 클릭으로 시점 스냅 */}
+            <GizmoHelper alignment="top-right" margin={[60, 60]}>
+              <GizmoViewcube
+                color="#3f3f46"
+                opacity={0.9}
+                strokeColor="#a1a1aa"
+                textColor="#fafafa"
+                hoverColor="#7c6cff"
+              />
+            </GizmoHelper>
           </Canvas>
         </div>
 
