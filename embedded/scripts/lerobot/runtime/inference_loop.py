@@ -121,7 +121,17 @@ def run_inference(
         action_for_robot = bridge.process_action(robot_action_to_send, last_robot_state)
 
         # 10. robot.send_action — bi_so_follower 가 left_/right_ prefix 검사 후 자식 arm 으로 forward
-        sent = robot.send_action(action_for_robot)
+        # retry: send_action 내부 sync_read("Present_Position") 의 일시적 glitch 흡수.
+        # (gripper_safety.py:134 → so_follower.py:216 → sync_read → ConnectionError 경로)
+        for _retry in range(5):
+            try:
+                sent = robot.send_action(action_for_robot)
+                break
+            except Exception as exc:
+                if _retry == 4:
+                    raise
+                logger.warning("send_action retry %d/5: %s", _retry + 1, exc)
+                time.sleep(0.05)
 
         # 11. dataset frame — bridge 이후 단팔 schema 기준 (dataset.features 와 정합)
         if dataset is not None:

@@ -126,8 +126,8 @@ export default function DashboardPage() {
 
             <DeskEnv position={[0, 0, 0]} />
 
-            <RobotTwin side="left"  position={[-0.55, 0, 0.12]} rotation={[0, 0, 0]} />
-            <RobotTwin side="right" position={[ 0.55, 0, 0.12]} rotation={[0, 0, 0]} scale={[-1, 1, 1]} />
+            <RobotTwin side="left" position={[-0.55, 0, 0.12]} rotation={[0, 0, 0]} />
+            <RobotTwin side="right" position={[0.55, 0, 0.12]} rotation={[0, Math.PI, 0]} />
 
             <DetectionBoxes />
 
@@ -226,8 +226,8 @@ export default function DashboardPage() {
               </div>
             </div>
             <div className="sc-panel flex-[7] min-h-0 grid grid-cols-2 grid-rows-2 gap-3" style={{ animationDelay: '65ms' }}>
-              <CameraStream src="/api/vision/stream/top" label="Top View" />
-              <CameraStream src="/api/vision/stream/front" label="Front (D456)" />
+              <CameraStream src="/api/vision/stream/top" label="Top View (D456)" />
+              <CameraStream src="/api/vision/stream/front" label="Front (D405)" />
               <CameraStream src="/api/vision/stream/arm-left" label="Left Wrist" />
               <CameraStream src="/api/vision/stream/arm-right" label="Right Wrist" />
             </div>
