@@ -24,7 +24,7 @@ from typing import Callable
 
 import torch
 
-from .bridge import Bridge
+from bridge import Bridge
 
 logger = logging.getLogger("inference_loop")
 

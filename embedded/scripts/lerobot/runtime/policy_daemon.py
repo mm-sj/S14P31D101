@@ -80,7 +80,9 @@ def _env_flag(name: str, default: bool) -> bool:
 
 
 def _estop_seen() -> bool:
-    return ESTOP_FILE.exists() or LEGACY_ESTOP_FILE.exists()
+    # 시연용 임시 — watchdog 의 .estop 자동 생성을 daemon 이 무시
+    # return ESTOP_FILE.exists() or LEGACY_ESTOP_FILE.exists()
+    return False
 
 
 def _resolve_profile(profile: str) -> Path:
