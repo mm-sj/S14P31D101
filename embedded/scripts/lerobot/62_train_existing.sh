@@ -74,8 +74,8 @@ SPE=$(( (TOTAL + BATCH - 1) / BATCH ))
 TS=$(( SPE * EPOCHS ))
 echo "[step 3] TOTAL=$TOTAL BATCH=$BATCH EPOCHS=$EPOCHS STEPS_PER_EPOCH=$SPE TRAIN_STEPS=$TS"
 
-TEMPLATE="embedded/training/lerobot_gpu/configs/_template_${TEMPLATE_NAME}_train.env"
-ENV_FILE="embedded/training/lerobot_gpu/configs/${NAME}_train.env"
+TEMPLATE="training/lerobot_gpu/configs/_template_${TEMPLATE_NAME}_train.env"
+ENV_FILE="training/lerobot_gpu/configs/${NAME}_train.env"
 
 if [[ ! -f "$TEMPLATE" ]]; then
     echo "[error] template not found: $TEMPLATE" >&2
@@ -148,7 +148,7 @@ grep -E "^(DATASET_REPO_ID|CUDA_VISIBLE_DEVICES_VALUE|EXPECTED_CAMERA_KEYS|TRAIN
 
 # 이전 학습 outputs 정리 (61 동일).
 TRAIN_OUTPUT_REL=$(grep '^TRAIN_OUTPUT_DIR=' "$ENV_FILE" | cut -d= -f2-)
-OUTPUT_DIR="embedded/training/lerobot_gpu/$TRAIN_OUTPUT_REL"
+OUTPUT_DIR="training/lerobot_gpu/$TRAIN_OUTPUT_REL"
 if [[ -d "$OUTPUT_DIR" ]]; then
     if [[ -n "$(find "$OUTPUT_DIR" -name 'pretrained_model' -o -name 'training_state' 2>/dev/null | head -1)" ]]; then
         echo "[error] $OUTPUT_DIR 에 체크포인트가 있습니다. 자동 삭제 안 함." >&2
@@ -173,7 +173,7 @@ echo "[step 5] tmux 명령: 30_train.sh (학습) → 성공 시 41_upload_select
 ENV_FILE_ABS="$(readlink -f "$ENV_FILE")"
 
 tmux new-session -d -s "$SESSION_NAME" \
-    "cd embedded/training/lerobot_gpu && ./scripts/30_train.sh '$ENV_FILE_ABS' && ./scripts/41_upload_selected.sh '$ENV_FILE_ABS' $EP_LIST"
+    "cd training/lerobot_gpu && ./scripts/30_train.sh '$ENV_FILE_ABS' && ./scripts/41_upload_selected.sh '$ENV_FILE_ABS' $EP_LIST"
 
 echo ""
 echo "[done] tmux session '$SESSION_NAME' started on GPU $GPU"
