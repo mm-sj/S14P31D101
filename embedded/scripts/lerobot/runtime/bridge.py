@@ -29,6 +29,7 @@ class Bridge(Protocol):
 
     def process_observation(self, obs: dict) -> dict: ...
     def process_action(self, action: dict, last_robot_state: dict) -> dict: ...
+    def reset(self) -> None: ...
 
 
 class PassthroughBridge:
@@ -41,6 +42,9 @@ class PassthroughBridge:
     def process_action(self, action: dict, last_robot_state: dict) -> dict:
         return action
 
+    def reset(self) -> None:
+        pass
+
 
 class SingleArmBridge:
     """ARM_SIDE=left or right — prefix 떼기/붙이기 + 반대편 hold."""
@@ -51,6 +55,7 @@ class SingleArmBridge:
         self._prefix = f"{arm_side}_"
         self._other_prefix = f"{'right' if arm_side == 'left' else 'left'}_"
         self._cam_rename = CAM_BIMANUAL_TO_SINGLE[arm_side]
+        self._held_positions = {}
 
     def process_observation(self, obs: dict) -> dict:
         """양팔 robot 의 raw obs (left_xxx/right_xxx prefix) → 단팔 정책 키."""
@@ -85,11 +90,17 @@ class SingleArmBridge:
         # 활성 팔: 정책 출력에 prefix 부여
         for key, value in action.items():
             result[self._prefix + key] = value
-        # 반대편 팔: 직전 측정값 그대로 (= 현재 위치 hold)
+        # 반대편 팔: 최초 측정값으로 계속 고정 (= 잡음 추적(jitter) 방지)
         for key, value in last_robot_state.items():
             if key.startswith(self._other_prefix):
-                result[key] = value
+                if key not in self._held_positions:
+                    self._held_positions[key] = value
+                result[key] = self._held_positions[key]
         return result
+
+    def reset(self) -> None:
+        """held position 캐시를 비워 다음 첫 tick 의 측정값으로 재초기화."""
+        self._held_positions.clear()
 
 
 def make_bridge(arm_side: str) -> Bridge:

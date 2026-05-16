@@ -1,0 +1,11 @@
+{
+  "pose": {
+    "shoulder_pan.pos": -6.066,
+    "shoulder_lift.pos": -88.352,
+    "elbow_flex.pos": 19.868,
+    "wrist_flex.pos": 98.813,
+    "wrist_roll.pos": 8.835,
+    "gripper.pos": 0.652
+  },
+  "move_duration_s": 2.0
+}

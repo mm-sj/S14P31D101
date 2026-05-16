@@ -26,10 +26,16 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--side", choices=["left", "right"], required=True)
     parser.add_argument("--capture", action="store_true", help="현재 자세를 캡처하여 저장합니다.")
+    parser.add_argument(
+        "--kind",
+        choices=["rest", "done"],
+        default="rest",
+        help="rest=idle 자세 (기본, 시연 시작 자세) / done=task 종료 자세 (ACT 마지막 자세)",
+    )
     args = parser.parse_args()
 
     port = get_robot_port(args.side)
-    rest_path = ROOT_DIR / "config" / "lerobot" / f"follower_{args.side}_rest_pose.json"
+    rest_path = ROOT_DIR / "config" / "lerobot" / f"follower_{args.side}_{args.kind}_pose.json"
 
     # SOFollower 초기화
     from lerobot.robots.so_follower.so_follower import SOFollower

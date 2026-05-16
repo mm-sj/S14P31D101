@@ -18,6 +18,8 @@ import os
 import subprocess
 import sys
 import time
+
+os.environ["LEROBOT_AUTO_STOP_ENABLE"] = "true"
 from dataclasses import replace
 from pathlib import Path
 from types import MethodType
@@ -70,6 +72,15 @@ logger = logging.getLogger("policy_daemon")
 
 class EstopError(RuntimeError):
     """Raised when /tmp/.estop is observed during policy execution."""
+
+
+class RestPoseError(RuntimeError):
+    """Active arm rest 정렬 실패 — inference 진입을 거부해야 함.
+
+    ARM_SIDE 가 가리키는 활성 팔의 rest 이동에서 JSON 부재/통신 실패/
+    스키마 mismatch 가 발생하면 raise. 운영자 책임 영역 (환경 세팅) 의
+    실패이므로 silent skip 대신 fail-fast 로 status='error' 를 반환해야 함.
+    """
 
 
 def _env_flag(name: str, default: bool) -> bool:
@@ -574,84 +585,190 @@ class PolicyRuntime:
 
         self.robot.get_observation = MethodType(guarded_get_observation, self.robot)
 
-    def _load_follower_rest_target(self) -> dict[str, float] | None:
-        """현재 selected_side 에 맞는 follower rest pose 를 로드.
+    def _load_pose_target(self, kind: str) -> dict[str, dict[str, float]] | None:
+        """ARM_SIDE 별 follower pose JSON 로드 (kind=rest|done).
 
-        반환값은 sync_write 형식(`.pos` 접미사 제거된 모터명 → 위치 dict).
-        rest pose JSON 이 없으면 None 을 반환해 rest 이동 단계가 안전하게 skip 되도록.
+        - kind="rest": follower_{side}_rest_pose.json (idle/시연 시작 자세)
+        - kind="done": follower_{side}_done_pose.json (ACT task 종료 자세)
+
+        반환 형식: {"left": {motor: pos}, "right": {motor: pos}} — ARM_SIDE 가
+        가리키는 활성 팔만 포함. ARM_SIDE=both 면 양쪽 모두.
+
+        모든 active side 의 JSON 이 없거나 모두 로드 실패면 None.
         """
-        side = self.env.get("SELECTED_SIDE")
-        if side:
-            rest_path = ROOT_DIR / "config" / "lerobot" / f"follower_{side}_rest_pose.json"
+        arm_side = self.env.get("ARM_SIDE", "right")
+        if arm_side == "both":
+            sides = ["left", "right"]
+        elif arm_side in ("left", "right"):
+            sides = [arm_side]
         else:
-            rest_path = ROOT_DIR / "config" / "lerobot" / "follower_rest_pose.json"
+            logger.warning("unknown ARM_SIDE=%s — %s pose skip", arm_side, kind)
+            return None
 
-        if not rest_path.is_file():
-            logger.warning("Follower rest pose JSON 없음 — rest 이동 skip: %s", rest_path)
-            return None
-        try:
-            data = json.loads(rest_path.read_text())
-            return {k.removesuffix(".pos"): float(v) for k, v in data["pose"].items()}
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Follower rest pose 로드 실패 — skip: %s", exc)
-            return None
+        targets: dict[str, dict[str, float]] = {}
+        for side in sides:
+            pose_path = ROOT_DIR / "config" / "lerobot" / f"follower_{side}_{kind}_pose.json"
+            if not pose_path.is_file():
+                logger.warning("Follower %s pose JSON 없음 — %s skip: %s", kind, side, pose_path)
+                continue
+            try:
+                data = json.loads(pose_path.read_text())
+                targets[side] = {k.removesuffix(".pos"): float(v) for k, v in data["pose"].items()}
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Follower %s pose 로드 실패 — %s skip: %s", kind, side, exc)
+        return targets if targets else None
+
+    def _load_follower_rest_target(self) -> dict[str, dict[str, float]] | None:
+        """idle 자세 (rest pose) 로드 — _check_at_follower_rest / _goto_follower_rest 용."""
+        return self._load_pose_target("rest")
+
+    def _load_follower_done_target(self) -> dict[str, dict[str, float]] | None:
+        """ACT task 종료 자세 (done pose) 로드 — inference 의 도달 검사용."""
+        return self._load_pose_target("done")
+
+    def _check_at_follower_rest(self, tolerance_deg: float | None = None) -> None:
+        """Inference 시작 직전에 active arm 이 rest pose 자세인지 read-only 검증.
+
+        디자인 의도:
+          - task 시작 책임은 "이전 task 의 post-run rest 이동" 이 진다.
+          - 첫 task 진입 직전엔 운영자가 follower_rest.py 로 정렬 (j2.sh 정지 상태).
+          - 여기는 read 만 → 자세 mismatch 면 RestPoseError raise → run() 이 status='error' 반환.
+          - 매 cycle pre-run 이동을 안 하므로 task 간 transition 시간 단축.
+
+        tolerance_deg: 모터별 |target-present| 허용 한계. None 이면
+        REST_POSE_CHECK_TOLERANCE_DEG 환경변수 (default 10.0) 사용.
+        """
+        if _estop_seen():
+            logger.info("E-STOP 감지 — rest pose 체크 skip")
+            return
+
+        if tolerance_deg is None:
+            tolerance_deg = float(os.environ.get("REST_POSE_CHECK_TOLERANCE_DEG", "10.0"))
+
+        targets = self._load_follower_rest_target()
+        if not targets:
+            raise RestPoseError("rest pose target 로드 실패 — JSON 부재 또는 ARM_SIDE 오설정")
+
+        if hasattr(self.robot, "left_arm") and hasattr(self.robot, "right_arm"):
+            arm_buses = {
+                "left":  getattr(self.robot.left_arm,  "bus", None),
+                "right": getattr(self.robot.right_arm, "bus", None),
+            }
+        else:
+            side = self.env.get("ARM_SIDE", "right")
+            arm_buses = {side: getattr(self.robot, "bus", None)}
+
+        for side, target in targets.items():
+            bus = arm_buses.get(side)
+            if bus is None:
+                raise RestPoseError(f"rest pose 체크: {side} arm bus 없음 ({type(self.robot).__name__})")
+
+            try:
+                current = bus.sync_read("Present_Position")
+            except Exception as exc:
+                raise RestPoseError(f"Present_Position 읽기 실패({side}): {exc}") from exc
+
+            common = [k for k in target if k in current]
+            if not common:
+                raise RestPoseError(
+                    f"rest target/present 공통 모터 없음({side}) — "
+                    f"target={list(target.keys())} present={list(current.keys())}"
+                )
+
+            offenders = []
+            for k in common:
+                delta = abs(float(current[k]) - target[k])
+                if delta > tolerance_deg:
+                    offenders.append(f"{k}={delta:.1f}°")
+            if offenders:
+                raise RestPoseError(
+                    f"rest pose 미정렬({side}, tol={tolerance_deg}°): "
+                    f"{', '.join(offenders)} — 이전 task 의 post-run rest 이동 실패 또는 "
+                    f"운영자가 follower_rest.py 로 정렬 필요"
+                )
+
+            logger.info("Follower(%s) rest pose 체크 OK (motors=%d, max_delta<=%.1f°)",
+                        side, len(common), tolerance_deg)
 
     def _goto_follower_rest(self, duration_s: float = 3.0) -> None:
-        """ACT 정상 종료 후 follower arm 을 rest pose 로 smoothstep 보간 이동.
+        """Active arm 을 rest pose 로 smoothstep 보간 이동.
 
-        leader 없이 daemon 이 보유한 follower 핸들만 사용 — port lock 충돌 없음.
-        rest pose JSON 미설정, present 읽기 실패, E-STOP 감지 시 안전하게 조기 종료.
+        BiSOFollower 환경에서 self.robot.bus 가 없으므로 left_arm.bus /
+        right_arm.bus 를 side 별로 사용. _load_follower_rest_target 이 ARM_SIDE
+        에 따라 active sides 만 반환하므로 여기서 도는 모든 side 는 활성 팔.
+
+        실패 처리: active 팔의 read/write/스키마 실패는 RestPoseError 로 raise
+        (호출자 run() 이 status='error' 반환하도록). E-STOP 은 silent return.
+        snap-back 정렬 단계는 best-effort (이미 본 이동 완료 → 실패해도 안전).
         """
         if _estop_seen():
             logger.info("E-STOP 감지 — rest pose 이동 skip")
             return
 
-        target = self._load_follower_rest_target()
-        if target is None:
-            return
+        targets = self._load_follower_rest_target()
+        if not targets:
+            raise RestPoseError("rest pose target 로드 실패 — JSON 부재 또는 ARM_SIDE 오설정")
 
-        try:
-            current = self.robot.bus.sync_read("Present_Position")
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Present_Position 읽기 실패 — rest pose skip: %s", exc)
-            return
-
-        common = [k for k in target if k in current]
-        if not common:
-            logger.warning("rest target/present 공통 모터 없음 — skip")
-            return
-
-        steps = max(30, int(duration_s * 30))  # 30 Hz
-        logger.info("Follower rest pose 이동 시작 (duration=%.1fs, motors=%d)", duration_s, len(common))
-        for i in range(1, steps + 1):
-            if _estop_seen():
-                logger.warning("rest 이동 중 E-STOP 감지 — 중단")
-                return
-            t = i / steps
-            smooth = t * t * (3.0 - 2.0 * t)  # smoothstep ease-in-out
-            goal = {
-                k: float(current[k]) + (target[k] - float(current[k])) * smooth
-                for k in common
+        # BiSOFollower → side 별 bus, 단팔 SOFollower fallback
+        if hasattr(self.robot, "left_arm") and hasattr(self.robot, "right_arm"):
+            arm_buses = {
+                "left":  getattr(self.robot.left_arm,  "bus", None),
+                "right": getattr(self.robot.right_arm, "bus", None),
             }
-            try:
-                self.robot.bus.sync_write("Goal_Position", goal)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("rest sync_write 실패 — 중단: %s", exc)
-                return
-            time.sleep(duration_s / steps)
-        # 이동 완료 후 Goal=Present 로 정렬 — snap-back 방지
-        # (docs/bug/lerobot/001_aux_camera_arm_snap_back.md 참고)
-        if _estop_seen():
-            logger.warning("rest 완료 직후 E-STOP 감지 — finalize skip")
-            return
-        try:
-            present = self.robot.bus.sync_read("Present_Position")
-            self.robot.bus.sync_write("Goal_Position", present)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Goal=Present 동기화 실패 — 무시: %s", exc)
-        logger.info("Follower rest pose 도달")
+        else:
+            side = self.env.get("ARM_SIDE", "right")
+            arm_buses = {side: getattr(self.robot, "bus", None)}
 
-    def run(self, task_id: str = "daemon") -> dict[str, str]:
+        for side, target in targets.items():
+            bus = arm_buses.get(side)
+            if bus is None:
+                raise RestPoseError(f"rest pose: {side} arm bus 없음 ({type(self.robot).__name__})")
+
+            try:
+                current = bus.sync_read("Present_Position")
+            except Exception as exc:
+                raise RestPoseError(f"Present_Position 읽기 실패({side}): {exc}") from exc
+
+            common = [k for k in target if k in current]
+            if not common:
+                raise RestPoseError(
+                    f"rest target/present 공통 모터 없음({side}) — "
+                    f"target={list(target.keys())} present={list(current.keys())}"
+                )
+
+            steps = max(30, int(duration_s * 30))  # 30 Hz
+            logger.info("Follower(%s) rest pose 이동 (duration=%.1fs, motors=%d)",
+                        side, duration_s, len(common))
+            for i in range(1, steps + 1):
+                if _estop_seen():
+                    logger.warning("rest 이동 중 E-STOP 감지 — 중단")
+                    return
+                t = i / steps
+                smooth = t * t * (3.0 - 2.0 * t)  # smoothstep ease-in-out
+                goal = {
+                    k: float(current[k]) + (target[k] - float(current[k])) * smooth
+                    for k in common
+                }
+                try:
+                    bus.sync_write("Goal_Position", goal)
+                except Exception as exc:
+                    raise RestPoseError(f"rest sync_write 실패({side}): {exc}") from exc
+                time.sleep(duration_s / steps)
+
+            # 이동 완료 후 Goal=Present 로 정렬 — snap-back 방지 (best-effort)
+            # (docs/bug/lerobot/001_aux_camera_arm_snap_back.md 참고)
+            if _estop_seen():
+                logger.warning("rest 완료 직후 E-STOP 감지 — finalize skip")
+                return
+            try:
+                present = bus.sync_read("Present_Position")
+                bus.sync_write("Goal_Position", present)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Goal=Present 동기화 실패(%s) — 무시: %s", side, exc)
+
+        logger.info("Follower rest pose 이동 완료 (sides=%s)", list(targets.keys()))
+
+    def run(self, task_id: str = "daemon", on_observation=None) -> dict[str, str]:
         if _estop_seen():
             return {"status": "estop"}
 
@@ -659,16 +776,27 @@ class PolicyRuntime:
         from inference_loop import run_inference
 
         self._arm_estop_guard()
-        # 정책 시작 전 follower arm 을 rest pose 로 이동 (S14P31D101-363 fix).
-        # idle → movie 등 모드 전환 시 팔이 임의 자세에 있으면 첫 프레임에서
-        # 극단적 position 명령 → MAX_RELATIVE_TARGET 으로 clamp 되더라도
-        # 물리적 한계 방향으로 누적 이동 → Dynamixel fault 유발.
-        # rest pose 에서 시작하면 정책이 학습 시작 자세와 유사한 상태에서 동작.
-        # 실패해도 run 은 계속 진행 (rest pose JSON 미설정 케이스 포함).
+        # 정책 시작 직전 active arm 이 rest pose 인지 검증 (read-only).
+        # task 시작 자세 보장은 "이전 task 의 post-run rest 이동" 이 책임.
+        # 첫 task 진입 직전엔 운영자가 follower_rest.py 로 정렬 (j2.sh 정지 상태).
+        # mismatch 면 RestPoseError → status='error' 반환 → ACT 가 임의 자세에서
+        # 시작해 큰 delta 누적으로 폭주하는 사고 (S14P31D101-363) 차단.
         try:
-            self._goto_follower_rest(duration_s=2.0)
-        except Exception:  # noqa: BLE001
-            logger.warning("Pre-run rest pose 이동 실패 — 그대로 inference 시작")
+            self._check_at_follower_rest()
+        except RestPoseError as exc:
+            logger.error("Pre-run rest pose 체크 실패 — inference 진입 거부: %s", exc)
+            return {"status": "error", "msg": f"rest_pose_failed: {exc}"}
+
+        # ACT task 종료 자세 (done pose) 로드 — inference_loop 에 전달.
+        # idle (rest) 자세와 다른 별도 JSON. capture: follower_rest.py --kind done
+        # 모든 시연 task 의 종료 자세가 동일하다는 운영 가정 (S14P31D101-363).
+        done_target_for_inference = self._load_follower_done_target()
+        if done_target_for_inference is None:
+            logger.warning(
+                "done pose JSON 미설정 — rest 도달 기반 종료 비활성. auto-stop 만으로 종료. "
+                "follower_rest.py --side {right|left} --capture --kind done 으로 캡처 필요."
+            )
+
         repo_id = _make_dataset_repo_id(self.env, task_id)
 
         dataset = self._dataset_for_request(repo_id)
@@ -689,16 +817,27 @@ class PolicyRuntime:
                     control_time_s=self.cfg.dataset.episode_time_s,
                     single_task=self.cfg.dataset.single_task,
                     estop_check=_estop_seen,
+                    on_observation=on_observation,
+                    rest_target=done_target_for_inference,
                 )
                 if result["status"] == "estop":
                     return result
-                dataset.save_episode()
-            # ACT 정상 종료 → follower arm rest pose 로 복귀 (idle 자세 정렬)
-            # 실패해도 ACT 성공 결과는 유지 — 예외는 로그만 남기고 done 반환
+                # add_frame 이 매번 shape mismatch 로 skip 되는 경우 buffer 가 비어
+                # save_episode 가 ValueError 로 raise 됨. 그러나 inference 자체는
+                # 정상 종료 (done) 이므로 시연 흐름 보호를 위해 저장 실패는 warning 만.
+                try:
+                    dataset.save_episode()
+                except ValueError as exc:
+                    logger.warning("dataset.save_episode skip (빈 buffer): %s", exc)
+            # ACT 정상 종료 → follower arm rest pose 로 복귀 (다음 task 의 시작 자세 보장).
+            # 실패해도 ACT 성공 결과는 유지 — 예외는 로그만 남기고 done 반환.
+            # 다음 task 의 _check_at_follower_rest 가 mismatch 를 잡아낼 것.
             try:
                 self._goto_follower_rest()
+            except RestPoseError as exc:
+                logger.error("Post-run rest pose 이동 실패 — done 유지: %s", exc)
             except Exception:  # noqa: BLE001
-                logger.exception("rest pose 이동 중 예외 — done 반환은 유지")
+                logger.exception("Post-run rest pose 중 예상 외 예외 — done 유지")
             return {"status": "done", "dataset_repo_id": repo_id}
         except EstopError:
             events["exit_early"] = True
@@ -721,6 +860,10 @@ class DaemonState:
         # entry = {policy, preprocessor, postprocessor, bridge, env, cfg, dataset_features, profile}
         # 캐시 hit 시 instant pointer rebind (<50ms). miss 시 cold load (1~3s) + 캐시 저장.
         self.policy_cache: dict[str, dict] = {}
+        # S14P31D101-363: inference 가 read 한 obs 를 telemetry 가 재사용
+        # (시리얼 bus 동시 점유 race 차단). is_inferring 으로 분기.
+        self.latest_obs: dict | None = None
+        self.is_inferring: bool = False
 
     async def get_runtime(self, profile: str) -> PolicyRuntime:
         """boot 또는 robot 자체를 새로 빌드해야 하는 경우 (cold start)."""
@@ -969,10 +1112,12 @@ class DaemonState:
                 runtime.dataset_features = cached["dataset_features"]
                 runtime.profile = cached["profile"]
 
-                # rebind 직후 reset 3종 (cache hit 시에도 이전 inference stateful 잔재 정리)
+                # rebind 직후 reset 4종 (cache hit 시에도 이전 inference stateful 잔재 정리)
+                # bridge.reset() 누락 시 _held_positions 가 stale → 왼팔 jerk (S14P31D101-363).
                 runtime.policy.reset()
                 runtime.preprocessor.reset()
                 runtime.postprocessor.reset()
+                runtime.bridge.reset()
 
                 elapsed_ms = (time.perf_counter() - t0) * 1000
                 logger.info(
@@ -1037,8 +1182,17 @@ async def _handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWri
                     response = None
 
             if response is None:
+                # S14P31D101-363: inference 의 obs 를 telemetry 가 재사용하도록 콜백 + 플래그 set
+                def _on_obs(obs: dict) -> None:
+                    state.latest_obs = obs
+
                 async with state._run_lock:
-                    response = await asyncio.to_thread(state.runtime.run, task_id)
+                    state.is_inferring = True
+                    try:
+                        response = await asyncio.to_thread(state.runtime.run, task_id, _on_obs)
+                    finally:
+                        state.is_inferring = False
+                        state.latest_obs = None
 
         elif action == "load_policy":
             # v4.2 hot-swap: robot 그대로, policy + bridge + processor 만 교체
@@ -1182,8 +1336,19 @@ async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None
                         break  # 연결 끊김 시 재접속
 
                     try:
-                        # v4.2 Q5 fix: telemetry_adapter 사용 (lerobot 내부 API 격리)
-                        positions = await asyncio.to_thread(read_joint_positions, runtime.robot)
+                        # S14P31D101-363: inference 중이면 inference 가 read 한 obs 재사용
+                        # → 시리얼 bus 동시 점유 race 차단. idle 시간엔 직접 read.
+                        # _build_joint_entry 가 기대하는 키 형식은 prefix+motor (e.g. left_shoulder_pan,
+                        # `.pos` 없음). obs 의 키는 `.pos` suffix 가 붙어 있으므로 제거 후 박음.
+                        if state.is_inferring and state.latest_obs is not None:
+                            positions = {
+                                k.removesuffix(".pos"): float(v)
+                                for k, v in state.latest_obs.items()
+                                if k.endswith(".pos") and not hasattr(v, "shape")
+                            }
+                        else:
+                            # v4.2 Q5 fix: telemetry_adapter 사용 (lerobot 내부 API 격리)
+                            positions = await asyncio.to_thread(read_joint_positions, runtime.robot)
 
                         if not positions:
                             # 양팔 모두 읽기 실패 시 skip
