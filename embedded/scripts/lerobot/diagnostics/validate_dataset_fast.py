@@ -11,6 +11,7 @@ import argparse
 import json
 from pathlib import Path
 
+import numpy as np
 import pyarrow.parquet as pq
 from lerobot.utils.constants import HF_LEROBOT_HOME
 
@@ -88,11 +89,25 @@ def main() -> int:
         problems.append(
             f"episode rows({len(episode_rows)}) != meta/info total_episodes({total_episodes})"
         )
-    if len(data_files) != total_episodes:
-        problems.append(f"data parquet files({len(data_files)}) != total_episodes({total_episodes})")
+    # packed-aware: 한 data parquet 에 여러 episode가 packed 될 수 있음 (lab1to4 같은 dataset).
+    # 따라서 data_files 가 total_episodes 보다 작거나 같으면 정상.
+    if len(data_files) > total_episodes:
+        problems.append(f"data parquet files({len(data_files)}) > total_episodes({total_episodes})")
 
     lengths_sum = 0
     seen_episode_indices: set[int] = set()
+    # packed parquet 캐시: 같은 data file을 여러 episode가 공유할 때
+    # (file_path → Counter[episode_index -> rows]) 한 번만 읽음.
+    _ep_count_cache: dict[Path, dict[int, int]] = {}
+
+    def _ep_counts(data_path: Path) -> dict[int, int]:
+        if data_path not in _ep_count_cache:
+            tbl = pq.read_table(data_path, columns=["episode_index"])
+            ep_arr = tbl["episode_index"].to_numpy()
+            unique, counts = np.unique(ep_arr, return_counts=True)
+            _ep_count_cache[data_path] = dict(zip(unique.tolist(), counts.tolist()))
+        return _ep_count_cache[data_path]
+
     for row in sorted(episode_rows, key=lambda item: int(item["episode_index"])):
         episode_index = int(row["episode_index"])
         length = int(row["length"])
@@ -108,7 +123,10 @@ def main() -> int:
             problems.append(f"episode {episode_index}: missing data parquet {data_path}")
         else:
             try:
-                rows = pq.read_metadata(data_path).num_rows
+                # packed-aware: episode_index 컬럼으로 해당 episode의 row 수 카운트.
+                # 비-packed dataset (file:episode 1:1) 도 정상 동작 — 한 file에 1 episode만 들어있음.
+                counts = _ep_counts(data_path)
+                rows = counts.get(episode_index, 0)
             except Exception as exc:  # noqa: BLE001
                 problems.append(f"episode {episode_index}: data parquet unreadable: {exc}")
             else:

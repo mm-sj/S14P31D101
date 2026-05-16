@@ -14,6 +14,10 @@ front 카메라 비디오만 ffmpeg로 재인코딩하고, wrist 카메라/data/
   - 보존: y=80~400 (1행/6행 제거) → 새 shape 640x320
   - B1(쓰레기통)도 잘려나감
 
+기본 ROI (640x480, S14P31D101-368 Phase 2):
+  - ROI = (x=120, y=80, w=400, h=320)  → 작업 영역만 잘라 480x640으로 resize
+  - 검정 fill 영역 0, ImageNet 정규화 OOD 픽셀 0, ffmpeg crop+scale 단일 vf
+
 사용 예:
   ./60_make_processed_dataset.py \\
       --src ssafy-d101/<dataset> \\
@@ -25,10 +29,18 @@ front 카메라 비디오만 ffmpeg로 재인코딩하고, wrist 카메라/data/
       --dst ssafy-d101/<dataset>_cropped \\
       --mode crop
 
+  ./60_make_processed_dataset.py \\
+      --src ssafy-d101/<dataset> \\
+      --dst ssafy-d101/<dataset>_roi \\
+      --mode roi-crop-resize \\
+      --roi 120 80 400 320 --target-shape 480 640
+
 옵션:
   --codec av1|h264   기본 av1 (원본 codec 유지). h264는 인코딩 훨씬 빠름.
                      h264 선택 시 meta/info.json의 video.codec도 자동 수정.
   --crf <int>        기본 30 (av1) / 23 (h264)
+  --roi X Y W H      roi-crop-resize 모드 ROI 좌표 (기본 120 80 400 320)
+  --target-shape H W roi-crop-resize 모드 출력 해상도 (기본 480 640 = 원본 유지)
   --dry-run          실제 작업 없이 ffmpeg 명령만 출력
 """
 
@@ -49,6 +61,12 @@ DEFAULT_MASK_BOXES = [
 ]
 DEFAULT_CROP = {"x": 0, "y": 80, "w": 640, "h": 320}
 
+# S14P31D101-368 (Phase 2): front-camera 작업 영역만 살리고 원본 해상도로 resize.
+# crop+resize는 검정 fill 영역 0, OOD 픽셀 0, latency 0.33ms.
+# ROI 4:3 (480:360) → 출력 640x480 (4:3) 비율 일치 → stretch 0 (Codex 5.5 xhigh 권고).
+DEFAULT_ROI = {"x": 80, "y": 80, "w": 480, "h": 360}
+DEFAULT_TARGET_HW = (480, 640)
+
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
@@ -57,13 +75,20 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument("--src", required=True, help="source repo_id (e.g., ssafy-d101/foo)")
     p.add_argument("--dst", required=True, help="destination repo_id (e.g., ssafy-d101/foo_masked)")
-    p.add_argument("--mode", required=True, choices=["mask", "crop"])
+    p.add_argument("--mode", required=True, choices=["mask", "crop", "roi-crop-resize"])
     p.add_argument("--root", default=str(DEFAULT_ROOT),
                    help=f"dataset root dir (default: {DEFAULT_ROOT})")
     p.add_argument("--codec", default="av1", choices=["av1", "h264"],
                    help="output codec (default: av1)")
     p.add_argument("--crf", type=int, default=None,
                    help="encoder CRF (default: 30 av1, 23 h264)")
+    p.add_argument("--roi", nargs=4, type=int, metavar=("X", "Y", "W", "H"),
+                   default=[DEFAULT_ROI["x"], DEFAULT_ROI["y"],
+                            DEFAULT_ROI["w"], DEFAULT_ROI["h"]],
+                   help=f"roi-crop-resize 모드 ROI (default: {DEFAULT_ROI['x']} {DEFAULT_ROI['y']} {DEFAULT_ROI['w']} {DEFAULT_ROI['h']})")
+    p.add_argument("--target-shape", nargs=2, type=int, metavar=("H", "W"),
+                   default=list(DEFAULT_TARGET_HW),
+                   help=f"roi-crop-resize 모드 출력 해상도 (default: {DEFAULT_TARGET_HW[0]} {DEFAULT_TARGET_HW[1]})")
     p.add_argument("--front-key", default=FRONT_KEY,
                    help="(single-camera 용 alias) --mask-keys 와 동시 사용 불가. 미지정 시 observation.images.front.")
     p.add_argument("--mask-keys", nargs='+', default=None,
@@ -73,13 +98,19 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-def build_filter(mode: str) -> str:
+def build_filter(mode: str, roi: list[int] | None = None,
+                 target_hw: list[int] | None = None) -> str:
     if mode == "mask":
         return ",".join(
             f"drawbox=x={b['x']}:y={b['y']}:w={b['w']}:h={b['h']}:color=black:t=fill"
             for b in DEFAULT_MASK_BOXES
         )
-    return f"crop={DEFAULT_CROP['w']}:{DEFAULT_CROP['h']}:{DEFAULT_CROP['x']}:{DEFAULT_CROP['y']}"
+    if mode == "crop":
+        return f"crop={DEFAULT_CROP['w']}:{DEFAULT_CROP['h']}:{DEFAULT_CROP['x']}:{DEFAULT_CROP['y']}"
+    # roi-crop-resize: ROI crop → target shape으로 bilinear resize
+    rx, ry, rw, rh = roi
+    th, tw = target_hw
+    return f"crop={rw}:{rh}:{rx}:{ry},scale={tw}:{th}:flags=bilinear"
 
 
 def encoder_args(codec: str, crf: int | None) -> list[str]:
@@ -112,15 +143,19 @@ def main() -> None:
     if dst_dir.exists():
         sys.exit(f"[error] dst already exists: {dst_dir}")
 
-    vf = build_filter(args.mode)
+    vf = build_filter(args.mode, roi=args.roi, target_hw=args.target_shape)
     enc = encoder_args(args.codec, args.crf)
 
     if args.mode == "crop":
         new_h, new_w = DEFAULT_CROP["h"], DEFAULT_CROP["w"]
+    elif args.mode == "roi-crop-resize":
+        new_h, new_w = args.target_shape[0], args.target_shape[1]
     else:
         new_h, new_w = 480, 640
 
-    modify_info = (args.mode == "crop") or (args.codec != "av1")
+    # info.json shape은 출력 해상도가 원본과 다를 때만 갱신 (roi-crop-resize는 보통 동일).
+    shape_changed = (new_h, new_w) != (480, 640)
+    modify_info = shape_changed or (args.codec != "av1")
 
     target_keys = list(args.mask_keys) if args.mask_keys else [args.front_key]
 
