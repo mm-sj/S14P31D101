@@ -37,18 +37,18 @@ POLICY_DAEMON_SOCKET = Path(os.environ.get("POLICY_DAEMON_SOCKET", "/tmp/policy_
 MODE_STEPS: dict[str, list[tuple[str, str]]] = {
     # ── 외출 모드 ───────────────────────────────────────────────
     "outing": [
-        ("버즈 트레이에 놓기", "buds_remove_o1_masked_act_b16_ep10_cs50_as40_lr75e6"),
-        ("카드키 트레이에 놓기", "card_remove_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
+        ("버즈 트레이에 놓기", "buds_remove"),
+        ("카드키 트레이에 놓기", "card_remove"),
     ],
     # ── 영화 모드 ───────────────────────────────────────────────
     "movie": [
-        ("흰 마우스 치우기", "wm_remove_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
-        ("코딩키보드 밀기", "kboard_create_bimanual_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
+        ("흰 마우스 치우기", "wm_remove"),
+        ("코딩키보드 밀기", "kboard_create_bimanual"),
     ],
     # ── 게임 모드 ───────────────────────────────────────────────
     "game": [
-        ("split 키보드 가져다 놓기", "kboard_creat_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
-        ("검은 마우스 가져오기", "bm_remove_o1_masked_act_b96_ep10_cs80_as40_lr75e6"),
+        ("split 키보드 가져다 놓기", "kboard_creat"),
+        ("검은 마우스 가져오기", "bm_remove"),
     ],
     # ── 집중 모드 ───────────────────────────────────────────────
     # ML 모델 안 씀 — 항목 미정의 = MODE_STEPS.get("focus", []) → [] → 즉시 complete
@@ -57,7 +57,7 @@ MODE_STEPS: dict[str, list[tuple[str, str]]] = {
 # =============================================================
 
 
-async def _run_policy_step(profile: str, step_name: str, task_id: str) -> bool:
+async def _run_policy_step(profile: str, step_name: str, task_id: str) -> tuple[bool, str]:
     """policy daemon 으로 정책 1 step 실행. POLICY_DAEMON=on(기본) 일 때 bash fallback 없음.
 
     데몬 모드에서 bash fallback은 orphan 프로세스를 만들어 Ctrl+C 후에도 로봇이
@@ -90,15 +90,18 @@ async def _run_policy_step(profile: str, step_name: str, task_id: str) -> bool:
             status = response.get("status")
             if status == "done":
                 logger.info(f"✅ [{step_name}] daemon 완료")
-                return True
+                return True, "success"
             if status == "estop":
                 logger.error(f"🛑 [{step_name}] daemon E-STOP 감지")
-                return False
+                return False, "estop"
+            
+            err_msg = response.get("msg") or f"daemon response error: {status}"
             logger.error("❌ [%s] daemon 응답 실패: %s (bash fallback 비활성화)", step_name, response)
-            return False
+            return False, err_msg
         except (FileNotFoundError, ConnectionRefusedError, TimeoutError, asyncio.TimeoutError, OSError, json.JSONDecodeError) as exc:
+            err_msg = f"daemon connection error: {exc}"
             logger.error("❌ [%s] daemon 사용 불가: %s (bash fallback 비활성화 — POLICY_DAEMON=off 로 강제 우회 가능)", step_name, exc)
-            return False
+            return False, err_msg
 
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -115,13 +118,13 @@ async def _run_policy_step(profile: str, step_name: str, task_id: str) -> bool:
         await proc.wait()
         if proc.returncode == 0:
             logger.info(f"✅ [{step_name}] 완료")
-            return True
+            return True, "success"
         else:
             logger.error(f"❌ [{step_name}] policy 실패 (returncode={proc.returncode})")
-            return False
+            return False, f"bash policy runner exited with code {proc.returncode}"
     except Exception as exc:
         logger.error(f"❌ [{step_name}] 예외 발생: {exc}")
-        return False
+        return False, f"bash policy runner exception: {exc}"
 
 
 async def run_mode_sequence(mode: str, task_id: str) -> None:
@@ -148,18 +151,18 @@ async def run_mode_sequence(mode: str, task_id: str) -> None:
             "data": {"task_id": task_id, "status": "executing", "target": step_name}
         }, ensure_ascii=False))
 
-        success = await _run_policy_step(profile, step_name, task_id)
+        success, reason = await _run_policy_step(profile, step_name, task_id)
         if not success:
             # 한 단계라도 실패하면 즉시 중단
             await manager.broadcast(json.dumps({
                 "type": "task_status",
-                "data": {"task_id": task_id, "status": "failed", "target": step_name}
+                "data": {"task_id": task_id, "status": "failed", "target": step_name, "message": reason}
             }, ensure_ascii=False))
             await manager.broadcast(json.dumps({
                 "type": "mode_change",
                 "data": {"mode": "idle"}
             }, ensure_ascii=False))
-            logger.error(f"🛑 [{mode}] task={task_id} — [{step_name}] 실패로 시퀀스 중단 → idle")
+            logger.error(f"🛑 [{mode}] task={task_id} — [{step_name}] 실패로 시퀀스 중단 → idle (사유: {reason})")
             return
 
     # 모든 단계 완료

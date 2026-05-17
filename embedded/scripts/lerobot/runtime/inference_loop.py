@@ -10,6 +10,16 @@ v4.2 fix:
 - build_dataset_frame(features, frame, prefix=OBS_STR/ACTION) 정식 사용
 - dataset.add_frame(frame_with_task_inside) — task 는 frame 안에 포함
 
+v4.3 fix (task done logic 통합):
+- 기존 auto_stop + rest_done 두 갈래를 _check_task_done() 으로 통합.
+- 종료 조건 순서:
+  1. min_time 전에는 종료 금지
+  2. min_time 이후 stable 검사 시작
+     (최근 stable_hold_time 동안 관절 변화량 ≤ threshold)
+  3. end_pose JSON 이 있으면 현재 자세가 end_pose 근처인지도 확인
+  4. 2·3 모두 만족 → early_stable 로 종료
+  5. max_time 도달 시 강제 종료 (done)
+
 bridge 삽입 위치:
 1. observation 수집 → robot_observation_processor → bridge.process_observation
    → build_dataset_frame(OBS_STR) → preprocessor → policy.select_action
@@ -31,6 +41,233 @@ from bridge import Bridge
 logger = logging.getLogger("inference_loop")
 
 
+# ---------------------------------------------------------------------------
+# Task done checker
+# ---------------------------------------------------------------------------
+
+class TaskDoneChecker:
+    """통합 task 종료 판정기 (v4.3).
+
+    종료 결정 흐름:
+    ┌─ elapsed < min_time          → 종료 불가 (조기 종료 방지)
+    ├─ elapsed >= min_time
+    │   ├─ stable 검사 (최근 stable_hold_steps 동안 관절 변화량 ≤ threshold)
+    │   ├─ end_pose 검사 (JSON 있을 때만, 현재 자세가 end_pose ± tolerance 이내)
+    │   └─ 두 조건 모두 만족 → early_stable 반환
+    └─ elapsed >= max_time         → timeout 강제 종료
+
+    파라미터 (환경변수 오버라이드 가능):
+        TASK_MIN_TIME_S         : 최소 실행 시간 (초, default 2.0)
+        TASK_MAX_TIME_S         : 최대 실행 시간 (초) — run_inference 의 control_time_s 와 동일
+        TASK_STABLE_HOLD_TIME_S : stable 유지 시간 (초, default 2.0)
+        TASK_STABLE_THRESHOLD   : 관절 변화 임계값 (°, default 1.5)
+        TASK_END_POSE_TOLERANCE : end_pose 근접 허용 오차 (°, default 10.0)
+    """
+
+    def __init__(
+        self,
+        fps: int,
+        max_time_s: float,
+        end_pose: dict[str, dict[str, float]] | None,
+        arm_side: str,
+    ) -> None:
+        self.fps = fps
+        self.end_pose = end_pose  # {side: {motor: deg}} or None
+        self.arm_side = arm_side
+
+        # 환경변수로 미세 조정 가능
+        self.min_time_s = float(os.environ.get("TASK_MIN_TIME_S", "2.0"))
+        self.max_time_s = float(os.environ.get("TASK_MAX_TIME_S", str(max_time_s)))
+        self.stable_hold_s = float(os.environ.get("TASK_STABLE_HOLD_TIME_S", "2.0"))
+        self.threshold = float(os.environ.get("TASK_STABLE_THRESHOLD", "1.5"))
+        # default 20.0°: ACT 정책이 done_pose ±10° 안에 정확히 못 들어오는 분포 흡수.
+        # 10°였을 때 stable + end_pose AND 조건이 영영 안 만족돼 max_time까지 대기하는
+        # 운영 회귀 발생 (S14P31D101-363).
+        self.end_pose_tol = float(os.environ.get("TASK_END_POSE_TOLERANCE", "20.0"))
+
+        self.stable_hold_steps = max(1, int(self.stable_hold_s * fps))
+
+        # 슬라이딩 윈도우: 각 관절의 최신 present 값 이력
+        self._joint_history: deque[list[float]] = deque(maxlen=self.stable_hold_steps)
+
+        end_pose_sides = list(end_pose.keys()) if end_pose else []
+        logger.info(
+            "TaskDoneChecker: min=%.1fs stable_hold=%.1fs(%dstep) threshold=%.2f° "
+            "end_pose_sides=%s end_pose_tol=%.1f° max=%.1fs",
+            self.min_time_s, self.stable_hold_s, self.stable_hold_steps,
+            self.threshold, end_pose_sides, self.end_pose_tol, self.max_time_s,
+        )
+
+    # ------------------------------------------------------------------
+    # 내부 헬퍼
+    # ------------------------------------------------------------------
+
+    def _active_joint_values(self, robot_state: dict[str, float]) -> list[float]:
+        """active arm 의 관절 present 값 리스트 추출."""
+        if self.arm_side == "both":
+            return [
+                float(v) for k, v in robot_state.items()
+                if k.endswith(".pos") and not hasattr(v, "shape")
+            ]
+        prefix = self.arm_side + "_"
+        return [
+            float(v) for k, v in robot_state.items()
+            if k.startswith(prefix) and k.endswith(".pos") and not hasattr(v, "shape")
+        ]
+
+    def _is_stable(self) -> bool:
+        """히스토리 윈도우가 꽉 찼고, 각 관절의 span ≤ threshold 이면 True."""
+        if len(self._joint_history) < self.stable_hold_steps:
+            return False
+        try:
+            for col in zip(*self._joint_history):
+                if max(col) - min(col) > self.threshold:
+                    return False
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _is_near_end_pose(self, robot_state: dict[str, float]) -> bool:
+        """end_pose 가 없으면 True (조건 면제). 있으면 active side 모두 확인."""
+        if not self.end_pose:
+            return True
+        for side, target in self.end_pose.items():
+            prefix = f"{side}_"
+            for motor, tgt in target.items():
+                key = f"{prefix}{motor}.pos"
+                present = robot_state.get(key)
+                # 단팔 모드 fallback (prefix 없음)
+                if present is None:
+                    present = robot_state.get(f"{motor}.pos")
+                if present is None or hasattr(present, "shape"):
+                    return False
+                if abs(float(present) - tgt) > self.end_pose_tol:
+                    return False
+        return True
+
+    # ------------------------------------------------------------------
+    # 디버그 진단 (TASK_DEBUG_POSE_DIAG=1 또는 TASK_DEBUG_CSV=<path>)
+    # ------------------------------------------------------------------
+
+    def _pose_diff_rows(self, robot_state: dict[str, float]) -> list[tuple[str, float, float, float]]:
+        """[(key, present, target, abs_diff), ...] — end_pose 있을 때만."""
+        rows = []
+        if not self.end_pose:
+            return rows
+        for side, target in self.end_pose.items():
+            prefix = f"{side}_"
+            for motor, tgt in target.items():
+                key = f"{prefix}{motor}.pos"
+                present = robot_state.get(key)
+                if present is None:
+                    present = robot_state.get(f"{motor}.pos")
+                if present is None or hasattr(present, "shape"):
+                    continue
+                p = float(present)
+                rows.append((key, p, float(tgt), abs(p - float(tgt))))
+        return rows
+
+    def _diag_one_liner(self, elapsed: float, robot_state: dict[str, float]) -> str:
+        """진단 한 줄: stable 상태 + end_pose pass/fail 요약 + worst motor."""
+        # stable span
+        span_str = "-"
+        if len(self._joint_history) >= 2:
+            try:
+                spans = [max(col) - min(col) for col in zip(*self._joint_history)]
+                span_str = f"{max(spans):.2f}"
+            except Exception:  # noqa: BLE001
+                pass
+        stable_flag = "Y" if self._is_stable() else "N"
+
+        rows = self._pose_diff_rows(robot_state)
+        if not rows:
+            return f"t={elapsed:.1f}s stable={stable_flag} span={span_str} end_pose=skip"
+        passed = sum(1 for _, _, _, d in rows if d <= self.end_pose_tol)
+        worst = max(rows, key=lambda r: r[3])
+        return (
+            f"t={elapsed:.1f}s stable={stable_flag} span={span_str}/thr={self.threshold:.1f} "
+            f"end_pose={passed}/{len(rows)} (tol={self.end_pose_tol:.1f}°) "
+            f"worst={worst[0]} present={worst[1]:.1f} tgt={worst[2]:.1f} Δ={worst[3]:.1f}°"
+        )
+
+    def _maybe_log_diag(self, elapsed: float, robot_state: dict[str, float]) -> None:
+        """매 ~1초마다 stdout 진단 + CSV append (환경변수 토글)."""
+        diag_env = os.environ.get("TASK_DEBUG_POSE_DIAG", "").strip().lower()
+        csv_path = os.environ.get("TASK_DEBUG_CSV", "").strip()
+        if not (diag_env in ("1", "true", "yes") or csv_path):
+            return
+
+        if not hasattr(self, "_diag_step"):
+            self._diag_step = 0
+            self._csv_init = False
+        self._diag_step += 1
+
+        # stdout: 1초마다
+        if diag_env in ("1", "true", "yes") and self._diag_step % max(1, self.fps) == 0:
+            logger.info("[pose-diag] %s", self._diag_one_liner(elapsed, robot_state))
+
+        # CSV: 매 step
+        if csv_path:
+            try:
+                rows = self._pose_diff_rows(robot_state)
+                if rows:
+                    if not self._csv_init:
+                        with open(csv_path, "w") as f:
+                            f.write("elapsed,motor,present,target,abs_diff\n")
+                        self._csv_init = True
+                    with open(csv_path, "a") as f:
+                        for key, p, t, d in rows:
+                            f.write(f"{elapsed:.3f},{key},{p:.3f},{t:.3f},{d:.3f}\n")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("TASK_DEBUG_CSV write failed: %s", exc)
+
+    # ------------------------------------------------------------------
+    # 공개 API
+    # ------------------------------------------------------------------
+
+    def update(self, robot_state: dict[str, float]) -> None:
+        """매 스텝 호출 — 관절 이력 업데이트."""
+        joints = self._active_joint_values(robot_state)
+        if joints:
+            self._joint_history.append(joints)
+
+    def check(self, elapsed: float, robot_state: dict[str, float]) -> str | None:
+        """종료 여부 판정.
+
+        Returns:
+            "early_stable" : min_time 이후 stable + end_pose 조건 만족
+            "timeout"      : max_time 초과 강제 종료
+            None           : 아직 종료 불가
+        """
+        self._maybe_log_diag(elapsed, robot_state)
+
+        # 규칙 6: max_time 강제 종료 (while 루프 탈출 전 마지막 check 에서 잡힘)
+        if elapsed >= self.max_time_s:
+            logger.info("task done: timeout (elapsed=%.1fs >= max=%.1fs)", elapsed, self.max_time_s)
+            logger.info("[pose-diag final/timeout] %s", self._diag_one_liner(elapsed, robot_state))
+            return "timeout"
+
+        # 규칙 1: min_time 미만 → 종료 불가
+        if elapsed < self.min_time_s:
+            return None
+
+        # 규칙 2~4: stable + end_pose 검사
+        if self._is_stable() and self._is_near_end_pose(robot_state):
+            logger.info(
+                "task done: early_stable (elapsed=%.1fs, hold=%.1fs, thr=%.2f°, end_pose=%s)",
+                elapsed, self.stable_hold_s, self.threshold,
+                "checked" if self.end_pose else "skip",
+            )
+            logger.info("[pose-diag final/early_stable] %s", self._diag_one_liner(elapsed, robot_state))
+            return "early_stable"
+
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Main inference loop
+# ---------------------------------------------------------------------------
+
 def run_inference(
     *,
     robot,
@@ -48,7 +285,13 @@ def run_inference(
     on_observation: Callable[[dict], None] | None = None,
     rest_target: dict[str, dict[str, float]] | None = None,
 ) -> dict:
-    """30Hz inference 루프. record_loop 핵심 책무 + bridge 통합."""
+    """30Hz inference 루프. record_loop 핵심 책무 + bridge 통합.
+
+    Args:
+        rest_target: end_pose JSON (follower_{side}_done_pose.json) 로드 결과.
+                     None 이면 자세 근접 검사 없이 stable 만으로 종료.
+        control_time_s: max_time (= EPISODE_TIME_S 환경변수).
+    """
     from lerobot.scripts.lerobot_record import predict_action, make_robot_action, build_dataset_frame
     from lerobot.utils.constants import OBS_STR, ACTION
     from lerobot.utils.utils import get_safe_torch_device
@@ -72,44 +315,13 @@ def run_inference(
     use_amp = policy.config.use_amp
     robot_type = robot.robot_type
 
-    # === auto-stop heuristic (S14P31D101-363) ===
-    # record_with_safety.py:561-572 의 알고리즘을 daemon 경로로 포팅.
-    # 최근 window 동안 active arm 의 target/present 가 모두 threshold 미만으로
-    # 정지하면 task 완료로 판단해 status=done 반환. EPISODE_TIME_S=300s timeout 만
-    # 의존하던 기존 운영의 시연 cycle 지연 (모드당 5분 lock) 해소.
-    auto_stop_enabled = os.environ.get("LEROBOT_AUTO_STOP_ENABLE", "false").strip().lower() == "true"
-    auto_stop_min_steps = int(os.environ.get("LEROBOT_AUTO_STOP_MIN_STEPS", "90"))
-    auto_stop_threshold = float(os.environ.get("LEROBOT_AUTO_STOP_THRESHOLD", "1.5"))
-    auto_stop_window = int(os.environ.get("LEROBOT_AUTO_STOP_WINDOW", "90"))
-    target_history: deque = deque(maxlen=auto_stop_window)
-    present_history: deque = deque(maxlen=auto_stop_window)
-    auto_stop_step = 0
-    if auto_stop_enabled:
-        logger.info(
-            "auto-stop on: window=%d min_steps=%d threshold=%.2f° (active arm=%s)",
-            auto_stop_window, auto_stop_min_steps, auto_stop_threshold, bridge.arm_side,
-        )
-
-    # === task 종료 자세 (done pose) 도달 기반 종료 (S14P31D101-363) ===
-    # rest_target = follower_{side}_done_pose.json (idle 자세와 별개, ACT 학습 끝 자세).
-    # 모든 시연 task 의 종료 자세가 동일하다는 운영 가정 → active arm 이 done pose
-    # tolerance 안으로 들어와 dwell_steps 동안 머물면 task 완료 판단.
-    # auto_stop (정지 검사) 와 OR — 먼저 trigger 되는 게 종료. 모델이 done pose 까지
-    # 정확히 안 가는 case 는 auto_stop fallback, done 통과만 잠깐 하는 case 는 dwell 로 차단.
-    rest_done_enabled = rest_target is not None and len(rest_target) > 0
-    rest_done_tolerance = float(os.environ.get("DONE_POSE_TOLERANCE_DEG", "10.0"))
-    rest_done_dwell_steps = int(os.environ.get("DONE_POSE_DWELL_STEPS", "60"))  # 2초
-    rest_done_min_steps = int(os.environ.get("DONE_POSE_MIN_STEPS", "60"))      # 2초 워밍업
-    rest_done_dwell = 0
-    rest_done_step = 0
-    if rest_done_enabled:
-        logger.info(
-            "done-pose check on: tolerance=%.1f° dwell=%d steps min_steps=%d (sides=%s)",
-            rest_done_tolerance, rest_done_dwell_steps, rest_done_min_steps,
-            list(rest_target.keys()),
-        )
-    else:
-        logger.info("done-pose check off (rest_target 없음 — auto-stop 만으로 종료)")
+    # === v4.3 통합 종료 판정기 ===
+    done_checker = TaskDoneChecker(
+        fps=fps,
+        max_time_s=control_time_s,
+        end_pose=rest_target,   # None 이면 자세 검사 생략
+        arm_side=bridge.arm_side,
+    )
 
     timestamp = 0.0
     start_episode_t = time.perf_counter()
@@ -195,79 +407,36 @@ def run_inference(
                 logger.warning("send_action retry %d/5: %s", _retry + 1, exc)
                 time.sleep(0.05)
 
-        # 10.4 done pose 도달 검사 (S14P31D101-363) — active arm 이 done pose 안에 있는지.
-        if rest_done_enabled:
-            rest_done_step += 1
-            if rest_done_step >= rest_done_min_steps:
-                in_rest = True
-                for side, target in rest_target.items():
-                    prefix = f"{side}_"
-                    for motor, tgt_pos in target.items():
-                        key = f"{prefix}{motor}.pos"
-                        present = last_robot_state.get(key)
-                        # fallback: 단팔(single arm) 모드에서는 prefix가 없을 수 있음
-                        if present is None:
-                            present = last_robot_state.get(f"{motor}.pos")
-                            
-                        if present is None or hasattr(present, "shape"):
-                            in_rest = False
-                            break
-                        if abs(float(present) - tgt_pos) > rest_done_tolerance:
-                            in_rest = False
-                            break
-                    if not in_rest:
-                        break
-                if in_rest:
-                    rest_done_dwell += 1
-                    if rest_done_dwell >= rest_done_dwell_steps:
-                        logger.info(
-                            "done pose 도달 감지 (dwell=%d, step=%d) → done",
-                            rest_done_dwell, rest_done_step,
-                        )
-                        return {"status": "done"}
-                else:
-                    rest_done_dwell = 0
-
-        # 10.5 auto-stop 검사 (S14P31D101-363) — sent 와 last_robot_state 의 active arm 만 추적.
-        if auto_stop_enabled:
-            auto_stop_step += 1
-            try:
-                if bridge.arm_side == "both":
-                    target_vec = [float(v) for k, v in sent.items()
-                                  if k.endswith(".pos") and not hasattr(v, "shape")]
-                    present_vec = [float(v) for k, v in last_robot_state.items()
-                                   if k.endswith(".pos") and not hasattr(v, "shape")]
-                else:
-                    prefix = bridge.arm_side + "_"
-                    target_vec = [float(v) for k, v in sent.items()
-                                  if k.startswith(prefix) and k.endswith(".pos") and not hasattr(v, "shape")]
-                    present_vec = [float(v) for k, v in last_robot_state.items()
-                                   if k.startswith(prefix) and k.endswith(".pos") and not hasattr(v, "shape")]
-                target_history.append(target_vec)
-                present_history.append(present_vec)
-
-                if (auto_stop_step > auto_stop_min_steps
-                        and len(target_history) == auto_stop_window
-                        and target_vec and present_vec):
-                    tspan = max(max(col) - min(col) for col in zip(*target_history))
-                    sspan = max(max(col) - min(col) for col in zip(*present_history))
-                    if tspan < auto_stop_threshold and sspan < auto_stop_threshold:
-                        logger.info(
-                            "auto-stop: task 완료 감지 (tspan=%.2f°, sspan=%.2f°, step=%d) → done",
-                            tspan, sspan, auto_stop_step,
-                        )
-                        return {"status": "done"}
-            except Exception:  # noqa: BLE001
-                logger.exception("auto-stop check error — inference 계속 진행")
+        # 10.5 통합 종료 판정 (v4.3, 규칙 1~6)
+        # ─ 매 스텝 관절 이력 업데이트 후 체크
+        # ─ early_stable : min_time 경과 + stable_hold 충족 (+ end_pose 근접 선택)
+        # ─ timeout      : max_time 도달 (while 조건도 잡히나 마지막 tick 보장용)
+        done_checker.update(last_robot_state)
+        elapsed = time.perf_counter() - start_episode_t
+        done_reason = done_checker.check(elapsed, last_robot_state)
+        if done_reason is not None:
+            # 11. dataset frame flush (종료 직전 마지막 frame 저장)
+            if dataset is not None:
+                try:
+                    action_frame = build_dataset_frame(dataset.features, action_values, prefix=ACTION)
+                    frame = {**observation_frame, **action_frame, "task": single_task}
+                    dataset.add_frame(frame)
+                except (IndexError, KeyError, TypeError) as exc:
+                    logger.warning("dataset.add_frame skip (shape mismatch): %s", exc)
+            return {"status": "done", "reason": done_reason}
 
         # 11. dataset frame — bridge 이후 단팔 schema 기준 (dataset.features 와 정합)
+        # shape mismatch 발생 시 매 step stdout 도배 방지 — 첫 1회만 warn, 이후 skip
+        # (inference 자체에 영향 없음. dataset 기록은 디버깅/회귀용)
         if dataset is not None:
             try:
                 action_frame = build_dataset_frame(dataset.features, action_values, prefix=ACTION)
                 frame = {**observation_frame, **action_frame, "task": single_task}
                 dataset.add_frame(frame)
             except (IndexError, KeyError, TypeError) as exc:
-                logger.warning("dataset.add_frame skip (shape mismatch): %s", exc)
+                if not getattr(run_inference, "_warned_shape_mismatch", False):
+                    logger.warning("dataset.add_frame skip (shape mismatch): %s — 이후 동일 에러는 silently skip", exc)
+                    run_inference._warned_shape_mismatch = True
 
         # 12. timing 유지 (30Hz)
         dt_s = time.perf_counter() - start_loop_t
@@ -280,4 +449,6 @@ def run_inference(
 
         timestamp = time.perf_counter() - start_episode_t
 
-    return {"status": "done"}
+    # while 이 정상 탈출한 경우 (max_time 초과) — 규칙 6 fallback
+    logger.info("task done: max_time reached (control_time_s=%.1f)", control_time_s)
+    return {"status": "done", "reason": "timeout"}

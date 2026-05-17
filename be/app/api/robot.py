@@ -238,6 +238,12 @@ async def e_stop():
         "data": {"e_stopped": True}
     })
     
+    # 3. FE 시스템 로그에 상세 출력
+    await broadcast(json.dumps({
+        "type": "log",
+        "data": {"level": "critical", "message": "🚨 [긴급 정지 발동] 사유: 웹 UI 긴급정지 버튼 클릭"}
+    }, ensure_ascii=False))
+    
     return {
         "code": 0,
         "message": "e_stop executed",
@@ -259,6 +265,12 @@ async def e_stop_resume():
         "type": "e_stop_resume",
         "data": {"e_stopped": False}
     })
+    
+    # 3. FE 시스템 로그에 상세 출력
+    await broadcast(json.dumps({
+        "type": "log",
+        "data": {"level": "info", "message": "🟢 [긴급 정지 해제] 로봇 상태 복귀 완료"}
+    }, ensure_ascii=False))
     
     return {
         "code": 0,

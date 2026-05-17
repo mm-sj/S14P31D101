@@ -98,15 +98,12 @@ def _estop_seen() -> bool:
 
 def _resolve_profile(profile: str) -> Path:
     candidates = [
-        Path(profile),
-        ROOT_DIR / profile,
-        ROOT_DIR / "config" / "lerobot" / f"eval_{profile}.env",
-        ROOT_DIR / "config" / "lerobot" / f"eval{profile}.env",
+        ROOT_DIR / "config" / "lerobot" / "production" / f"eval_{profile}.env",
     ]
     for path in candidates:
         if path.is_file():
             return path
-    raise FileNotFoundError(f"eval profile not found: {profile}")
+    raise FileNotFoundError(f"eval profile not found: {profile} (production 폴더 내에 존재해야 합니다.)")
 
 
 def _load_runtime_env(profile: str) -> dict[str, str]:
@@ -402,6 +399,40 @@ def validate_arm_side(arm_side: str, policy, ds_meta) -> None:
 
 
 def _install_safety_patches() -> None:
+    # S14P31D101-363: FeetechMotorsBus 포트 스레드 안정성 패치 (Port is in use! 방지)
+    # SOFollower(SO-ARM101)는 FeetechMotorsBus 사용 — DynamixelMotorsBus 아님.
+    # __init__ wrap으로 인스턴스 생성 시점에 _bus_lock 사전 부여 → lazy init race 원천 차단.
+    try:
+        import threading
+        from lerobot.motors.feetech.feetech import FeetechMotorsBus
+
+        _orig_feetech_init = FeetechMotorsBus.__init__
+
+        def _patched_feetech_init(self, *args, **kwargs):
+            _orig_feetech_init(self, *args, **kwargs)
+            self._bus_lock = threading.RLock()
+
+        FeetechMotorsBus.__init__ = _patched_feetech_init
+
+        def make_locked_method(orig_method):
+            def locked_method(self, *args, **kwargs):
+                lock = getattr(self, "_bus_lock", None)
+                if lock is None:  # 혹시 __init__ 전 호출 시 fallback
+                    lock = threading.RLock()
+                    self._bus_lock = lock
+                with lock:
+                    return orig_method(self, *args, **kwargs)
+            return locked_method
+
+        for method_name in ["read", "write", "sync_read", "sync_write", "ping", "broadcast_ping", "_read", "_write", "_sync_read", "_sync_write"]:
+            if hasattr(FeetechMotorsBus, method_name):
+                orig = getattr(FeetechMotorsBus, method_name)
+                setattr(FeetechMotorsBus, method_name, make_locked_method(orig))
+
+        logger.info("Successfully patched FeetechMotorsBus with thread-safe per-bus instance lock")
+    except Exception as e:
+        logger.error(f"Failed to patch FeetechMotorsBus for thread-safety: {e}")
+
     from record_with_safety import (
         apply_act_queue_fastpath_patch,
         apply_calibration_auto_accept_patch,
@@ -772,6 +803,9 @@ class PolicyRuntime:
         if _estop_seen():
             return {"status": "estop"}
 
+        # Dynamic per-task environment variables update (support swap_policy)
+        os.environ.update(self.env)
+
         from lerobot.datasets.video_utils import VideoEncodingManager
         from inference_loop import run_inference
 
@@ -784,8 +818,14 @@ class PolicyRuntime:
         try:
             self._check_at_follower_rest()
         except RestPoseError as exc:
-            logger.error("Pre-run rest pose 체크 실패 — inference 진입 거부: %s", exc)
-            return {"status": "error", "msg": f"rest_pose_failed: {exc}"}
+            logger.warning("Pre-run rest pose 미정렬 감지 → rest pose 로 자동 정렬 시도 (이유: %s)", exc)
+            try:
+                self._goto_follower_rest(duration_s=4.0)
+                self._check_at_follower_rest()
+                logger.info("자동 rest pose 정렬 및 검증 성공")
+            except Exception as auto_exc:
+                logger.error("자동 rest pose 정렬 실패 — inference 진입 거부: %s", auto_exc)
+                return {"status": "error", "msg": f"rest_pose_failed: {auto_exc}"}
 
         # ACT task 종료 자세 (done pose) 로드 — inference_loop 에 전달.
         # idle (rest) 자세와 다른 별도 JSON. capture: follower_rest.py --kind done
@@ -1340,7 +1380,10 @@ async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None
                         # → 시리얼 bus 동시 점유 race 차단. idle 시간엔 직접 read.
                         # _build_joint_entry 가 기대하는 키 형식은 prefix+motor (e.g. left_shoulder_pan,
                         # `.pos` 없음). obs 의 키는 `.pos` suffix 가 붙어 있으므로 제거 후 박음.
-                        if state.is_inferring and state.latest_obs is not None:
+                        if state.is_inferring:
+                            if state.latest_obs is None:
+                                await asyncio.sleep(interval)
+                                continue
                             positions = {
                                 k.removesuffix(".pos"): float(v)
                                 for k, v in state.latest_obs.items()
@@ -1404,8 +1447,11 @@ async def async_main() -> int:
     _install_safety_patches()
     state = DaemonState()
     # profile = os.environ.get("POLICY_DAEMON_PROFILE", "buds_left")
-    profile = os.environ.get("POLICY_DAEMON_PROFILE", "desk_clear_left")
-    await state.get_runtime(profile)
+    profile = os.environ.get("POLICY_DAEMON_PROFILE", "kboard_create_bimanual")
+    try:
+        await state.get_runtime(profile)
+    except Exception as e:
+        logger.error(f"Failed to initialize active profile {profile} at boot: {e}", exc_info=True)
 
     # Phase 7: 멀티 정책 GPU 캐시 — 시연용 정책 N 개를 boot 시점에 warm-up.
     # POLICY_PROFILES_PRELOAD="profile_a,profile_b,profile_c" 형식.
