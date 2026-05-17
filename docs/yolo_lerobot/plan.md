@@ -9,6 +9,36 @@
 ## Goal
 front_camera가 멀어 객체 디텍팅이 약한 문제를 완화하기 위해, **고정 ROI 영역을 crop 후 480x640으로 resize한 dataset** 으로 ACT 정책을 학습/추론한다. 1차 PoC는 단순·빠른 ROI crop+resize 단독으로 baseline을 확보하고, 정밀 instance segmentation은 (a) 결과가 부족할 때 (b) 우리 작업 객체+그리퍼로 fine-tune된 seg에 한해 후속 sprint에서 재평가한다. 성공 기준은 동일 split에서 (원본) vs (ROI crop+resize front + 원본 wrist) vs (원본 + color jitter aug) 세 조건의 eval rollout을 비교하여 어느 조건이 우월한지 또는 그렇지 않다면 그 이유를 문서화하는 것.
 
+## ⚠️ 사고 예방 가이드라인 (2026-05-17 사고 후 추가)
+
+### 1. ffmpeg av1/h264 인코딩 시 `-g <N>` 필수
+- libaom-av1 default GOP = 10,000+ frame → random seek 비용 폭발 → ML 학습 4배 느림
+- **반드시 `-g 30`** (30fps 기준 1초마다 keyframe) 또는 더 짧게
+- 검증: `ffprobe -select_streams v -show_frames -of csv mp4 | grep -c ',I,'` 로 keyframe 개수 확인
+- 14000 frame 기준 470개 이상 정상, 10개 미만 broken
+
+### 2. dataset hub push 시 디렉토리 symlink 따라가지 않음
+- `60_make_processed_dataset.py` 가 wrist/data/meta/episodes를 symlink로 만들지만 hub push가 따라가지 않음
+- **반드시 cp로 변환 후 push**:
+  - `rm $DST/videos/observation.images.wrist_left && cp -r $SRC/.../wrist_left $DST/videos/`
+  - `rm $DST/data && cp -r $SRC/data $DST/`
+  - `rm $DST/meta/episodes && cp -r $SRC/meta/episodes $DST/meta/`
+- Task #22 후속: `60_make_processed_dataset.py` 에 `--copy-mode` 옵션 추가
+
+### 3. validator 한계
+- `validate_dataset_fast.py` 는 packed dataset (1 mp4 안에 여러 episode) 도 [OK] 반환하지만 frame 수만 검증
+- **mp4 keyframe 검증은 별도 ffprobe 필요** (validator 미포함)
+- 향후 validator에 keyframe interval 체크 추가 검토
+
+### 4. Hub re-push 시 cache 충돌
+- L40S 등 학습 머신의 LeRobot cache (`~/.cache/huggingface/lerobot/<repo>/`) 가 옛 버전이면 새 hub 변경분 안 받음
+- dataset 수정 후 학습 머신에서 **반드시 `rm -rf ~/.cache/huggingface/lerobot/<repo>` 후 trigger**
+
+### 5. 학습 wrapper 재실행 시 OUTPUT_DIR checkpoint 충돌
+- `62_train_existing.sh` (또는 61)이 이전 학습의 checkpoint 발견 시 abort
+- broken 학습 결과면 `rm -rf training/lerobot_gpu/outputs/<job_name>` 후 fresh start
+- 정상 학습 결과면 env에 `TRAIN_RESUME=true` 로 재개
+
 ## Locked decisions (확정)
 - **1차 PoC = ROI crop + resize 480x640** (사용자 결정 2026-05-17 + Codex 자문 합의):
   - 작업 영역만 crop → 원본 해상도(480x640)로 resize. 검정/단색 fill 영역 0, 정보 손실 0, latency 0.33ms.
@@ -81,9 +111,18 @@ front_camera가 멀어 객체 디텍팅이 약한 문제를 완화하기 위해,
    - (A) 원본 / (B) **offline** ROI processed front+원본 wrist / (C) **on-the-fly** ROI transform front+원본 wrist / (D) 원본 + color jitter aug
    - ACT 기준. step·batch·lr 고정. 학습 wrapper에 fixed crop+resize transform 등록 (on-the-fly용).
 5. **[TODO]** Phase 4 — Jetson Orin Nano 실시간 추론 wrapper:
-   - `embedded/scripts/lerobot/runtime/policy_daemon.py` 또는 `ShmCameraAdapter` 에서 `lib.roi_preprocess.bgr_uint8_to_act_input` 호출하도록 통합.
-   - **이미 train wrap과 동일 함수 사용 (Phase 2j) → train-infer divergence 0 보장 검증됨.**
-   - ACT inference latency 측정 (Jetson 환경 실측).
+   - 4a) `lib/roi_preprocess.py` 위치 승격: `docs/yolo_lerobot/lib/` → `embedded/scripts/lerobot/lib/` (Codex 6차 권고).
+   - 4b) Smoke wrapper 작성 (1 frame inference 테스트, embedded/scripts/lerobot/runtime/policy_daemon_roi.py 또는 신규).
+   - 4c) **Jetson 메모리 검증** (Codex 6차 권고):
+     - `sudo tegrastats --interval 1000 --logfile /tmp/tegrastats_policy.log` (`nvidia-smi` 는 Jetson 부적합)
+     - 10-30분 soak test (queue/leak 으로 OOM 몇 분 뒤 드러날 수 있음)
+     - Python 내부: `psutil.Process().memory_info().rss`, `torch.cuda.memory_allocated()`, `torch.cuda.memory_reserved()` 1초마다 로깅
+     - 예상 사용량: **2-4 GB** (1-2GB는 낙관적). Orin Nano unified memory + CUDA reserved 포함.
+   - 4d) **메모리 OK 확인 후** S14P31D101-363 통합 결정 (em pull 또는 ShmCameraAdapter cherry-pick).
+   - 4e) **메모리 부족하면 fix**: ACT batch 1 강제, LeRobot video encoding queue 끄기 (AV1 SW encoder 위험), cv2 in-place 처리.
+   - 4f) ⚠️ **ShmCameraAdapter RGB/BGR 함정 점검** (Codex 6차): adapter가 config.color_mode=RGB면 BGR→RGB 변환해서 반환 → 우리 `bgr_uint8_to_act_input()` 호출 직전 채널 명시 확인 필수.
+   - 4g) `policy_daemon.py` 에 env-gated hook 추가 (예: `LEROBOT_ROI_ENABLE=true`).
+   - 4h) ACT inference latency 측정 (Jetson 환경 실측).
 6. **[TODO]** Phase 5 — eval rollout 결과 정리, MR. seg fine-tune 후속 작업 backlog (별도 Jira 티켓).
 
 ## Next action

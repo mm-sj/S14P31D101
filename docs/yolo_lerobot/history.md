@@ -1,5 +1,34 @@
 # History — yolo_lerobot
 
+## 2026-05-17 22:00 Asia/Seoul — Codex 6차 (363 머지 + Jetson 메모리 평가)
+
+- 팀원이 `origin/S14P31D101-363-act-multi-cashing` push (207 files, +3343 -8071). 핵심: `lerobot_camera_adapter.py` (NEW, ShmCameraAdapter 클래스 196 lines).
+- `git merge --no-commit --no-ff` 시뮬레이션 결과 **충돌 없음 ✓** (자동 병합 잘 진행됨). merge abort 후 검토.
+- Codex 6차 자문 (session `019e35ff-eddc-7ab1-8256-9c8122eef012`, job `task-...bj30ou75d`) 결과:
+  - **Q1 메모리**: Jetson Orin Nano 8GB에서 2-4GB 추정 (1-2GB는 낙관적). Unified memory + CUDA reserved 포함.
+  - **Q2 통합**: ROI는 ShmCameraAdapter 내부 X, `policy_daemon` (observation 경계)에서 적용.
+  - **Q3 충돌**: 파일 충돌 위험 낮음. runtime smoke test (policy_daemon import/connect, AutoStop 처리) 필요.
+  - **Q4 머지 전략**: (b) 363이 em 머지 후 우리에서 em pull 추천. (a) 지금 머지는 reviewer 부담 ↑.
+  - **Q5 Phase 4 위치**: lib/roi_preprocess.py 위치 승격 (`embedded/scripts/lerobot/lib/`). policy_daemon.py에 env-gated hook.
+  - **Q6 검증**: `tegrastats` (Jetson은 nvidia-smi 부적합), psutil + torch.cuda.memory_allocated/reserved, 10-30분 soak.
+  - ⚠️ **함정 발견 (큰 위험)**: ShmCameraAdapter는 `config.color_mode=RGB`면 BGR→RGB 변환해서 반환. 그 출력에 우리 `bgr_uint8_to_act_input()` 쓰면 채널 두 번 뒤집힘 → train-infer 분포 완전 다름. raw BGR을 받는 위치에서만 우리 함수 호출.
+- 사용자 결정: **머지 보류** (메모리 검증 안 됐고 363 활용 결정 미정). 우리 push만 유지, 363 머지 X. Phase 4 진입 시 메모리 검증 후 통합 여부 결정.
+
+## 2026-05-17 21:30 Asia/Seoul — Phase 3 학습 재개 + 사고 예방 가이드라인 추가
+
+- dataset 재생성 (60_make_processed_dataset.py `-g 30` fix 적용) + hub re-push 완료.
+  - front 5 mp4 keyframe = 227~499개 (이전 broken 2개 대비 100배+ 개선)
+  - data/meta/episodes/wrist 모두 cp로 변환 (symlink → 실제 파일)
+  - hub 15 files 정상 (data 1 + meta 4 + front 5 + wrist 3)
+- 재생성 중 이상 현상: 60_make 가 5/5 처리 로그 출력했지만 실제 디스크에 file-003, 004만 남음. file-000~002 누락 (원인 불명, race condition 의심). 별도 ffmpeg 호출로 fix.
+- L40S 학습 wrapper checkpoint conflict: broken 학습 결과 `outputs/.../buds_left_lab1to4_roi_masked_act_*` 발견 → 사용자가 `rm -rf` 후 fresh start.
+- **사고 예방 가이드라인 5개 추가** (plan.md 새 섹션):
+  1. ffmpeg 인코딩 시 -g 필수 (libaom-av1 default GOP 비효율)
+  2. hub push 시 디렉토리 symlink 미동작 → cp 변환 필수
+  3. validator는 keyframe 검증 미포함
+  4. dataset 변경 후 학습 머신 cache 비우기 필수
+  5. wrapper checkpoint conflict 시 broken은 rm, 정상은 RESUME
+
 ## 2026-05-17 18:55 Asia/Seoul — Phase 3 학습 사고 진단 (Codex 5차)
 
 - (B) offline lab1to4_roi 학습 GPU 3 (L40S × 4 host, 우리 GPU 3 도둑질 중) 10h10m / 13% (26,601/199,200 step) — 정상의 4배 느림.
