@@ -3,8 +3,8 @@
 - **Jira**: [S14P31D101-368](https://ssafy.atlassian.net/browse/S14P31D101-368)
 - **Branch**: `S14P31D101-368-feat-yolo_mask-001-em`
 - **Worktree**: `/home/gunho/project/master_yolo` (origin/master 81ce70c 기반)
-- **Status**: Phase 2 완료. 공통 preprocessing 모듈 + JPEG aug + golden frame test (60dB) + pipeline consistency 8/8 ✓ + validator packed 지원 fix. Phase 3 학습 ablation 진입 준비.
-- **Last update**: 2026-05-17 08:00 Asia/Seoul
+- **Status**: ⚠️ Phase 3 학습 사고 발견 — `60_make_processed_dataset.py` 에 ffmpeg `-g` 옵션 누락으로 av1 GOP 10,000+ frame이 됨. Codex 5차 진단 (`task-mp9n2pj2-lpwhm9`). fix 완료, dataset 재생성 또는 (C) on-the-fly 전환 필요.
+- **Last update**: 2026-05-17 18:55 Asia/Seoul
 
 ## Goal
 front_camera가 멀어 객체 디텍팅이 약한 문제를 완화하기 위해, **고정 ROI 영역을 crop 후 480x640으로 resize한 dataset** 으로 ACT 정책을 학습/추론한다. 1차 PoC는 단순·빠른 ROI crop+resize 단독으로 baseline을 확보하고, 정밀 instance segmentation은 (a) 결과가 부족할 때 (b) 우리 작업 객체+그리퍼로 fine-tune된 seg에 한해 후속 sprint에서 재평가한다. 성공 기준은 동일 split에서 (원본) vs (ROI crop+resize front + 원본 wrist) vs (원본 + color jitter aug) 세 조건의 eval rollout을 비교하여 어느 조건이 우월한지 또는 그렇지 않다면 그 이유를 문서화하는 것.

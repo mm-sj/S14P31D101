@@ -1,5 +1,26 @@
 # History — yolo_lerobot
 
+## 2026-05-17 18:55 Asia/Seoul — Phase 3 학습 사고 진단 (Codex 5차)
+
+- (B) offline lab1to4_roi 학습 GPU 3 (L40S × 4 host, 우리 GPU 3 도둑질 중) 10h10m / 13% (26,601/199,200 step) — 정상의 4배 느림.
+- data_s 1.0~1.3s, updt_s 0.137s → dataloader bottleneck.
+- 사용자가 같은 host GPU 0의 lb1to4 학습과 비교 (정상 0.33s/step) → 4배 차이.
+- **Codex 5차 자문 (session `019e3581-42e0-7183-aaf2-03cf44a7c4e0`, job `task-mp9n2pj2-lpwhm9`) 결정적 발견**:
+  - **`lab1to4_roi/front/file-000.mp4`: 14,119 frames, 73 kbps, keyframe 2개 (333초 간격)**
+  - 정상 `lb1to4/front/file-000.mp4`: 14,529 frames, 3.44 Mbps, **keyframe 7,269개 (2 frame마다)** → 3,600배 차이
+  - 원인: `60_make_processed_dataset.py` 의 ffmpeg 인코딩에서 **`-g` (keyframe interval) 옵션 누락** → libaom-av1 default = 매우 긴 GOP
+  - 영향: random sample 1장 디코딩 = keyframe부터 평균 수천 frame 순차 디코딩 → 매우 비쌈
+- LeRobot video backend 추가 정보: torchcodec (CPU only, NVDEC AV1 미활용) 또는 pyav.
+- ACT chunk_size=80은 image 80장 아닌 action chunk 길이 (observation delta=None). 즉 batch 16 × 2 cam = step당 32 image 디코딩. front 16장이 각각 수천 frame hidden decode.
+- L40S × 4 host 환경: GPU 0/1 우리 팀, GPU 2/3 다른 팀 (우리 도둑질 중).
+- **fix**: `encoder_args()` 에 `-g 30` 추가 (Codex 권장. 30 fps = 1초마다 keyframe).
+- **사용자 의문 정리** (모두 맞음):
+  - "AV1 인코더 문제?" → ✓ 인코딩 옵션이 디코딩 효율에 영향 (책 목차 비유)
+  - "인코더 2번 안 하려고 해서?" → 횟수보다 두 번째 인코딩이 long-GOP 됨이 문제
+  - "hub 데이터셋인데 왜 느림?" → hub 다운로드는 완료. local mp4 디코딩이 진짜 병목
+- **Codex 최종 권장**: B 즉시 중단, C on-the-fly fresh start (또는 B front 재인코딩 후 재 학습).
+- 다음 sprint: `60_make_processed_dataset.py --unpack` 옵션 + dataset record 시 short GOP 정책.
+
 ## 2026-05-17 08:00 Asia/Seoul
 - Phase 2 전체 완료. Codex 5.5 xhigh 3차 자문(`task-mp8wi8vc-0vacvj`, session `019e32d8...`) 권고 충실 반영:
   - **Phase 2j 공통 preprocessing 모듈** (`docs/yolo_lerobot/lib/roi_preprocess.py`):

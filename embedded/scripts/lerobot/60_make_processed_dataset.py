@@ -114,11 +114,16 @@ def build_filter(mode: str, roi: list[int] | None = None,
 
 
 def encoder_args(codec: str, crf: int | None) -> list[str]:
+    # -g (keyframe interval) 명시 필수 — S14P31D101-368 Phase 2 사고:
+    # libaom-av1은 -g 안 주면 GOP 10,000+ frame 됨 → random seek 비용 폭발
+    # → LeRobot 학습 data_s 1초+/step (정상 0.1초+). Codex 5차 자문 결과.
     if codec == "av1":
         return ["-c:v", "libaom-av1", "-crf", str(crf if crf is not None else 30),
-                "-b:v", "0", "-cpu-used", "8", "-pix_fmt", "yuv420p"]
+                "-b:v", "0", "-cpu-used", "8", "-pix_fmt", "yuv420p",
+                "-g", "30"]
     return ["-c:v", "libx264", "-preset", "fast",
-            "-crf", str(crf if crf is not None else 23), "-pix_fmt", "yuv420p"]
+            "-crf", str(crf if crf is not None else 23), "-pix_fmt", "yuv420p",
+            "-g", "30"]
 
 
 def run_ffmpeg(src: Path, dst: Path, vf: str, enc: list[str], dry_run: bool) -> None:
