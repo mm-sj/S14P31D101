@@ -158,11 +158,7 @@ async def run_mode_sequence(mode: str, task_id: str) -> None:
                 "type": "task_status",
                 "data": {"task_id": task_id, "status": "failed", "target": step_name, "message": reason}
             }, ensure_ascii=False))
-            await manager.broadcast(json.dumps({
-                "type": "mode_change",
-                "data": {"mode": "idle"}
-            }, ensure_ascii=False))
-            logger.error(f"🛑 [{mode}] task={task_id} — [{step_name}] 실패로 시퀀스 중단 → idle (사유: {reason})")
+            logger.error(f"🛑 [{mode}] task={task_id} — [{step_name}] 실패로 시퀀스 중단 (사유: {reason})")
             return
 
     # 모든 단계 완료
@@ -170,11 +166,7 @@ async def run_mode_sequence(mode: str, task_id: str) -> None:
         "type": "task_status",
         "data": {"task_id": task_id, "status": "complete", "target": f"{mode} 정리 완료"}
     }, ensure_ascii=False))
-    await manager.broadcast(json.dumps({
-        "type": "mode_change",
-        "data": {"mode": "idle"}
-    }, ensure_ascii=False))
-    logger.info(f"✅ [{mode}] task={task_id} 전체 시퀀스 완료 → idle")
+    logger.info(f"✅ [{mode}] task={task_id} 전체 시퀀스 완료")
 
 # S14P31D101-136: GPU 시분할 싱글턴 (lifespan에서 start/stop).
 # 실 ACT 브링업 후 `gpu_arbiter.set_act_runtime(act)` 로 주입하면 acquire("ollama")
@@ -289,11 +281,7 @@ async def _execute_policy(task_id: str, action: str, target: str, arm: Optional[
         },
     }, ensure_ascii=False))
 
-    # 액션 수행 후 idle 모드로 복귀 (카메라 시점 원복 및 다음 모드 전환 준비)
-    await manager.broadcast(json.dumps({
-        "type": "mode_change",
-        "data": {"mode": "idle"}
-    }, ensure_ascii=False))
+
 
 
 @app.get("/health")

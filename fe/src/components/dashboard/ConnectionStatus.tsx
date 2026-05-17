@@ -11,8 +11,9 @@ export function ConnectionStatus() {
   const wsConnected = useSystemStore((s) => s.websocketConnected);
   const heartbeat = useSystemStore((s) => s.heartbeat);
 
-  // 마지막 하트비트가 10초 이내면 건강, 아니면 불안정
-  const isHealthy = wsConnected && (heartbeat.lastReceivedAt === 0 || Date.now() - heartbeat.lastReceivedAt < 10_000);
+  // 마지막 하트비트가 15초 이내면 건강, 아니면 불안정.
+  // BE 가 5초 주기로 heartbeat 송신 (be/app/api/ws.py:_heartbeat_loop) — 3× 여유.
+  const isHealthy = wsConnected && (heartbeat.lastReceivedAt === 0 || Date.now() - heartbeat.lastReceivedAt < 15_000);
 
   const status = wsConnected
     ? isHealthy

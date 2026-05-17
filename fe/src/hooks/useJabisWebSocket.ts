@@ -206,7 +206,8 @@ export function useJabisWebSocket() {
           }
 
           // 태스크 상태 변경 → status 별로 분기 (executing 은 진행중 표시만,
-          // complete/failed 일 때만 pendingAction 제거)
+          // complete/failed 일 때만 pendingAction 제거).
+          // 로그 라인에는 task_id(uuid) 노출 X. task_id prefix 로 액션 라벨만 추출.
           case 'task_status': {
             const d = msg.data as {
               taskId: string;
@@ -215,24 +216,20 @@ export function useJabisWebSocket() {
               result?: string;
             };
             const detail = d.target ?? d.result;
+            const actionLabel = d.taskId.startsWith('mode_') ? 'mode_switch'
+              : d.taskId.startsWith('task_') ? 'action'
+              : d.taskId.startsWith('test_') ? 'test'
+              : 'task';
+            const line = `${actionLabel}${detail ? ` — ${detail}` : ''}`;
 
             if (d.status === 'executing') {
-              addLog({
-                level: 'info',
-                message: `[진행중] ${d.taskId}${detail ? ` — ${detail}` : ''}`,
-              });
+              addLog({ level: 'info', message: line });
             } else if (d.status === 'failed') {
               removePendingAction(d.taskId);
-              addLog({
-                level: 'warn',
-                message: `[작업 실패] ${d.taskId}${detail ? ` — ${detail}` : ''}`,
-              });
+              addLog({ level: 'warn', message: line });
             } else {
               removePendingAction(d.taskId);
-              addLog({
-                level: 'info',
-                message: `[작업 완료] ${d.taskId}${detail ? ` — ${detail}` : ''}`,
-              });
+              addLog({ level: 'info', message: line });
             }
             break;
           }

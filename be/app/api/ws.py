@@ -80,10 +80,15 @@ async def broadcast_to_devices(message: str):
 
 
 async def _heartbeat_loop():
-    """30초마다 heartbeat 전송 (FE 연결 상태 확인용)"""
+    """5초마다 heartbeat 전송 (FE 연결 상태 확인용).
+
+    FE ConnectionStatus 는 마지막 heartbeat 후 15초 임계로 'Unstable' 판정.
+    이전 30s 주기에서는 매 사이클 20초가 amber 로 보여 "텔레메트리가 끊긴다" 는
+    오인을 일으켰음. 5s 주기로 단축 + FE 임계 15s 로 3× 여유 확보.
+    """
     start_time = time.time()
     while True:
-        await asyncio.sleep(30)
+        await asyncio.sleep(5)
         uptime_sec = int(time.time() - start_time)
         msg = json.dumps({
             "type": "heartbeat",

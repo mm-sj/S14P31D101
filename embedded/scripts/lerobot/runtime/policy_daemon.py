@@ -741,7 +741,8 @@ class PolicyRuntime:
             raise RestPoseError("rest pose target 로드 실패 — JSON 부재 또는 ARM_SIDE 오설정")
 
         # BiSOFollower → side 별 bus, 단팔 SOFollower fallback
-        if hasattr(self.robot, "left_arm") and hasattr(self.robot, "right_arm"):
+        is_biarm = hasattr(self.robot, "left_arm") and hasattr(self.robot, "right_arm")
+        if is_biarm:
             arm_buses = {
                 "left":  getattr(self.robot.left_arm,  "bus", None),
                 "right": getattr(self.robot.right_arm, "bus", None),
@@ -749,6 +750,37 @@ class PolicyRuntime:
         else:
             side = self.env.get("ARM_SIDE", "right")
             arm_buses = {side: getattr(self.robot, "bus", None)}
+
+        # Option A: rest 이동 중에도 디지털 트윈이 끊기지 않도록 latest_obs 를 push.
+        # 양팔 snapshot 을 미리 떠두어, 사이드 순회 중 다른 팔이 0 으로 점프하지 않게 유지.
+        # fake_obs 키는 inference 실제 obs 와 동일 포맷 (bi-arm: f"{side}_{motor}.pos", 단팔: f"{motor}.pos").
+        snapshot: dict[str, dict[str, float]] = {}
+        if getattr(self, "on_observation", None):
+            for s, b in arm_buses.items():
+                if b is None:
+                    continue
+                try:
+                    snapshot[s] = {k: float(v) for k, v in b.sync_read("Present_Position").items()}
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("rest snapshot read 실패(%s) — fake_obs 미초기화: %s", s, exc)
+
+        def _push_fake_obs(active_side: str, active_goal: dict[str, float]) -> None:
+            if not getattr(self, "on_observation", None):
+                return
+            merged: dict[str, float] = {}
+            # 다른 팔(들)은 snapshot 그대로 유지
+            for s, motors in snapshot.items():
+                src = active_goal if s == active_side else motors
+                prefix = f"{s}_" if is_biarm else ""
+                for k, v in src.items():
+                    merged[f"{prefix}{k}.pos"] = float(v)
+            # snapshot 에 없던 active_side (read 실패) 도 fallback push
+            if active_side not in snapshot:
+                prefix = f"{active_side}_" if is_biarm else ""
+                for k, v in active_goal.items():
+                    merged[f"{prefix}{k}.pos"] = float(v)
+            if merged:
+                self.on_observation(merged)
 
         for side, target in targets.items():
             bus = arm_buses.get(side)
@@ -784,6 +816,8 @@ class PolicyRuntime:
                     bus.sync_write("Goal_Position", goal)
                 except Exception as exc:
                     raise RestPoseError(f"rest sync_write 실패({side}): {exc}") from exc
+
+                _push_fake_obs(side, goal)
                 time.sleep(duration_s / steps)
 
             # 이동 완료 후 Goal=Present 로 정렬 — snap-back 방지 (best-effort)
@@ -794,12 +828,17 @@ class PolicyRuntime:
             try:
                 present = bus.sync_read("Present_Position")
                 bus.sync_write("Goal_Position", present)
+                # snapshot 업데이트 — 이 side 의 종료 자세를 다음 side 의 다른 팔 데이터로 유지
+                if side in snapshot:
+                    snapshot[side] = {k: float(v) for k, v in present.items()}
+                _push_fake_obs(side, {k: float(v) for k, v in present.items()})
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Goal=Present 동기화 실패(%s) — 무시: %s", side, exc)
 
         logger.info("Follower rest pose 이동 완료 (sides=%s)", list(targets.keys()))
 
     def run(self, task_id: str = "daemon", on_observation=None) -> dict[str, str]:
+        self.on_observation = on_observation
         if _estop_seen():
             return {"status": "estop"}
 
@@ -1422,7 +1461,8 @@ async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None
 
                         await ws.send(json.dumps(payload, ensure_ascii=False))
                     except Exception as e:
-                        logger.warning(f"Telemetry loop iteration failed: {e}")
+                        logger.warning(f"Telemetry loop iteration failed (reconnecting): {e}")
+                        break
 
 
                     # watchdog(10초 타임아웃) 회피용 heartbeat 5초마다 전송

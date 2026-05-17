@@ -572,11 +572,15 @@ def _action_log(
             raise RuntimeError("AutoStopEarly")
 
 
-# LeRobot camera key (config name) → BE camera_id 매핑
-# ACT 가 카메라 점유한 동안 lerobot 이 읽은 frame 을 BE 로 미러 → FE 영상 끊김 방지.
-# front (D456) 는 commit 00c49f5 에서 1호기→2호기 이전 후 추가됨.
+# LeRobot camera key (config name) → BE camera_id 매핑.
+# ACT 가 카메라 점유한 동안 lerobot 이 읽은 frame 을 BE 로 미러 — wrist 만 미러,
+# front(D456) 는 미러하지 않음. front 는 top_yolo_runner (1호기) 가 BE 로 송출하며,
+# 여기서 동일 camera_id="top" 으로 중복 송출하면 ColorMode 처리 차이로 R/B 깜빡임 재발 (S14P31D101-362).
+# 모든 카메라가 camera_daemon SHM 기반이므로 wrist_to_server 등 외부 sender 도
+# ACT 진행 중 SHM 에서 그대로 읽을 수 있어 미러는 wrist 도 사실상 redundant.
+# 안전상 wrist 만 유지 (외부 sender 미가동 시 fallback). 향후 wrist 깜빡임 재발 시
+# 빈 dict 로 비우는 게 정답 (policy_daemon FE 송출 책무 0).
 LEROBOT_TO_BE_CAMERA_ID = {
-    "front": "top",
     "wrist_left": "arm-left",
     "wrist_right": "arm-right",
 }
