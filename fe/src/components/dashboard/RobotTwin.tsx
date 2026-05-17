@@ -23,7 +23,7 @@ const IDLE_ANGLES_DEG = [-90, -100, 90, 60, 0];
 const ARM_JOINT_NAMES = ['shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll'] as const;
 
 interface LutJointAngles {
-  left_proximal: number;  
+  left_proximal: number;
   left_distal: number;
   right_proximal: number;
   right_distal: number;
@@ -57,7 +57,7 @@ interface CachedJoints {
 
 export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
   const [robot, setRobot] = useState<URDFRobot | null>(null);
-  const smoothAngles  = useRef<number[]>(IDLE_ANGLES_DEG.map(MathUtils.degToRad));
+  const smoothAngles = useRef<number[]>(IDLE_ANGLES_DEG.map(MathUtils.degToRad));
   const smoothGripper = useRef<number>(0);
   // 조인트 레퍼런스 캐시 — 로봇 로드 후 한 번만 빌드, useFrame에서 문자열 조회 제거
   const jointsRef = useRef<CachedJoints | null>(null);
@@ -99,10 +99,10 @@ export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
     if (!robot) return;
     jointsRef.current = {
       arm: ARM_JOINT_NAMES.map((n) => robot.joints[n] as JointRef | undefined),
-      lp: robot.joints['left_proximal']  as JointRef | undefined,
-      ld: robot.joints['left_distal']    as JointRef | undefined,
+      lp: robot.joints['left_proximal'] as JointRef | undefined,
+      ld: robot.joints['left_distal'] as JointRef | undefined,
       rp: robot.joints['right_proximal'] as JointRef | undefined,
-      rd: robot.joints['right_distal']   as JointRef | undefined,
+      rd: robot.joints['right_distal'] as JointRef | undefined,
     };
   }, [robot]);
 
@@ -113,13 +113,19 @@ export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
     const armState = state[side];
     // 초기값(all zeros)이면 데이터 없음으로 간주 → IDLE_ANGLES_DEG로 lerp
     const hasRealData = armState && armState.angles.some((a) => a !== 0);
-    const angles     = hasRealData ? armState.angles : IDLE_ANGLES_DEG;
+    const angles = hasRealData ? armState.angles : IDLE_ANGLES_DEG;
     const gripperPct = armState?.gripper ?? 0;
     const { arm, lp, ld, rp, rd } = jointsRef.current;
 
     // 1~5축 lerp + 적용 (문자열 조회 없이 캐시된 레퍼런스 사용)
     for (let idx = 0; idx < arm.length; idx++) {
-      const rad = MathUtils.degToRad(angles[idx] ?? 0);
+      // 오른쪽 팔일 경우 거울상(scale X=-1) 시각적 축 반전을 상쇄하기 위해 각도 부호를 뒤집습니다.
+      // - 실제 하드웨어에서 오는 데이터(hasRealData)만 뒤집어야 합니다.
+      // - IDLE_ANGLES_DEG는 왼팔 기준으로 작성되어 있으므로, 거울상 모델에 그대로 넣으면 완벽한 대칭(거울상)이 됩니다.
+      const sign = (hasRealData && side === 'right' && (idx === 0 || idx === 4)) ? -1 : 1;
+      const targetDeg = (angles[idx] ?? 0) * sign;
+      const rad = MathUtils.degToRad(targetDeg);
+
       smoothAngles.current[idx] = MathUtils.lerp(smoothAngles.current[idx], rad, LERP);
       arm[idx]?.setJointValue(smoothAngles.current[idx]);
     }
@@ -139,10 +145,10 @@ export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
         const a = lutCache[i - 1].joint_angles;
         const b = lutCache[i].joint_angles;
         mapped = {
-          left_proximal:  a.left_proximal  + t * (b.left_proximal  - a.left_proximal),
-          left_distal:    a.left_distal    + t * (b.left_distal    - a.left_distal),
+          left_proximal: a.left_proximal + t * (b.left_proximal - a.left_proximal),
+          left_distal: a.left_distal + t * (b.left_distal - a.left_distal),
           right_proximal: a.right_proximal + t * (b.right_proximal - a.right_proximal),
-          right_distal:   a.right_distal   + t * (b.right_distal   - a.right_distal),
+          right_distal: a.right_distal + t * (b.right_distal - a.right_distal),
         };
         break;
       }

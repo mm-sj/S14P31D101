@@ -21,17 +21,21 @@
 ROS2와 Gazebo 시뮬레이터는 초기 7주 MVP 환경에서 제외되며, 개발 직관성이 높은 **순수 Python + 컨테이너 환경**으로 분리 구동합니다.
 
 ```text
-DeskMate_Project/
+S14P31D101/
 ├── docker-compose.yml       # 웹 대시보드(FE) 및 시스템 로직(BE) 통합 실행 프로파일
-├── frontend/                # [React] 오창민 - 웹 기반 대시보드 (디지털 트윈)
-├── backend/                 # [FastAPI] 김강연/박소연 - 상태 조회 및 명령 라우팅 API
-├── jetson_1_perceive/       # 신재혁 - [1호기] YOLOv8, Whisper, MediaPipe 구동부
-└── jetson_2_act/            # 김현준/박소연 - [2호기] Ollama VLM, ACT 모델, 로봇팔 제어(BusLinker)
+├── fe/                      # [React + Vite] 오창민 - 웹 기반 대시보드 (디지털 트윈)
+├── be/                      # [FastAPI] 김강연/박소연 - 상태 조회 및 명령 라우팅 API (2호기에서 구동)
+└── embedded/                # 1호기/2호기 공통 임베디드 코드베이스
+    ├── scripts/             # 1호기 vision_to_server, top_yolo_runner, 2호기 wrist_to_server 등
+    ├── main.py              # 1호기 메인 (wake/STT/LLM/TTS/LCD)
+    ├── network/server.py    # 2호기 WS 서버 (:9000)
+    ├── vision/camera_daemon.py  # 2호기 D456/wrist 데몬 (:8001 SHM+WS)
+    └── scripts/lerobot/runtime/policy_daemon.py  # 2호기 ACT 정책 데몬
 ```
 
 ### 컨테이너(Docker)와 로컬 환경(uv)의 완전 분리
-* **`frontend` / `backend`**: 도커 컨테이너화하여 `docker-compose`로 띄웁니다.
-* **`jetson_1_perceive` / `jetson_2_act`**: GPU 하드웨어 가속 리소스 및 USB 모터 제어 포트를 독점하므로 컨테이너에 올리지 않습니다. 젯슨 내부에서 **Python 3.12 + `uv` 패키지 관리자**를 사용하여 직접 가상환경을 구축하고 실행합니다.
+* **`fe` / `be`**: 도커 컨테이너화하여 `docker-compose`로 띄웁니다 (BE는 2호기에서 컨테이너 구동).
+* **`embedded` (1호기/2호기 둘 다)**: GPU 하드웨어 가속 리소스 및 USB 모터 제어 포트를 독점하므로 컨테이너에 올리지 않습니다. 젯슨 내부에서 **Python 3.12 + `uv` 패키지 관리자**를 사용하여 직접 가상환경을 구축하고 실행합니다.
 
 ---
 
@@ -40,7 +44,8 @@ DeskMate_Project/
 장비는 2대뿐이고 팀원은 6명이므로, 물리 팔(Arm)의 필요 유무에 따라 작업을 명확하게 끊어야 병목 현상이 생기지 않습니다.
 
 ### 1호기: 눈과 귀 (Perceive)
-* **포트 배정**: USB1(`D456 깊이카메라`), USB2(`마이크`), USB3(`스피커`), M.2(`무선랜카드`)
+* **포트 배정**: USB1(`D405 깊이카메라` — 사용자 정면/자세 감지), USB2(`Jabra 마이크`), USB3(`스피커`), USB4(`ESP32 LCD`, `/dev/ttyUSB0`), M.2(`무선랜카드`)
+* _※ 2호기 카메라 (`D456 Top`, `wrist L/R`) 는 2호기에서 직접 점유하고, 1호기는 ws://2호기:8001/camera/top 으로 D456 JPEG 만 받아 YOLO 처리합니다._
 * **원격 개발 포인트**:
   * 1호기는 물리적인 로봇 팔이 달려있지 않기 때문에, 상대적으로 개발자들이 **자율적으로 SSH를 스핀업**해서 각종 모델(MediaPipe, YOLOv8)이나 STT/TTS 모듈 코드를 병렬로 개발하기 좋습니다.
 

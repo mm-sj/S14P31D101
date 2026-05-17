@@ -10,7 +10,10 @@ def run_process(name, command, cwd=None, env=None, use_uv=True):
     cmd = command
     if use_uv:
         cmd = f"uv run {command}"
-    cmd = f"exec {cmd}"
+    # POSIX 셸에서만 exec 적용 — bash→uv→python 계층 제거로 os.killpg 가 python 에 직통.
+    # Windows cmd 에는 exec 명령이 없어 그대로 붙이면 깨짐 (S14P31D101-362 의 exec 추가 보완).
+    if os.name != 'nt':
+        cmd = f"exec {cmd}"
 
     full_env = os.environ.copy()
     if env:

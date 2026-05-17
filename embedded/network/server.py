@@ -19,7 +19,7 @@ logger = logging.getLogger("Jabis2_Server")
 
 # embedded/ 루트 경로 (network/server.py 기준 두 단계 위)
 EMBEDDED_ROOT = Path(__file__).parent.parent
-POLICY_DAEMON_SOCKET = Path("/tmp/policy_daemon.sock")
+POLICY_DAEMON_SOCKET = Path(os.environ.get("POLICY_DAEMON_SOCKET", "/tmp/policy_daemon.sock"))
 
 # =============================================================
 # 🦾 모드별 순차 Policy 정의
@@ -36,36 +36,28 @@ POLICY_DAEMON_SOCKET = Path("/tmp/policy_daemon.sock")
 #
 MODE_STEPS: dict[str, list[tuple[str, str]]] = {
     # ── 외출 모드 ───────────────────────────────────────────────
-    # ACT 모델 변경: 아래 profile 이름을 새 eval_*.env 파일명으로 바꾸세요.
     "outing": [
-        ("버즈, 차키, 카드키 트레이에 모두 놓기", "desk_clear_left"),   # → config/lerobot/eval_desk_clear_left.env
-        
-        # keys 정책 새 direct 학습 완료 시 주석 해제
-        # ("버즈 트레이에 놓기", "buds_left") ,   # → config/lerobot/eval_buds_left.env
-        # ("차키 트레이에 놓기", "keys_left"),   # → config/lerobot/eval_keys_left.env
+        ("버즈 트레이에 놓기", "buds_remove"),
+        ("카드키 트레이에 놓기", "card_remove"),
     ],
-
-    # ── 집중 모드 ───────────────────────────────────────────────
-    # ACT 모델 변경: 학습 완료 후 아래 profile 이름을 채우세요. 지금은 steps 없음 = 로봇 정지 상태.
-    # "focus": [
-    #     ("단계 이름", "eval profile"),
-    # ],
-
     # ── 영화 모드 ───────────────────────────────────────────────
-    # "movie": [
-    #     ("단계 이름", "eval profile"),
-    # ],
-
+    "movie": [
+        ("흰 마우스 치우기", "wm_remove"),
+        ("코딩키보드 밀기", "kboard_create_bimanual"),
+    ],
     # ── 게임 모드 ───────────────────────────────────────────────
-    # "game": [
-    #     ("단계 이름", "eval profile"),
-    # ],
+    "game": [
+        ("split 키보드 가져다 놓기", "kboard_creat"),
+        ("검은 마우스 가져오기", "bm_remove"),
+    ],
+    # ── 집중 모드 ───────────────────────────────────────────────
+    # ML 모델 안 씀 — 항목 미정의 = MODE_STEPS.get("focus", []) → [] → 즉시 complete
 }
 # ⬆️  ACT 모델을 바꾸거나 새 모드를 추가할 때는 여기만 수정하세요 ⬆️
 # =============================================================
 
 
-async def _run_policy_step(profile: str, step_name: str, task_id: str) -> bool:
+async def _run_policy_step(profile: str, step_name: str, task_id: str) -> tuple[bool, str]:
     """policy daemon 으로 정책 1 step 실행. POLICY_DAEMON=on(기본) 일 때 bash fallback 없음.
 
     데몬 모드에서 bash fallback은 orphan 프로세스를 만들어 Ctrl+C 후에도 로봇이
@@ -98,15 +90,18 @@ async def _run_policy_step(profile: str, step_name: str, task_id: str) -> bool:
             status = response.get("status")
             if status == "done":
                 logger.info(f"✅ [{step_name}] daemon 완료")
-                return True
+                return True, "success"
             if status == "estop":
                 logger.error(f"🛑 [{step_name}] daemon E-STOP 감지")
-                return False
+                return False, "estop"
+            
+            err_msg = response.get("msg") or f"daemon response error: {status}"
             logger.error("❌ [%s] daemon 응답 실패: %s (bash fallback 비활성화)", step_name, response)
-            return False
+            return False, err_msg
         except (FileNotFoundError, ConnectionRefusedError, TimeoutError, asyncio.TimeoutError, OSError, json.JSONDecodeError) as exc:
+            err_msg = f"daemon connection error: {exc}"
             logger.error("❌ [%s] daemon 사용 불가: %s (bash fallback 비활성화 — POLICY_DAEMON=off 로 강제 우회 가능)", step_name, exc)
-            return False
+            return False, err_msg
 
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -123,13 +118,13 @@ async def _run_policy_step(profile: str, step_name: str, task_id: str) -> bool:
         await proc.wait()
         if proc.returncode == 0:
             logger.info(f"✅ [{step_name}] 완료")
-            return True
+            return True, "success"
         else:
             logger.error(f"❌ [{step_name}] policy 실패 (returncode={proc.returncode})")
-            return False
+            return False, f"bash policy runner exited with code {proc.returncode}"
     except Exception as exc:
         logger.error(f"❌ [{step_name}] 예외 발생: {exc}")
-        return False
+        return False, f"bash policy runner exception: {exc}"
 
 
 async def run_mode_sequence(mode: str, task_id: str) -> None:
@@ -156,18 +151,18 @@ async def run_mode_sequence(mode: str, task_id: str) -> None:
             "data": {"task_id": task_id, "status": "executing", "target": step_name}
         }, ensure_ascii=False))
 
-        success = await _run_policy_step(profile, step_name, task_id)
+        success, reason = await _run_policy_step(profile, step_name, task_id)
         if not success:
             # 한 단계라도 실패하면 즉시 중단
             await manager.broadcast(json.dumps({
                 "type": "task_status",
-                "data": {"task_id": task_id, "status": "failed", "target": step_name}
+                "data": {"task_id": task_id, "status": "failed", "target": step_name, "message": reason}
             }, ensure_ascii=False))
             await manager.broadcast(json.dumps({
                 "type": "mode_change",
                 "data": {"mode": "idle"}
             }, ensure_ascii=False))
-            logger.error(f"🛑 [{mode}] task={task_id} — [{step_name}] 실패로 시퀀스 중단 → idle")
+            logger.error(f"🛑 [{mode}] task={task_id} — [{step_name}] 실패로 시퀀스 중단 → idle (사유: {reason})")
             return
 
     # 모든 단계 완료
@@ -288,10 +283,18 @@ async def _execute_policy(task_id: str, action: str, target: str, arm: Optional[
             "task_id": task_id,
             "status": status,
             "action": action,
+            "target": target,
             "policy_name": result["policy_name"],
             "message": result["message"],
         },
     }, ensure_ascii=False))
+
+    # 액션 수행 후 idle 모드로 복귀 (카메라 시점 원복 및 다음 모드 전환 준비)
+    await manager.broadcast(json.dumps({
+        "type": "mode_change",
+        "data": {"mode": "idle"}
+    }, ensure_ascii=False))
+
 
 @app.get("/health")
 def health_check():

@@ -22,10 +22,23 @@ if [ -f "$HOST_LOCAL_ENV" ]; then
     set +a
 fi
 
+# S14P31D101-363: TaskDoneChecker 진단 (ACT done_pose 들썩임 측정용)
+# 끄려면 두 줄 주석. (TASK_STABLE_THRESHOLD / TOLERANCE 는 production/*.env 가 우선이라 여기서 export 무용 — 그쪽에서 관리.)
+export TASK_DEBUG_POSE_DIAG=1
+export TASK_DEBUG_CSV=/tmp/task_motors.csv
+
 export POLICY_DAEMON
 
-echo "🦾 2호기 가동 시작 (PolicyDaemon:$POLICY_DAEMON, L-Arm:$L_ARM, R-Arm:$R_ARM, L-ArmCam:$L_ARM_CAM, R-ArmCam:$R_ARM_CAM)"
+# S14P31D101-363: 모든 자식 stdout/stderr 를 /tmp/j2.log 로 tee → 진단용.
+# - PYTHONUNBUFFERED=1: Python 출력 buffering 끔 (실시간 tee).
+# - `: > "$LOG"`: 매 실행마다 truncate (이전 잔재 헷갈림 방지).
+LOG="/tmp/j2.log"
+: > "$LOG"
+export PYTHONUNBUFFERED=1
+echo "[j2.sh] log -> $LOG" | tee -a "$LOG"
+
+echo "🦾 2호기 가동 시작 (PolicyDaemon:$POLICY_DAEMON, L-Arm:$L_ARM, R-Arm:$R_ARM, L-ArmCam:$L_ARM_CAM, R-ArmCam:$R_ARM_CAM)" | tee -a "$LOG"
 uv run python run_master.py --node j2 \
     --top-cam $TOP_CAM \
     --left-arm $L_ARM --right-arm $R_ARM \
-    --left-arm-cam $L_ARM_CAM --right-arm-cam $R_ARM_CAM
+    --left-arm-cam $L_ARM_CAM --right-arm-cam $R_ARM_CAM 2>&1 | tee -a "$LOG"
