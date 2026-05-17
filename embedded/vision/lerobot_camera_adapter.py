@@ -18,6 +18,8 @@ import logging
 import time
 from typing import Any, Optional
 
+import os
+
 import cv2
 import numpy as np
 
@@ -26,10 +28,17 @@ from vision.camera_client import CameraClient
 logger = logging.getLogger("lerobot_camera_adapter")
 
 # LeRobot 카메라 키 → camera_daemon SHM ID
+# 단팔 모드 (so_follower) 와 양팔 모드 (bi_so_follower 가 자동 prefix 부여) 둘 다 지원.
 LEROBOT_TO_DAEMON_ID = {
+    # 단팔 모드 (so_follower / so101_follower)
     "front": "top",
     "wrist_left": "arm-left",
     "wrist_right": "arm-right",
+    # 양팔 모드 (bi_so_follower 가 left_/right_ prefix 자동 부여)
+    # bi_so_follower._cameras_ft (bi_so_follower.py:78-86) 참조
+    "left_front": "top",
+    "left_wrist": "arm-left",
+    "right_wrist": "arm-right",
 }
 
 
@@ -42,7 +51,26 @@ class ShmCameraAdapter:
 
     def __init__(self, lerobot_key: str, config: Any) -> None:
         self._lerobot_key = lerobot_key
-        self._daemon_id = LEROBOT_TO_DAEMON_ID.get(lerobot_key, lerobot_key)
+        # 1차: 직접 키 매핑 (단팔 + 양팔 prefixed 키 둘 다 cover)
+        daemon_id = LEROBOT_TO_DAEMON_ID.get(lerobot_key)
+        # 2차: bi_so_follower 자식 arm 안에서는 wrist 키가 left/right 충돌.
+        # V4L2 device path 를 EVAL_WRIST_LEFT_DEVICE / EVAL_WRIST_RIGHT_DEVICE 와
+        # 비교해서 disambiguate.
+        if daemon_id is None:
+            device = str(getattr(config, "index_or_path", "") or "")
+            if device:
+                if device == os.environ.get("EVAL_WRIST_LEFT_DEVICE", ""):
+                    daemon_id = "arm-left"
+                elif device == os.environ.get("EVAL_WRIST_RIGHT_DEVICE", ""):
+                    daemon_id = "arm-right"
+        # 3차: fallback (이전 동작 유지) — 로그로 추적
+        if daemon_id is None:
+            daemon_id = lerobot_key
+            logger.warning(
+                "ShmCameraAdapter: lerobot_key=%r 매핑 실패. SHM ID=%r 로 시도.",
+                lerobot_key, daemon_id,
+            )
+        self._daemon_id = daemon_id
 
         # config 에서 메타데이터 추출 (RealSenseCameraConfig / OpenCVCameraConfig)
         self._color_mode_is_rgb = self._detect_rgb_mode(config)

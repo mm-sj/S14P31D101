@@ -164,7 +164,7 @@ def apply_act_queue_fastpath_patch() -> None:
 
 _TIMING_COUNTERS: dict[str, int] = {}
 _ACTION_LOG_COUNTER = 0
-_ACTION_HISTORY: deque[dict[str, dict[str, float]]] = deque(maxlen=30)
+_ACTION_HISTORY: deque[dict[str, dict[str, float]]] = deque(maxlen=90)
 _MOTOR_ORDER = (
     "shoulder_pan",
     "shoulder_lift",
@@ -348,7 +348,7 @@ def _update_action_history(
     delta_by_motor: dict[str, float],
 ) -> None:
     global _ACTION_HISTORY
-    window = int(os.environ.get("LEROBOT_ACTION_LOG_SPAN_WINDOW", "30"))
+    window = int(os.environ.get("LEROBOT_ACTION_LOG_SPAN_WINDOW", "90"))
     if window > 0 and _ACTION_HISTORY.maxlen != window:
         entries = list(_ACTION_HISTORY)[-window:]
         _ACTION_HISTORY = deque(entries, maxlen=window)
@@ -552,6 +552,24 @@ def _action_log(
             clamp_by_motor,
             motor_status,
         )
+
+    # ---------------------------------------------------------
+    # Auto-stop (Early Stopping) Heuristic
+    # 최소 3초(90프레임) 진행 후, 최근 윈도우(기본 30프레임=1초) 내 움직임이 1.5도 미만이면 조기 종료
+    # ---------------------------------------------------------
+    import os
+    auto_stop_enabled = os.environ.get("LEROBOT_AUTO_STOP_ENABLE", "false").strip().lower() == "true"
+    auto_stop_min_steps = int(os.environ.get("LEROBOT_AUTO_STOP_MIN_STEPS", "90"))
+    auto_stop_threshold = float(os.environ.get("LEROBOT_AUTO_STOP_THRESHOLD", "1.5"))
+
+    if auto_stop_enabled and _ACTION_LOG_COUNTER > auto_stop_min_steps:
+        tspan = _max_abs_span('target')
+        sspan = _max_abs_span('present')
+        # target(목표 궤적)과 present(실제 로봇 팔) 둘 다 거의 멈췄을 때만 종료
+        if tspan < auto_stop_threshold and sspan < auto_stop_threshold:
+            print(f"\\n🚨 [auto_stop] 작업 완료 감지! (최근 움직임 없음: target_span={tspan:.2f}, present_span={sspan:.2f})")
+            print("🚨 [auto_stop] 조기 종료(Early Stopping)를 실행합니다.\\n", flush=True)
+            raise RuntimeError("AutoStopEarly")
 
 
 # LeRobot camera key (config name) → BE camera_id 매핑

@@ -4,6 +4,10 @@ FRONT_CAM="on"
 TOUCH_PANEL="on"
 SPEAKER_AND_MIC="on"
 POSTURE_CONFIG="test"   # prod=30분 / test=10초
+# 2호기 LAN 직결 IP — robot-server WS (ws_publisher) + camera_daemon WS (top_yolo_runner) 둘 다
+export BACKEND_HOST="192.168.10.2"
+export CAMERA_DAEMON_REMOTE_HOST="192.168.10.2"
+""""
 # ----------------------------------------
 # camera_daemon 은 시스템 표준 — run_master.py 가 항상 자동 기동.
 #   1호기: D405 점유 + 자체 자세 감지용 SHM 배포
