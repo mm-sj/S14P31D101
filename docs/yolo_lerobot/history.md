@@ -1,5 +1,20 @@
 # History — yolo_lerobot
 
+## 2026-05-18 00:50 Asia/Seoul — Phase 4 추론 wrapper 작성 + 추론 환경 = 노트북으로 변경
+
+- 사용자 결정: **Jetson 이전 포기, 추론도 노트북에서 진행**. Jetson 셋업 부담 + 메모리 8GB 빡빡 → 본 sprint 마무리 위해 단순화. Jetson 작업은 `docs/jetson_record_setup/` 다음 sprint backlog로 보존.
+- Phase 4 노트북 추론 wrapper 작성 완료:
+  - 4a) `docs/yolo_lerobot/lib/roi_preprocess.py` → `embedded/scripts/lerobot/lib/roi_preprocess.py` 위치 승격 (Codex 6차 권고).
+  - 4b) `embedded/scripts/lerobot/runtime/apply_roi_patch.py` (monkey-patch):
+    - env `LEROBOT_ROI_ENABLE=true` 면 `SOFollower.get_observation()` / `BiSoFollower.get_observation()` 에 hook 적용
+    - obs dict 안의 front 카메라 (default: `front` / `left_front`) 만 crop+resize, wrist 원본 유지
+    - sanity test 통과 (`apply_roi_patch.py` 단독 실행 시 patch 적용 확인)
+  - 4c) `embedded/scripts/lerobot/33_run_policy_roi.sh` wrapper:
+    - 32_run_policy.sh 위임 + PYTHONSTARTUP 으로 apply_roi_patch 자동 활성
+    - 두 모델 비교 환경 (`32` = 원본 / `33` = ROI 적용) 일관된 패턴.
+- 단순화된 영향: Jetson 메모리 검증·tegrastats·363 머지·NVENC 우려 모두 본 sprint 범위 밖. 다음 sprint backlog.
+- 다음: L40S `lab1to4_roi` 학습 끝나면 노트북에서 33_run_policy_roi.sh 실행해 (A) 원본 vs (B) ROI 비교.
+
 ## 2026-05-17 22:00 Asia/Seoul — Codex 6차 (363 머지 + Jetson 메모리 평가)
 
 - 팀원이 `origin/S14P31D101-363-act-multi-cashing` push (207 files, +3343 -8071). 핵심: `lerobot_camera_adapter.py` (NEW, ShmCameraAdapter 클래스 196 lines).

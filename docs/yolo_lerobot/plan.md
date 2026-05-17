@@ -3,8 +3,8 @@
 - **Jira**: [S14P31D101-368](https://ssafy.atlassian.net/browse/S14P31D101-368)
 - **Branch**: `S14P31D101-368-feat-yolo_mask-001-em`
 - **Worktree**: `/home/gunho/project/master_yolo` (origin/master 81ce70c 기반)
-- **Status**: ⚠️ Phase 3 학습 사고 발견 — `60_make_processed_dataset.py` 에 ffmpeg `-g` 옵션 누락으로 av1 GOP 10,000+ frame이 됨. Codex 5차 진단 (`task-mp9n2pj2-lpwhm9`). fix 완료, dataset 재생성 또는 (C) on-the-fly 전환 필요.
-- **Last update**: 2026-05-17 18:55 Asia/Seoul
+- **Status**: Phase 4 추론 wrapper 작성 완료 (apply_roi_patch.py + 33_run_policy_roi.sh). **추론 환경 = 노트북** (사용자 결정 2026-05-18, Jetson 이전은 다음 sprint backlog). L40S `lab1to4_roi` 학습 결과 기다리는 중.
+- **Last update**: 2026-05-18 00:50 Asia/Seoul
 
 ## Goal
 front_camera가 멀어 객체 디텍팅이 약한 문제를 완화하기 위해, **고정 ROI 영역을 crop 후 480x640으로 resize한 dataset** 으로 ACT 정책을 학습/추론한다. 1차 PoC는 단순·빠른 ROI crop+resize 단독으로 baseline을 확보하고, 정밀 instance segmentation은 (a) 결과가 부족할 때 (b) 우리 작업 객체+그리퍼로 fine-tune된 seg에 한해 후속 sprint에서 재평가한다. 성공 기준은 동일 split에서 (원본) vs (ROI crop+resize front + 원본 wrist) vs (원본 + color jitter aug) 세 조건의 eval rollout을 비교하여 어느 조건이 우월한지 또는 그렇지 않다면 그 이유를 문서화하는 것.
@@ -110,10 +110,21 @@ front_camera가 멀어 객체 디텍팅이 약한 문제를 완화하기 위해,
 4. **[TODO]** Phase 3 — Ablation 학습: 동일 split·동일 step·동일 lr로 비교:
    - (A) 원본 / (B) **offline** ROI processed front+원본 wrist / (C) **on-the-fly** ROI transform front+원본 wrist / (D) 원본 + color jitter aug
    - ACT 기준. step·batch·lr 고정. 학습 wrapper에 fixed crop+resize transform 등록 (on-the-fly용).
-5. **[TODO]** Phase 4 — Jetson Orin Nano 실시간 추론 wrapper:
-   - 4a) `lib/roi_preprocess.py` 위치 승격: `docs/yolo_lerobot/lib/` → `embedded/scripts/lerobot/lib/` (Codex 6차 권고).
-   - 4b) Smoke wrapper 작성 (1 frame inference 테스트, embedded/scripts/lerobot/runtime/policy_daemon_roi.py 또는 신규).
-   - 4c) **Jetson 메모리 검증** (Codex 6차 권고):
+5. **[IN PROGRESS]** Phase 4 — **노트북** 실시간 추론 wrapper (사용자 결정 2026-05-18: Jetson 이전 포기, 다음 sprint backlog):
+   - 4a) ✅ `lib/roi_preprocess.py` 위치 승격: `docs/yolo_lerobot/lib/` → `embedded/scripts/lerobot/lib/` (Codex 6차 권고).
+   - 4b) ✅ `apply_roi_patch.py` (monkey-patch SOFollower/BiSoFollower.get_observation, env LEROBOT_ROI_ENABLE 활성화).
+   - 4c) ✅ `33_run_policy_roi.sh` wrapper (32_run_policy.sh + LEROBOT_ROI_ENABLE=true).
+   - 4d) ⏳ 학습 (B) lab1to4_roi 끝나기 기다림 → 모델 hub push 자동.
+   - 4e) ⏳ 노트북에서 두 모델 비교:
+     - [A 원본]  `./scripts/lerobot/32_run_policy.sh <buds_left_la1to4_act_*>`  (ROI 안 함)
+     - [B ROI ]  `./scripts/lerobot/33_run_policy_roi.sh <buds_left_lab1to4_roi_*>`  (ROI 적용)
+   - 4f) ⏳ MR (대상 em).
+
+   ~~(Jetson 이전 작업은 docs/jetson_record_setup/ 다음 sprint backlog)~~
+
+5b. **[TODO, 본 sprint 무관]** Jetson 이전 PoC: `docs/jetson_record_setup/plan.md` — 메모리 검증·363 통합·tegrastats 등. 본 sprint 완료 후 별도 Jira 티켓.
+
+~~기존 Jetson 메모리 검증 단계 (4c-4h)는 다음 sprint로~~:
      - `sudo tegrastats --interval 1000 --logfile /tmp/tegrastats_policy.log` (`nvidia-smi` 는 Jetson 부적합)
      - 10-30분 soak test (queue/leak 으로 OOM 몇 분 뒤 드러날 수 있음)
      - Python 내부: `psutil.Process().memory_info().rss`, `torch.cuda.memory_allocated()`, `torch.cuda.memory_reserved()` 1초마다 로깅
