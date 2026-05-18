@@ -13,8 +13,6 @@ export function DeskEnv({ position, rotation }: DeskEnvProps) {
   useEffect(() => {
     scene.traverse((node: any) => {
       if (node.isMesh) {
-        node.castShadow = true;
-        node.receiveShadow = true;
         // 위치가 변하지 않으므로 매 프레임 행렬 재계산 건너뜀
         node.matrixAutoUpdate = false;
         node.updateMatrix();

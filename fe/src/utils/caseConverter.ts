@@ -5,18 +5,25 @@
 
 /**
  * snake_case 문자열 → camelCase 변환
+ * 숫자 포함 키도 처리 — position_3d → position3d
  * @example snakeToCamelStr('joint_state') // 'jointState'
+ * @example snakeToCamelStr('position_3d') // 'position3d'
  */
 function snakeToCamelStr(str: string): string {
-  return str.replace(/_([a-z])/g, (_, char: string) => char.toUpperCase());
+  return str.replace(/_([a-z0-9])/g, (_, char: string) => char.toUpperCase());
 }
 
 /**
  * camelCase 문자열 → snake_case 변환
+ * 숫자 경계도 처리 — position3d → position_3d
  * @example camelToSnakeStr('jointState') // 'joint_state'
+ * @example camelToSnakeStr('position3d') // 'position_3d'
  */
 function camelToSnakeStr(str: string): string {
-  return str.replace(/[A-Z]/g, (char) => `_${char.toLowerCase()}`);
+  return str
+    .replace(/([a-z])([A-Z])/g, '$1_$2')
+    .replace(/([a-z])([0-9])/g, '$1_$2')
+    .toLowerCase();
 }
 
 /**
