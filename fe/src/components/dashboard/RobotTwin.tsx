@@ -10,8 +10,9 @@ import { useFrame } from '@react-three/fiber';
 import { useRobotStore } from '@/stores/useRobotStore';
 import URDFLoader from 'urdf-loader';
 import type { URDFRobot } from 'urdf-loader';
-import { Mesh, MathUtils, Object3D } from 'three';
+import { MathUtils } from 'three';
 
+// 60FPS 기준 lerp 계수. useFrame delta로 정규화해 프레임율 변동에도 일정한 속도.
 const LERP = 0.2;
 
 // ─── idle 자세 조정 (도 단위) ───────────────────
@@ -79,20 +80,6 @@ export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
     });
   }, []);
 
-  // 그림자 세팅 — STL/DAE 비동기 로드 대응을 위해 별도 effect 에서 polling.
-  useEffect(() => {
-    if (!robot) return;
-    const applyToTree = () => {
-      robot.traverse((c: Object3D) => {
-        if (!(c instanceof Mesh)) return;
-        c.castShadow = true;
-        c.receiveShadow = true;
-      });
-    };
-    applyToTree();
-    const timers = [100, 300, 600, 1000].map((ms) => setTimeout(applyToTree, ms));
-    return () => timers.forEach(clearTimeout);
-  }, [robot]);
 
   // 로봇 로드 완료 시 조인트 레퍼런스 캐시 빌드
   useEffect(() => {
@@ -106,8 +93,11 @@ export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
     };
   }, [robot]);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     if (!robot || !lutCache || !jointsRef.current) return;
+
+    // 프레임율 독립 lerp 계수 — 60FPS 기준 LERP 를 실제 delta(초)로 정규화
+    const t = 1 - Math.pow(1 - LERP, delta * 60);
 
     const state = useRobotStore.getState().jointState;
     const armState = state[side];
@@ -126,12 +116,12 @@ export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
       const targetDeg = (angles[idx] ?? 0) * sign;
       const rad = MathUtils.degToRad(targetDeg);
 
-      smoothAngles.current[idx] = MathUtils.lerp(smoothAngles.current[idx], rad, LERP);
+      smoothAngles.current[idx] = MathUtils.lerp(smoothAngles.current[idx], rad, t);
       arm[idx]?.setJointValue(smoothAngles.current[idx]);
     }
 
     // PincOpen 그리퍼 링키지 LUT 매핑
-    smoothGripper.current = MathUtils.lerp(smoothGripper.current, gripperPct, LERP);
+    smoothGripper.current = MathUtils.lerp(smoothGripper.current, gripperPct, t);
     const motorAngleDeg = smoothGripper.current * 130;
     const clamped = Math.max(
       lutCache[0].motor_deg,
