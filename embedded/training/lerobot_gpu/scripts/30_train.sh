@@ -111,6 +111,18 @@ if [[ -n "${TRAIN_LR:-}" ]]; then
   CMD+=("--policy.optimizer_lr=${TRAIN_LR}")
 fi
 
+# resume=true 일 때 lerobot-train 은 --config_path 를 필수로 요구한다 (validate 단계에서
+# "A config_path is expected when resuming a run" ValueError). 마지막 체크포인트의
+# train_config.json 을 자동 첨부.
+if [[ "${TRAIN_RESUME}" == "true" ]]; then
+  RESUME_CONFIG="${TRAIN_OUTPUT_DIR}/checkpoints/last/pretrained_model/train_config.json"
+  if [[ ! -f "$RESUME_CONFIG" ]]; then
+    echo "[error] TRAIN_RESUME=true 인데 config 없음: $RESUME_CONFIG"
+    exit 1
+  fi
+  CMD+=("--config_path=$RESUME_CONFIG")
+fi
+
 # LOG_DIR 을 OUTPUT_DIR 안에 두면 lerobot-train validate 의 output_dir.is_dir()
 # 체크에 항상 걸려 FileExistsError 가 난다 (resume=False 일 때). 별도 위치로 분리.
 LOG_DIR="outputs/_train_logs/${TRAIN_JOB_NAME}"
