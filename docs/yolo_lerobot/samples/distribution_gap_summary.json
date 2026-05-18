@@ -1,0 +1,37 @@
+{
+  "samples": 30,
+  "roi": [
+    80,
+    80,
+    480,
+    360
+  ],
+  "target_hw": [
+    480,
+    640
+  ],
+  "pixel": {
+    "psnr_mean_db": 42.1,
+    "psnr_min_db": 40.97,
+    "ssim_mean": 0.9911,
+    "ssim_min": 0.9898
+  },
+  "normalized_tensor": {
+    "abs_diff_channel_mean_rgb": [
+      0.02239999920129776,
+      0.017400000244379044,
+      0.027499999850988388
+    ],
+    "abs_diff_channel_max_rgb": [
+      0.667900025844574,
+      0.630299985408783,
+      0.7669000029563904
+    ]
+  },
+  "resnet18_feat": {
+    "l2_offline_vs_onthefly_mean": 1.667,
+    "cosine_sim_mean": 0.9965,
+    "within_offline_l2_mean": 2.268,
+    "ratio_cross_over_within": 0.735
+  }
+}

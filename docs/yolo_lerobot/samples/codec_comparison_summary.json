@@ -1,0 +1,40 @@
+{
+  "roi": [
+    80,
+    80,
+    480,
+    360
+  ],
+  "target_hw": [
+    480,
+    640
+  ],
+  "samples": 30,
+  "source_mp4": "/home/gunho/.cache/huggingface/lerobot/ssafy-d101/buds_left_la1/videos/observation.images.front/chunk-000/file-000.mp4",
+  "encoding_time_seconds": {
+    "libaom_av1": 329.65,
+    "h264_nvenc": 0.99,
+    "speedup": 333.65
+  },
+  "file_size_kb": {
+    "libaom_av1": 23607.0,
+    "h264_nvenc": 7641.0
+  },
+  "av1_off_vs_onthefly": {
+    "psnr_mean_db": 48.61,
+    "psnr_min_db": 40.5,
+    "resnet_l2_cross_mean": 0.67,
+    "resnet_l2_within_mean": 2.62,
+    "cosine_sim_mean": 0.9993,
+    "ratio_cross_over_within": 0.256
+  },
+  "nvenc_off_vs_onthefly": {
+    "psnr_mean_db": 44.75,
+    "psnr_min_db": 42.64,
+    "resnet_l2_cross_mean": 1.599,
+    "resnet_l2_within_mean": 2.624,
+    "cosine_sim_mean": 0.9968,
+    "ratio_cross_over_within": 0.609
+  },
+  "verdict": "✓ NVENC OK — libaom-av1 와 비슷, 채택 안전"
+}
