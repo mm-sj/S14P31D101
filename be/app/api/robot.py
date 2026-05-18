@@ -364,7 +364,7 @@ async def set_mode(body: ModeSwitch, session: Session = Depends(get_session)):
         },
     })
 
-    # 3. 실연결 실패 시 mock 모드 아니면 FE 롤백 유도 (4xx)
+    # 3. 실연결 실패 시 mock 모드 아니면 에러 이력 기록만 하고 진행
     if not success:
         mock_arm = is_mock_mode() and (
             _os.getenv("MOCK_LEFT_ARM", "false").lower() == "true"
@@ -374,9 +374,9 @@ async def set_mode(body: ModeSwitch, session: Session = Depends(get_session)):
             new_history.status = "failed"
             new_history.error_message = "Failed to send mode_switch to Jetson"
             session.commit()
-            logger.warning(f"❌ [/mode] Jetson 미연결 + mock 아님 — code:4001 반환")
-            return {"code": 4001, "message": "Jetson connection error", "data": None}
-        logger.info("⚠️ [/mode] Jetson 미연결이나 mock 모드라 캐시 갱신 후 진행")
+            logger.warning(f"❌ [/mode] Jetson 미연결 + mock 아님 — 로봇 팔 전송은 실패했으나 시스템 모드는 강제 전환합니다.")
+        else:
+            logger.info("⚠️ [/mode] Jetson 미연결이나 mock 모드라 진행")
 
     _current_mode = body.mode
     state_manager.update_state({"mode": body.mode})

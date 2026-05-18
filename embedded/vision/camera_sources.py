@@ -86,6 +86,17 @@ class RealSenseSource(CameraSource):
         self._profile: Optional[object] = None
         self._consecutive_nones = 0
         self._last_reinit_at = 0.0
+        self._on_depth = None
+        self._depth_intrinsics_dict: Optional[dict] = None
+
+    def set_depth_callback(self, fn) -> None:
+        """depth 프레임 콜백 등록. fn(depth_raw: np.ndarray) 형태. None 이면 해제."""
+        self._on_depth = fn
+
+    @property
+    def depth_intrinsics_dict(self) -> Optional[dict]:
+        """depth 스트림 intrinsics + scale. open() 후 사용 가능."""
+        return self._depth_intrinsics_dict
 
     def open(self) -> None:
         rs = self._rs
@@ -94,9 +105,25 @@ class RealSenseSource(CameraSource):
         if self._serial:
             config.enable_device(self._serial)
         config.enable_stream(rs.stream.color, self.width, self.height, rs.format.bgr8, self.fps)
+        if self._on_depth is not None:
+            config.enable_stream(rs.stream.depth, self.width, self.height, rs.format.z16, self.fps)
         self._profile = self._pipeline.start(config)
-        logger.info("[%s] RealSense 시작 (serial=%s, %dx%d@%d)",
-                    self.camera_id, self._serial, self.width, self.height, self.fps)
+
+        if self._on_depth is not None:
+            depth_stream = self._profile.get_stream(rs.stream.depth)
+            intr = depth_stream.as_video_stream_profile().get_intrinsics()
+            depth_sensor = self._profile.get_device().first_depth_sensor()
+            self._depth_intrinsics_dict = {
+                "width": intr.width, "height": intr.height,
+                "fx": intr.fx, "fy": intr.fy,
+                "ppx": intr.ppx, "ppy": intr.ppy,
+                "depth_scale": depth_sensor.get_depth_scale(),
+            }
+            logger.info("[%s] depth intrinsics: %s", self.camera_id, self._depth_intrinsics_dict)
+
+        logger.info("[%s] RealSense 시작 (serial=%s, %dx%d@%d, depth=%s)",
+                    self.camera_id, self._serial, self.width, self.height, self.fps,
+                    self._on_depth is not None)
 
     def read(self) -> Optional[np.ndarray]:
         if self._profile is None:
@@ -117,6 +144,14 @@ class RealSenseSource(CameraSource):
             if self._consecutive_nones >= self.REINIT_AFTER_N_NONES:
                 self._try_reinit()
             return None
+
+        if self._on_depth is not None:
+            depth = frames.get_depth_frame()
+            if depth:
+                try:
+                    self._on_depth(np.asanyarray(depth.get_data()))
+                except Exception:
+                    pass
 
         self._consecutive_nones = 0
         return np.asanyarray(color.get_data())

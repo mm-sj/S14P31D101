@@ -221,6 +221,7 @@ def main() -> int:
             on_estop=lambda: ws_publisher.send_estop(reason="LCD Touch E-Stop"),
             on_estop_resume=lambda: ws_publisher.send_estop_resume(),
         )
+        lcd_bridge.start()
 
         # BE → 1호기 채널: 웹 UI E-Stop / 음성 E-Stop(2호기 경유) 이 BE 로 도달했을 때
         # 1호기 LCD 화면을 갱신하기 위해 `/ws/device` 구독.
