@@ -13,14 +13,19 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
+# rerun viewer 자동 ON (env override 가능: DISPLAY_DATA=false ./run_policy_pick.sh)
+export DISPLAY_DATA="${DISPLAY_DATA:-true}"
+
 echo "=== 카메라 처리 모드 ==="
 echo "  1) raw             (처리 없음 — 원본 모델용)"
-echo "  2) roi-center      (매트 중앙 4:3 — 현재 학습된 lab1to4_roi 모델용)"
-echo "  3) roi-half-left   (사용자 왼팔 task — 카메라 오른쪽 + CW + letterbox)"
+echo "  2) roi-center      (매트 중앙 4:3 — 학습된 lab1to4_roi 모델용)"
+echo "  3) roi-half-left   (사용자 왼팔 task — 카메라 오른쪽 + CW + letterbox) ★ default"
 echo "  4) roi-half-right  (사용자 오른팔 task — 카메라 왼쪽 + CCW + letterbox)"
 echo ""
 echo "  ⚠️ 왼팔/오른팔 = 사용자 기준 (카메라 시점과 좌우 반대)"
-read -rp "모드 선택 [1-4]: " mode_choice
+echo "  ⚠️ DISPLAY_DATA=$DISPLAY_DATA  (rerun viewer 자동 ON, 끄려면 DISPLAY_DATA=false)"
+read -rp "모드 선택 [1-4, ENTER=3]: " mode_choice
+mode_choice="${mode_choice:-3}"
 
 case "$mode_choice" in
     1)
