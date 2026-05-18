@@ -1,0 +1,44 @@
+# 2호기 (Robot Jetson) 카메라 데몬 설정.
+#
+# 2호기는 D456 Top + wrist L/R 세 카메라를 직접 점유. 로컬 소비자(LeRobot ACT,
+# wrist_to_server)는 /dev/shm/camera_<id> 에서 raw 프레임을 읽고, 원격
+# 1호기 YOLO 는 ws://2호기:8001/camera/top 으로 JPEG 받음.
+#
+# wrist 카메라는 외부 노출 불필요 (1호기 YOLO 가 wrist 안 씀, ACT 만 사용).
+#
+# 환경변수 의존: HOST_WRIST_LEFT_DEVICE / HOST_WRIST_RIGHT_DEVICE
+#   → host.local.env 에서 by-path 경로 정의 (머신마다 다름).
+#
+# 실행:
+#   set -a; source embedded/config/lerobot/host.local.env; set +a
+#   uv run python -m vision.camera_daemon --config config/cameras/cameras_jetson_two.yaml
+
+ws_port: 8001
+jpeg_quality: 90
+
+cameras:
+  - id: top
+    type: realsense
+    serial: "${D456_SERIAL:-248622302354}"
+    width: 640
+    height: 480
+    fps: 30
+    expose_ws: true        # 1호기 YOLO 가 ws://2호기:8001/camera/top 으로 구독
+    expose_depth_ws: true  # 1호기 YOLO 가 ws://2호기:8001/camera/top_depth 로 depth 수신
+
+  - id: arm-left
+    type: v4l2
+    device: "${HOST_WRIST_LEFT_DEVICE}"
+    width: 640
+    height: 480
+    fps: 30
+    fourcc: MJPG
+    # ACT 만 사용 → 로컬 SHM 만, 외부 노출 X
+
+  - id: arm-right
+    type: v4l2
+    device: "${HOST_WRIST_RIGHT_DEVICE}"
+    width: 640
+    height: 480
+    fps: 30
+    fourcc: MJPG

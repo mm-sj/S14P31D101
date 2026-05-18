@@ -3,8 +3,8 @@ scripts/outputs/
 outputs/.last_dataset
 benchmarks/results/*.jsonl
 llm/test/results/
-# S14P31D101-327 옵션 B: cache wav는 시연 직전 cache_builder로 1회 빌드 (~336K, 17건)
-tts/cache_demo/
+# cache_demo mp3는 시연 자산으로 git 포함 (오프라인 보장).
+# 추가 응답 필요 시 cache_manifest 수정 + `python -m tts.cache_builder` 후 커밋.
 wandb/
 training/lerobot_gpu/wandb/
 !scripts/lerobot/lib/

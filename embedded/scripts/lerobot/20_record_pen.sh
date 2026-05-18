@@ -35,6 +35,8 @@ COMMAND_OVERRIDE_NAMES=(
   DATASET_ROOT
   DATASET_PREFIX
   SINGLE_TASK
+  ARM_SIDE
+  CAMERA_MODE
   NUM_EPISODES
   FPS
   EPISODE_TIME_S
@@ -99,66 +101,57 @@ source "$ROOT_DIR/scripts/lerobot/lib/common_env.sh"
 # shellcheck disable=SC1091
 source "$ROOT_DIR/scripts/lerobot/lib/dataset_env.sh"
 
-resolve_record_realsense_serial() {
-  local serial="${1:-auto}"
-  if [[ -z "$serial" ]]; then
-    serial="auto"
-  fi
-  if [[ "$serial" != "auto" ]]; then
-    printf '%s' "$serial"
-    return 0
-  fi
-
-  uv run python - <<'PY'
-import sys
-import pyrealsense2 as rs
-
-ctx = rs.context()
-serials = [dev.get_info(rs.camera_info.serial_number) for dev in ctx.devices]
-if len(serials) != 1:
-    print(
-        f"[error] RECORD_FRONT_SERIAL=auto requires exactly one RealSense, found {len(serials)}: {serials}",
-        file=sys.stderr,
-    )
-    raise SystemExit(2)
-print(serials[0])
-PY
-}
-
 build_direct_record_cameras() {
-  local front_serial
-  front_serial="$(resolve_record_realsense_serial "${RECORD_FRONT_SERIAL:-${EVAL_FRONT_SERIAL:-auto}}")"
-  if [[ -z "$front_serial" ]]; then
-    echo "[error] RealSense serial을 확인하지 못했습니다. RECORD_FRONT_SERIAL 값을 직접 지정하세요." >&2
-    return 2
+  # S14P31D101-332: 분기별 진단은 common_env.sh::resolve_realsense_serial 에 통합.
+  local front_serial rc
+  front_serial="$(resolve_realsense_serial "${RECORD_FRONT_SERIAL:-${EVAL_FRONT_SERIAL:-auto}}")"
+  rc=$?
+  if [[ $rc -ne 0 || -z "$front_serial" ]]; then
+    return "${rc:-2}"
   fi
 
   RECORD_WRIST_LEFT_DEVICE="${RECORD_WRIST_LEFT_DEVICE:-${EVAL_WRIST_LEFT_DEVICE:-}}"
   RECORD_WRIST_RIGHT_DEVICE="${RECORD_WRIST_RIGHT_DEVICE:-${EVAL_WRIST_RIGHT_DEVICE:-}}"
 
-  if [[ -z "$RECORD_WRIST_LEFT_DEVICE" && -z "$RECORD_WRIST_RIGHT_DEVICE" ]]; then
-    echo "[error] wrist camera가 하나 이상 필요합니다 (RECORD_WRIST_LEFT_DEVICE 또는 RECORD_WRIST_RIGHT_DEVICE)." >&2
-    return 2
-  fi
-
-  if [[ "${RECORD_WRIST_LEFT_DEVICE:-}" == *"REPLACE_WITH"* || "${RECORD_WRIST_RIGHT_DEVICE:-}" == *"REPLACE_WITH"* ]]; then
-    echo "[error] wrist camera device placeholder를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
-    echo "        RECORD_WRIST_LEFT_DEVICE=${RECORD_WRIST_LEFT_DEVICE:-}" >&2
-    echo "        RECORD_WRIST_RIGHT_DEVICE=${RECORD_WRIST_RIGHT_DEVICE:-}" >&2
-    return 2
-  fi
-
   local cameras
   cameras="{ front: {type: intelrealsense, serial_number_or_name: \"${front_serial}\", width: ${RECORD_FRONT_WIDTH:-640}, height: ${RECORD_FRONT_HEIGHT:-480}, fps: ${RECORD_FRONT_FPS:-30}, warmup_s: ${RECORD_FRONT_WARMUP_S:-3}, use_depth: ${RECORD_FRONT_USE_DEPTH:-false}}"
-  if [[ -n "${RECORD_WRIST_LEFT_DEVICE:-}" ]]; then
-    cameras+=", wrist_left: {type: opencv, index_or_path: \"${RECORD_WRIST_LEFT_DEVICE}\", width: ${RECORD_WRIST_LEFT_WIDTH:-640}, height: ${RECORD_WRIST_LEFT_HEIGHT:-480}, fps: ${RECORD_WRIST_LEFT_FPS:-30}, warmup_s: ${RECORD_WRIST_LEFT_WARMUP_S:-1}, fourcc: \"${RECORD_WRIST_LEFT_FOURCC:-MJPG}\", backend: ${RECORD_WRIST_LEFT_BACKEND:-200}}"
+
+  # ARM_SIDE / CAMERA_MODE 에 따라 wrist 카메라 키 자동 결정 (common_env.sh::resolve_wrist_camera_sides).
+  # 결과 dataset 키는 어느 쪽 팔에 카메라가 달렸느냐와 일치 — 예: ARM_SIDE=right → wrist_right.
+  local -a wrist_sides=()
+  local side key device width height fps warmup_s fourcc backend
+  mapfile -t wrist_sides < <(resolve_wrist_camera_sides "${ARM_SIDE:-}" "${CAMERA_MODE:-auto}")
+  if [[ ${#wrist_sides[@]} -eq 0 ]]; then
+    echo "[error] ARM_SIDE / CAMERA_MODE 가 wrist 카메라 side 를 결정 못 함." >&2
+    return 2
   fi
-  # CAMERA_MODE=front_wrist_left 면 wrist_right 카메라를 dataset 에서 제외 (예: 26번 wrapper).
-  # right follower 가 camera_aux 자세로 받침대 역할만 하고 카메라 영상은 학습에 안 쓰는 경우.
-  # 32_run_policy.sh 의 분기와 의미 일치 (record 흐름은 AUX_ENABLE 과 무관, CAMERA_MODE 단독 판단).
-  if [[ -n "${RECORD_WRIST_RIGHT_DEVICE:-}" && "${CAMERA_MODE:-}" != "front_wrist_left" ]]; then
-    cameras+=", wrist_right: {type: opencv, index_or_path: \"${RECORD_WRIST_RIGHT_DEVICE}\", width: ${RECORD_WRIST_RIGHT_WIDTH:-640}, height: ${RECORD_WRIST_RIGHT_HEIGHT:-480}, fps: ${RECORD_WRIST_RIGHT_FPS:-30}, warmup_s: ${RECORD_WRIST_RIGHT_WARMUP_S:-1}, fourcc: \"${RECORD_WRIST_RIGHT_FOURCC:-MJPG}\", backend: ${RECORD_WRIST_RIGHT_BACKEND:-200}}"
-  fi
+  for side in "${wrist_sides[@]}"; do
+    case "$side" in
+      left)
+        key=wrist_left; device="${RECORD_WRIST_LEFT_DEVICE:-}"
+        width="${RECORD_WRIST_LEFT_WIDTH:-640}"; height="${RECORD_WRIST_LEFT_HEIGHT:-480}"
+        fps="${RECORD_WRIST_LEFT_FPS:-30}"; warmup_s="${RECORD_WRIST_LEFT_WARMUP_S:-1}"
+        fourcc="${RECORD_WRIST_LEFT_FOURCC:-MJPG}"; backend="${RECORD_WRIST_LEFT_BACKEND:-200}"
+        ;;
+      right)
+        key=wrist_right; device="${RECORD_WRIST_RIGHT_DEVICE:-}"
+        width="${RECORD_WRIST_RIGHT_WIDTH:-640}"; height="${RECORD_WRIST_RIGHT_HEIGHT:-480}"
+        fps="${RECORD_WRIST_RIGHT_FPS:-30}"; warmup_s="${RECORD_WRIST_RIGHT_WARMUP_S:-1}"
+        fourcc="${RECORD_WRIST_RIGHT_FOURCC:-MJPG}"; backend="${RECORD_WRIST_RIGHT_BACKEND:-200}"
+        ;;
+    esac
+    if [[ -z "$device" ]]; then
+      echo "[error] ${key} camera device 가 비어있습니다 (RECORD_WRIST_${side^^}_DEVICE)." >&2
+      echo "        host.local.env / 00_check_hw.sh 로 카메라 식별 후 재시도하세요." >&2
+      return 2
+    fi
+    if [[ "$device" == *"REPLACE_WITH"* ]]; then
+      echo "[error] ${key} camera device placeholder 를 실제 /dev/v4l/by-path 값으로 바꾸세요." >&2
+      echo "        RECORD_WRIST_${side^^}_DEVICE=${device}" >&2
+      return 2
+    fi
+    cameras+=", ${key}: {type: opencv, index_or_path: \"${device}\", width: ${width}, height: ${height}, fps: ${fps}, warmup_s: ${warmup_s}, fourcc: \"${fourcc}\", backend: ${backend}}"
+  done
   cameras+="}"
   printf '%s' "$cameras"
 }
@@ -536,11 +529,16 @@ on_exit() {
 trap on_exit EXIT
 trap abort_now INT TERM
 
+# Runtime entrypoint 선택:
+# - jetson(camera_daemon 가동) → 기본값 record_with_safety
+# - x86 노트북 워크트리(camera_daemon 미가동) → host.local.env 에 EMBEDDED_RECORD_RUNTIME=record_with_safety_local
+# 둘 다 patch 9개 동일, apply_camera_daemon_patch 만 local 에서 제외.
+EMBEDDED_RECORD_RUNTIME="${EMBEDDED_RECORD_RUNTIME:-record_with_safety}"
 BASE_CMD=(
   uv
   run
   python
-  scripts/lerobot/runtime/record_with_safety.py
+  "scripts/lerobot/runtime/${EMBEDDED_RECORD_RUNTIME}.py"
   "--robot.type=${ROBOT_TYPE}"
   "--robot.port=${ROBOT_PORT}"
   "--robot.id=${ROBOT_ID}"

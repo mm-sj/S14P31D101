@@ -164,7 +164,7 @@ def apply_act_queue_fastpath_patch() -> None:
 
 _TIMING_COUNTERS: dict[str, int] = {}
 _ACTION_LOG_COUNTER = 0
-_ACTION_HISTORY: deque[dict[str, dict[str, float]]] = deque(maxlen=30)
+_ACTION_HISTORY: deque[dict[str, dict[str, float]]] = deque(maxlen=90)
 _MOTOR_ORDER = (
     "shoulder_pan",
     "shoulder_lift",
@@ -348,7 +348,7 @@ def _update_action_history(
     delta_by_motor: dict[str, float],
 ) -> None:
     global _ACTION_HISTORY
-    window = int(os.environ.get("LEROBOT_ACTION_LOG_SPAN_WINDOW", "30"))
+    window = int(os.environ.get("LEROBOT_ACTION_LOG_SPAN_WINDOW", "90"))
     if window > 0 and _ACTION_HISTORY.maxlen != window:
         entries = list(_ACTION_HISTORY)[-window:]
         _ACTION_HISTORY = deque(entries, maxlen=window)
@@ -553,6 +553,24 @@ def _action_log(
             motor_status,
         )
 
+    # ---------------------------------------------------------
+    # Auto-stop (Early Stopping) Heuristic
+    # 최소 3초(90프레임) 진행 후, 최근 윈도우(기본 30프레임=1초) 내 움직임이 1.5도 미만이면 조기 종료
+    # ---------------------------------------------------------
+    import os
+    auto_stop_enabled = os.environ.get("LEROBOT_AUTO_STOP_ENABLE", "false").strip().lower() == "true"
+    auto_stop_min_steps = int(os.environ.get("LEROBOT_AUTO_STOP_MIN_STEPS", "90"))
+    auto_stop_threshold = float(os.environ.get("LEROBOT_AUTO_STOP_THRESHOLD", "1.5"))
+
+    if auto_stop_enabled and _ACTION_LOG_COUNTER > auto_stop_min_steps:
+        tspan = _max_abs_span('target')
+        sspan = _max_abs_span('present')
+        # target(목표 궤적)과 present(실제 로봇 팔) 둘 다 거의 멈췄을 때만 종료
+        if tspan < auto_stop_threshold and sspan < auto_stop_threshold:
+            print(f"\\n🚨 [auto_stop] 작업 완료 감지! (최근 움직임 없음: target_span={tspan:.2f}, present_span={sspan:.2f})")
+            print("🚨 [auto_stop] 조기 종료(Early Stopping)를 실행합니다.\\n", flush=True)
+            raise RuntimeError("AutoStopEarly")
+
 
 # LeRobot camera key (config name) → BE camera_id 매핑
 # ACT 가 카메라 점유한 동안 lerobot 이 읽은 frame 을 BE 로 미러 → FE 영상 끊김 방지.
@@ -627,6 +645,312 @@ def apply_frame_upload_patch() -> None:
     print(f"[frame_upload] SOFollower.get_observation patched (be_url={be_url})", flush=True)
 
 
+def apply_camera_daemon_patch() -> None:
+    """LeRobot 의 `make_cameras_from_configs` 를 가로채 ShmCameraAdapter 반환.
+
+    LeRobot 은 D456/wrist 하드웨어를 직접 열지 않고 camera_daemon SHM 에서
+    프레임을 받는다. 다른 프로세스(top_yolo_runner, wrist_to_server)도 같은 SHM
+    을 동시에 소비 가능 — baton-pass 불필요.
+
+    camera_daemon 항상 가동이 시스템 표준 (j1.sh / j2.sh 가 자동 기동).
+    """
+    # vision/ 가 embedded/ 트리 루트에 있으므로 sys.path 보강
+    import sys
+    from pathlib import Path
+    embedded_root = Path(__file__).resolve().parents[3]
+    if str(embedded_root) not in sys.path:
+        sys.path.insert(0, str(embedded_root))
+
+    try:
+        from lerobot.cameras import utils as lr_cam_utils
+        from vision.lerobot_camera_adapter import ShmCameraAdapter
+    except Exception as exc:  # noqa: BLE001
+        print(f"[camera_daemon_patch] import 실패: {exc}", flush=True)
+        return
+
+    def patched_make(camera_configs):
+        adapters = {}
+        for key, cfg in camera_configs.items():
+            adapters[key] = ShmCameraAdapter(lerobot_key=key, config=cfg)
+        print(
+            f"[camera_daemon_patch] make_cameras_from_configs patched — "
+            f"{len(adapters)} 카메라가 SHM 어댑터로 전환됨: {list(adapters.keys())}",
+            flush=True,
+        )
+        return adapters
+
+    lr_cam_utils.make_cameras_from_configs = patched_make
+
+    # `from lerobot.cameras.utils import make_cameras_from_configs` 로 이미 로컬에 캡처한
+    # 모듈들을 같이 rebind — 안 그러면 lr_cam_utils attr 만 바꿔봐야 무력화됨.
+    # record_with_safety 의 top-level import 가 so_follower 등을 먼저 끌어와서 발생.
+    rebound = []
+    for mod_name, mod in list(sys.modules.items()):
+        if not mod_name.startswith("lerobot."):
+            continue
+        fn = getattr(mod, "make_cameras_from_configs", None)
+        if fn is None or fn is patched_make:
+            continue
+        mod.make_cameras_from_configs = patched_make
+        rebound.append(mod_name)
+    if rebound:
+        print(f"[camera_daemon_patch] local rebind: {rebound}", flush=True)
+
+
+def apply_rerecord_video_png_cleanup_patch() -> None:
+    """rerecord(←) 시 video dtype 카메라의 PNG 디렉토리가 안 지워지는 버그 회피.
+
+    LeRobot 0.4.4 / codebase v3.0 의 LeRobotDataset.clear_episode_buffer
+    (lerobot_dataset.py:1598) 가 self.meta.image_keys 만 순회한다.
+    image_keys 는 dtype=='image' 인 카메라만 포함하고, 우리 record 흐름은
+    dtype=='video' 이므로 ← 누른 시점의 잔재 PNG 가 그대로 남는다. 다음 →
+    저장 시 encode_video_frames 가 디렉토리를 glob 하여 모두 인코딩하므로
+    mp4 에 잉여 프레임이 박히고 to_timestamp 도 그만큼 길어진다.
+
+    bug 015 관련: 이 patch 는 ← 키 폐기 경로만 보호. power-off / SIGKILL 같이
+    clear_episode_buffer 자체가 안 불리는 경로는 apply_startup_stale_png_cleanup_patch
+    가 record 시작 시점에 별도로 정리.
+    """
+    import shutil
+    import inspect
+    import numpy as np
+
+    original_clear = LeRobotDataset.clear_episode_buffer
+
+    def _ep_idx_scalar(value):
+        if value is None:
+            return None
+        if isinstance(value, np.ndarray):
+            return int(value.item() if value.size == 1 else value.reshape(-1)[0])
+        if isinstance(value, (list, tuple)):
+            return int(value[0]) if value else None
+        return int(value)
+
+    def patched_clear(self, delete_images: bool = True) -> None:
+        if delete_images and self.episode_buffer is not None:
+            if self.image_writer is not None:
+                self._wait_image_writer()
+            ep_idx = _ep_idx_scalar(self.episode_buffer.get("episode_index"))
+            if ep_idx is not None:
+                removed_dirs = 0
+                total_bytes = 0
+                cam_keys = list(set(getattr(self.meta, "camera_keys", [])))
+                for cam_key in cam_keys:
+                    d = self._get_image_file_dir(ep_idx, cam_key)
+                    if d.is_dir():
+                        # size 계산 (logging 용)
+                        try:
+                            total_bytes += sum(p.stat().st_size for p in d.rglob("*") if p.is_file())
+                        except OSError:
+                            pass
+                        shutil.rmtree(d)
+                        removed_dirs += 1
+                        print(f"[rerecord_cleanup] removed stale PNG dir: {d}", flush=True)
+                print(
+                    f"[rerecord_cleanup] clear ep={ep_idx} root={self.root} "
+                    f"camera_keys={cam_keys} removed={removed_dirs} "
+                    f"bytes={total_bytes // (1024*1024)}MB",
+                    flush=True,
+                )
+        # 원본은 streaming_encoder cancel + episode_buffer reset 만 위임.
+        # _wait_image_writer 는 위에서 이미 호출했으므로 중복 방지를 위해 delete_images=False.
+        return original_clear(self, delete_images=False)
+
+    # idempotency: 이미 patch 적용된 함수면 다시 wrap 하지 않음 (모듈 cache 충돌 방지).
+    if getattr(LeRobotDataset.clear_episode_buffer, "_em_rerecord_cleanup_patched", False):
+        print("[rerecord_cleanup] patch already applied, skip", flush=True)
+        return
+    patched_clear._em_rerecord_cleanup_patched = True  # noqa: SLF001
+    LeRobotDataset.clear_episode_buffer = patched_clear
+
+    # 검증 로그: 어느 모듈의 LeRobotDataset 를 패치했는지 print (import 경로 drift 진단용).
+    cls_module = getattr(LeRobotDataset, "__module__", "?")
+    cls_file = inspect.getsourcefile(LeRobotDataset) or "?"
+    print(
+        f"[rerecord_cleanup] patch applied class={cls_module}.LeRobotDataset "
+        f"file={cls_file}",
+        flush=True,
+    )
+
+
+# bug 015 — record 시작 시 stale images/<cam>/episode-{>= total_episodes}/ 자동 정리
+# + 동시 record 충돌 방지용 dataset lock.
+_EM_RECORD_LOCK_FILE_HANDLES: list = []  # gc 방지 (lock 유지 동안 fd 살아있어야 함)
+
+
+def apply_startup_stale_png_cleanup_patch() -> None:
+    """power-off / SIGKILL 잔재 cleanup + record dataset lock.
+
+    bug 015 케이스 B 대응. power-off 로 save_episode() 호출 전에 종료되면
+    images/<cam>/episode-N/ 에 PNG 만 남고 mp4/parquet 은 commit 안 됨.
+    재시작 record 시 LeRobotDataset 가 같은 dataset 을 resume 하면 이 stale
+    PNG 들이 다음 → 저장 시 encode_video_frames 의 glob 에 잡혀 잉여 프레임으로
+    박힐 위험. record 시작 시점에 total_episodes 보다 큰 인덱스 디렉토리 자동 정리.
+
+    동시에 같은 dataset root 에 두 record 가 동시 진입하면 cleanup ↔ encode 가
+    경합할 수 있으므로 non-blocking fcntl.flock 으로 lock 획득 못 하면 raise.
+
+    환경 변수:
+      LEROBOT_STALE_PNG_CLEANUP=auto (기본) — 자동 삭제. =dry-run 이면 경고만.
+    """
+    import fcntl
+    import functools
+    import os
+    import shutil
+
+    original_init = LeRobotDataset.__init__
+    # LeRobotDataset.create() 는 classmethod — non-resume 경로에서 __init__ 우회.
+    # 둘 다 wrap 해야 record 모든 진입점 보호 (Codex review task-mp4s8dbi-ixrf8t).
+    original_create = LeRobotDataset.create
+
+    def _parse_episode_index(name: str):
+        # "episode-000098" -> 98
+        if not name.startswith("episode-"):
+            return None
+        try:
+            return int(name.split("-", 1)[1])
+        except (ValueError, IndexError):
+            return None
+
+    def _acquire_record_lock(root) -> None:
+        lock_path = root / ".em_record.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        # "a+" 로 열어서 lock 획득 전 truncate 안 되게. 락 성공 후에야 비우고 pid write.
+        # 다른 record 가 이미 점유 중이면 LOCK_NB 실패 시 기존 pid 파일 내용 보존.
+        fh = open(lock_path, "a+")
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fh.close()
+            raise RuntimeError(
+                f"[record_lock] dataset {root} 에 다른 record 가 이미 작업 중입니다. "
+                f"lock 파일: {lock_path}"
+            )
+        # 락 획득 성공 시점에 truncate + 새 pid write.
+        fh.seek(0)
+        fh.truncate()
+        fh.write(f"pid={os.getpid()}\n")
+        fh.flush()
+        _EM_RECORD_LOCK_FILE_HANDLES.append(fh)
+
+    def _cleanup_stale_png_dirs(root, total_episodes: int) -> None:
+        images_root = root / "images"
+        if not images_root.is_dir():
+            return
+        mode = os.getenv("LEROBOT_STALE_PNG_CLEANUP", "auto").strip().lower()
+        removed = 0
+        kept_legacy = 0
+        skipped = 0
+        total_bytes = 0
+        for cam_dir in sorted(images_root.iterdir()):
+            if not cam_dir.is_dir():
+                continue
+            for ep_dir in sorted(cam_dir.iterdir()):
+                if not ep_dir.is_dir():
+                    continue
+                ep_idx = _parse_episode_index(ep_dir.name)
+                if ep_idx is None:
+                    print(f"[stale_png_cleanup] skip (unparseable): {ep_dir}", flush=True)
+                    skipped += 1
+                    continue
+                if ep_idx < total_episodes:
+                    # legacy / batched 흐름의 정상 폴더일 수 있음. 자동 삭제 안 함.
+                    print(f"[stale_png_cleanup] keep (committed ep): {ep_dir}", flush=True)
+                    kept_legacy += 1
+                    continue
+                # ep_idx >= total_episodes — orphan 후보
+                try:
+                    size = sum(p.stat().st_size for p in ep_dir.rglob("*") if p.is_file())
+                except OSError:
+                    size = 0
+                total_bytes += size
+                if mode == "dry-run":
+                    print(
+                        f"[stale_png_cleanup] would remove (dry-run): {ep_dir} "
+                        f"({size // (1024*1024)}MB)",
+                        flush=True,
+                    )
+                else:
+                    shutil.rmtree(ep_dir)
+                    print(
+                        f"[stale_png_cleanup] removed orphan: {ep_dir} "
+                        f"({size // (1024*1024)}MB)",
+                        flush=True,
+                    )
+                    removed += 1
+        print(
+            f"[stale_png_cleanup] root={root} total_episodes={total_episodes} "
+            f"mode={mode} removed={removed} kept={kept_legacy} skipped={skipped} "
+            f"bytes={total_bytes // (1024*1024)}MB",
+            flush=True,
+        )
+
+    def _post_init_lock_and_cleanup(dataset_instance) -> None:
+        """LeRobotDataset 객체 한 개에 대해 lock 획득 + stale cleanup 실행.
+
+        __init__ wrap (resume 경로) 과 create() wrap (신규 dataset 경로) 둘 다
+        호출. 신규 dataset 은 total_episodes=0 이라 cleanup 은 no-op 이지만 lock 은 획득.
+        """
+        try:
+            total_episodes = int(dataset_instance.meta.total_episodes)
+        except (AttributeError, TypeError, ValueError):
+            print(
+                f"[stale_png_cleanup] skip — total_episodes 못 읽음: "
+                f"{getattr(dataset_instance, 'root', '?')}",
+                flush=True,
+            )
+            return
+        root = dataset_instance.root
+        _acquire_record_lock(root)
+        _cleanup_stale_png_dirs(root, total_episodes)
+
+    @functools.wraps(original_init)
+    def patched_init(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        _post_init_lock_and_cleanup(self)
+
+    # original_create 는 classmethod — __func__ 로 underlying function 접근.
+    original_create_func = original_create.__func__ if hasattr(original_create, "__func__") else original_create
+
+    @functools.wraps(original_create_func)
+    def patched_create_func(cls, *args, **kwargs):
+        obj = original_create_func(cls, *args, **kwargs)
+        _post_init_lock_and_cleanup(obj)
+        return obj
+
+    if getattr(LeRobotDataset.__init__, "_em_stale_png_cleanup_patched", False):
+        print("[stale_png_cleanup] patch already applied, skip", flush=True)
+        return
+    patched_init._em_stale_png_cleanup_patched = True  # noqa: SLF001
+    patched_create_func._em_stale_png_cleanup_patched = True  # noqa: SLF001
+    LeRobotDataset.__init__ = patched_init
+    LeRobotDataset.create = classmethod(patched_create_func)
+
+    import inspect
+    cls_file = inspect.getsourcefile(LeRobotDataset) or "?"
+    print(
+        f"[stale_png_cleanup] patch applied class={LeRobotDataset.__module__}.LeRobotDataset "
+        f"file={cls_file} — __init__ + create() 둘 다 wrap, "
+        f"record 시작 시 images/<cam>/episode-{{>=total_episodes}}/ 자동 정리 + dataset lock 활성화",
+        flush=True,
+    )
+
+
+def apply_pil_load_truncated_images_patch() -> None:
+    """PIL 이 truncated PNG 에서도 raise 하지 않고 가능한 만큼 디코드하게 한다.
+
+    bug 012 회피: encode_video_frames (video_utils.py:432, 467) 가
+    PIL.Image.open 으로 PNG 를 차례로 읽어 PyAV 에 push 하는데,
+    image_writer 는 atomic write 가 아니라 partial flush 시점에 truncated
+    PNG 가 디스크에 남을 수 있다. LOAD_TRUNCATED_IMAGES=True 면 raise 대신
+    가능한 만큼 디코드한다 — 끝부분 한두 프레임이 미세 손상돼도 인코딩이
+    통과한다.
+    """
+    from PIL import ImageFile
+    ImageFile.LOAD_TRUNCATED_IMAGES = True
+    print("[pil_truncated] PIL.ImageFile.LOAD_TRUNCATED_IMAGES = True", flush=True)
+
+
 if __name__ == "__main__":
     apply_calibration_auto_accept_patch()
     apply_keep_torque_on_disconnect_patch()
@@ -634,5 +958,9 @@ if __name__ == "__main__":
     apply_gripper_safety_patch()
     apply_act_queue_fastpath_patch()
     apply_record_timing_patch()
+    apply_camera_daemon_patch()  # ← 카메라 하드웨어 직접 점유 → SHM 어댑터 전환
     apply_frame_upload_patch()
+    apply_rerecord_video_png_cleanup_patch()
+    apply_startup_stale_png_cleanup_patch()
+    apply_pil_load_truncated_images_patch()
     lerobot_record.main()

@@ -68,6 +68,7 @@ def _build_posture_for_ws(result) -> dict:
 
 def _build_posture_for_be(result) -> dict:
     """PostureResult → BE POST /api/posture/update 요청 본문."""
+    fm = result.face_metrics
     return {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
         "main_status": result.main_status,
@@ -78,6 +79,8 @@ def _build_posture_for_be(result) -> dict:
         "delta_pitch": round(float(result.delta_pitch), 2) if result.delta_pitch is not None else None,
         "delta_cva": round(float(result.delta_cva), 2) if result.delta_cva is not None else None,
         "calibrated": not result.calibration_just_completed and result.delta_pitch is not None,
+        "is_drowsy": fm.is_eyes_closed if fm else None,
+        "ear_value": round(fm.ear, 3) if fm else None,
     }
 
 
@@ -106,22 +109,13 @@ def _handle_alert(event: AlertEvent, be_url: str) -> None:
     except Exception as e:
         logger.error("자세 알림 TTS 실패: %s", e)
 
-    if event.level >= 2 and be_url:
+    if event.level >= 2:
         try:
-            resp = requests.post(
-                f"{be_url}/api/robot/command",
-                json={"action": "push_bottle", "target": "bottle", "params": {}},
-                timeout=3.0,
-            )
-            if resp.status_code == 200:
-                logger.info("자세 알림 BE 액션 요청 성공 (status=200)")
-            else:
-                logger.warning(
-                    "자세 알림 BE 액션 요청 비정상 응답: status=%d body=%s",
-                    resp.status_code, resp.text[:200],
-                )
+            import subprocess, sys
+            subprocess.Popen([sys.executable, str(Path(__file__).parent / "actions" / "tap_the_desk.py")])
+            logger.info("거북목 2단계 — tap_the_desk 실행")
         except Exception as e:
-            logger.warning("자세 알림 BE 액션 요청 실패: %s", e)
+            logger.warning("tap_the_desk 실행 실패: %s", e)
 
 
 def _handle_drowsy_tap(event: AlertEvent, be_url: str) -> None:
@@ -187,7 +181,7 @@ def _push_posture_to_be(be_url: str, payload: dict) -> None:
         logger.warning("BE posture push 에러: %s", e)
 
 
-def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_url: str = "") -> bool:
+def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_url: str = "", config_path: "Path | None" = None) -> bool:
     """D405Camera + (옵션) PostureEngine을 데몬 스레드로 시작.
 
     PostureEngine import/init 실패해도 D405Camera만 연결되면 Front 영상 업로드는 계속됨.
@@ -213,7 +207,7 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
         from vision.posture.engine import PostureEngine
         engine = PostureEngine(cam405)
         engine.start_calibration(time.monotonic())
-        policy = TriggerPolicy()
+        policy = TriggerPolicy(config_path=config_path)
         dismiss_watcher = DismissWatcher()
         logger.info("D405 PostureEngine 시작 (캘리브레이션 중...)")
     except Exception as e:
@@ -247,8 +241,13 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
                         policy.dismiss(now)
                         logger.info("자세 알림 1시간 비활성화 (dismiss 요청 감지)")
 
+                    from mode.state import MODE_STATE
                     is_eyes_closed = result.face_metrics.is_eyes_closed if result.face_metrics else False
-                    event = policy.update(result.main_status, now, is_eyes_closed=is_eyes_closed)
+                    if MODE_STATE.get() == "focus":
+                        event = policy.update(result.main_status, now, is_eyes_closed=is_eyes_closed)
+                    else:
+                        policy.reset()
+                        event = None
                     if event:
                         if event.reason == "drowsy" and event.level >= 2:
                             _handle_drowsy_tap(event, be_url)
@@ -274,6 +273,7 @@ def main():
                         help="2호기 웹소켓 주소 (env: BACKEND_HOST 로 host override 가능)")
     parser.add_argument("--be-url", default="", help="BE 주소 (예: http://192.168.10.2:8000)")
     parser.add_argument("--posture-interval", type=float, default=15.0, help="자세 데이터 전송 주기 초 (기본 15)")
+    parser.add_argument("--config", default="", help="자세 트리거 설정 파일 경로 (기본: config/posture_thresholds.yaml)")
     args = parser.parse_args()
 
     be_url = args.be_url.rstrip("/")
@@ -290,10 +290,13 @@ def main():
 
     posture_lock = threading.Lock()
     posture_store: list = [None, None]
-    posture_enabled = _start_posture_thread(posture_lock, posture_store, be_url)
+    from pathlib import Path as _Path
+    config_path = _Path(args.config) if args.config else None
+    posture_enabled = _start_posture_thread(posture_lock, posture_store, be_url, config_path=config_path)
     if not posture_enabled:
         logger.info("자세 전송 비활성화 상태로 계속합니다.")
 
+    from mode.state import MODE_STATE
     logger.info("Front 카메라 파이프라인 시작.")
     last_posture_time = 0.0
 
@@ -309,7 +312,7 @@ def main():
                 status = ws_posture.get("main_status", "none") if ws_posture else "캘리브레이션 중"
                 logger.info(f"자세 WS 전송 완료 (status={status})")
 
-                if be_url and be_posture:
+                if be_url and be_posture and MODE_STATE.get() == "focus":
                     _push_posture_to_be(be_url, be_posture)
                     logger.info(f"자세 BE push 완료 (main_status={be_posture.get('main_status')})")
 

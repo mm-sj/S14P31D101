@@ -20,13 +20,12 @@ v2 (S14P31D101-263): LCD SerialBridge 연동
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
+import threading
 from typing import Optional
 
 # [START] BE Integration: 추가된 라이브러리
-import os
 import httpx
 # [END] BE Integration
 
@@ -112,7 +111,7 @@ class Coordinator:
         text = (text or "").strip()
         if not text:
             logger.info("STT 결과 비어있음 → 못 알아들었다는 안내 재생")
-            self._speak("죄송합니다, 잘 못 알아들었어요. 다시 말씀해 주세요.")
+            self._speak("네, 말씀해주세요.")
             return
         logger.info(f"STT → {text!r}")
 
@@ -138,8 +137,21 @@ class Coordinator:
         # 운영 동기 흐름 보존 — play_file 블로킹 0.3~0.5s 후 router.route 진입.
         maybe_play_pre_response()
 
+        # S14P31D101-317: streaming + tts_text 조기 재생.
+        # LLM 응답 중 tts_text 완성 즉시 콜백 발화 → 데몬 스레드로 _speak 시작.
+        # _speak 는 블로킹이므로 streaming 루프 차단 회피 위해 별도 스레드 필요.
+        # route() 반환 후 thread.join() 으로 TTS 종료까지 대기 → 다음 wake 받기 전 정상 정리.
+        tts_state: dict[str, Any] = {"thread": None}
+
+        def _early_tts(tts_text: str) -> None:
+            if not tts_text:
+                return
+            t = threading.Thread(target=self._speak, args=(tts_text,), daemon=True)
+            t.start()
+            tts_state["thread"] = t
+
         try:
-            result = self._router.route(text)
+            result = self._router.route(text, context=self._fetch_objects_context(), on_tts_text=_early_tts)
         except Exception as e:
             logger.error(f"router.route 예외: {e}")
             # LCD: 에러 시 voice 종료
@@ -153,11 +165,19 @@ class Coordinator:
         )
 
         # [START] BE Integration: 판단 결과(Action)를 백엔드로 비동기 전송
+        # STT 콜백은 워커 스레드 → asyncio 이벤트 루프 없음. 동기 호출을 데몬 스레드로 위임.
         if result.action not in ("speak_only", "unknown"):
-            asyncio.create_task(self._relay_action_to_backend(result))
+            threading.Thread(
+                target=self._relay_action_to_backend,
+                args=(result,),
+                daemon=True,
+            ).start()
         # [END] BE Integration
 
-        if result.tts_text:
+        if tts_state["thread"] is not None:
+            # 조기 재생이 이미 시작됨 → 자체 _speak 스킵 + 종료 대기.
+            tts_state["thread"].join()
+        elif result.tts_text:
             self._speak(result.tts_text)
         else:
             # TTS 없이 끝난 경우 LCD voice 종료
@@ -217,31 +237,45 @@ class Coordinator:
                 self._lcd.send_voice_event("end")
 
     # [소연 수정 START] BE Integration: 액션 릴레이 함수 추가
+    def _fetch_objects_context(self) -> dict:
+        """백엔드 /api/vision/perception 에서 현재 감지된 물체 목록을 가져와 context dict 반환.
+        실패 시 빈 objects로 fallback — LLM 호출을 블로킹하지 않음."""
+        backend_host = os.getenv("BACKEND_HOST", "192.168.100.230")
+        try:
+            resp = httpx.get(f"http://{backend_host}:8000/api/vision/perception", timeout=0.5)
+            objects = resp.json().get("objects", [])
+            names = [o.get("name") for o in objects if o.get("name")]
+            return {"objects": names}
+        except Exception:
+            return {"objects": []}
+
     # BE로 판단된 액션 전송
-    async def _relay_action_to_backend(self, result) -> None:
-        """판단된 액션을 백엔드 API로 전송 (비동기)"""
+    def _relay_action_to_backend(self, result) -> None:
+        """판단된 액션을 백엔드 API로 전송 (동기, 데몬 스레드에서 실행)."""
         backend_host = os.getenv("BACKEND_HOST", "192.168.100.230")
         url = f"http://{backend_host}:8000/api/robot/command"
-        
+
+        target = "unknown"
+        if result.llm_response:
+            target = result.llm_response.get("target_object") or "unknown"
         payload = {
             "action": result.action,
-            "target": result.match.target or "unknown",
+            "target": target,
             "params": {
                 "description": f"Voice command: {result.tts_text}"
             }
         }
-        
-        # 만약 mode_switch라면 목적지 추가
+
         if result.action == "mode_switch" and result.mode:
+            payload["target"] = result.mode
             payload["params"]["destination"] = result.mode
 
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.post(url, json=payload)
-                if resp.status_code == 200:
-                    logger.info(f"✅ 백엔드로 액션 전송 성공: {result.action}")
-                else:
-                    logger.error(f"❌ 백엔드 전송 실패 ({resp.status_code}): {resp.text}")
+            resp = httpx.post(url, json=payload, timeout=5.0)
+            if resp.status_code == 200:
+                logger.info(f"✅ 백엔드로 액션 전송 성공: {result.action}")
+            else:
+                logger.error(f"❌ 백엔드 전송 실패 ({resp.status_code}): {resp.text}")
         except Exception as e:
             logger.error(f"❌ 백엔드 통신 오류: {e}")
     # [소연 수정 END] BE Integration

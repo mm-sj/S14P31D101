@@ -149,7 +149,16 @@ async def run_bridge():
                                 }))
                             continue
 
-                        # 음성(또는 다른 경로)으로 발생한 긴급 정지를 감지하여 알림 전송
+                        # 2호기에서 오는 mode_change 처리 (음성/터치 등으로 발생한 사용자 트리거 모드 전환).
+                        # ACT 시퀀스 종료/실패/per-action 모두 더 이상 자동 idle 복귀시키지 않음
+                        # (server.py:run_mode_sequence 가 idle broadcast 송출 안 함). 사용자가 명시적으로
+                        # 모드 전환할 때까지 현재 모드 유지. state_manager 동기화 후 아래 _relay(raw) 로 FE 전달.
+                        elif msg_type == "mode_change":
+                            new_mode = msg.get("data", {}).get("mode")
+                            if new_mode:
+                                state_manager.update_state({"mode": new_mode})
+
+                        # 음성/LCD 터치 등으로 발생한 긴급 정지를 감지하여 알림 + LCD 갱신
                         elif msg_type == "e_stop":
                             reason = msg.get("data", {}).get("reason", "알 수 없는 원인")
                             # 웹 UI에서 누른 것은 API에서 이미 알림을 보냈으므로 중복 전송 방지
@@ -157,6 +166,31 @@ async def run_bridge():
                                 state_manager.update_state({"e_stopped": True, "mode": "idle"})
                                 noti = {"type": "notification", "message": f"🚨 [음성 감지] 긴급 정지 발동! ({reason}) 🚨"}
                                 await _relay(json.dumps(noti))
+                                # FE 시스템 로그에 상세 출력
+                                await broadcast_to_fe({
+                                    "type": "log",
+                                    "data": {"level": "critical", "message": f"🚨 [긴급 정지 발동] 사유: {reason}"}
+                                })
+                                # 1호기 LCD 갱신 — 웹 UI 경로와 동일하게 디바이스 채널로 push
+                                try:
+                                    from app.core.outbound import jetson_one
+                                    await jetson_one.show_estop(reason=reason)
+                                except Exception:
+                                    logger.exception("[bridge] jetson_one.show_estop 실패")
+
+                        # E-Stop 해제도 동일하게 처리 (1호기 LCD 정상 화면 복귀)
+                        elif msg_type == "e_stop_resume":
+                            state_manager.update_state({"e_stopped": False})
+                            # FE 시스템 로그에 상세 출력
+                            await broadcast_to_fe({
+                                "type": "log",
+                                "data": {"level": "info", "message": "🟢 [긴급 정지 해제] 로봇 상태 복귀 완료"}
+                            })
+                            try:
+                                from app.core.outbound import jetson_one
+                                await jetson_one.hide_estop()
+                            except Exception:
+                                logger.exception("[bridge] jetson_one.hide_estop 실패")
 
                         # 1호기가 이제 직접 LLM을 돌려 API(/api/robot/command)를 호출하므로,
                         # 여기서 stt_command를 인터셉트해서 brain.reason을 중복 호출하던 코드는 삭제됨.
@@ -165,8 +199,13 @@ async def run_bridge():
                     except json.JSONDecodeError:
                         logger.warning(f"[bridge] JSON 파싱 실패: {raw[:80]}")
 
-        except ConnectionClosed:
-            logger.warning("[bridge] 2호기 연결 종료, 재접속 대기...")
+        except ConnectionClosed as exc:
+            close_reason = getattr(exc, "reason", "")
+            if not close_reason and hasattr(exc, "rcvd") and exc.rcvd:
+                close_reason = getattr(exc.rcvd, "reason", "")
+            close_reason = close_reason or "알 수 없는 연결 종료"
+            
+            logger.warning(f"[bridge] 2호기 연결 종료 (사유: {close_reason}), 재접속 대기...")
             if hb_task is not None:
                 hb_task.cancel()
             _ws_connection = None
@@ -175,7 +214,7 @@ async def run_bridge():
             try:
                 await broadcast_to_fe({
                     "type": "log",
-                    "data": {"level": "warn", "message": "⚠️ 2호기 perception bridge 끊김 (재접속 대기)"}
+                    "data": {"level": "warn", "message": f"⚠️ 2호기 perception bridge 끊김 (사유: {close_reason})"}
                 })
             except Exception:
                 pass

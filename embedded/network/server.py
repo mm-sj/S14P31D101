@@ -19,7 +19,7 @@ logger = logging.getLogger("Jabis2_Server")
 
 # embedded/ 루트 경로 (network/server.py 기준 두 단계 위)
 EMBEDDED_ROOT = Path(__file__).parent.parent
-POLICY_DAEMON_SOCKET = Path("/tmp/policy_daemon.sock")
+POLICY_DAEMON_SOCKET = Path(os.environ.get("POLICY_DAEMON_SOCKET", "/tmp/policy_daemon.sock"))
 
 # =============================================================
 # 🦾 모드별 순차 Policy 정의
@@ -36,34 +36,28 @@ POLICY_DAEMON_SOCKET = Path("/tmp/policy_daemon.sock")
 #
 MODE_STEPS: dict[str, list[tuple[str, str]]] = {
     # ── 외출 모드 ───────────────────────────────────────────────
-    # ACT 모델 변경: 아래 profile 이름을 새 eval_*.env 파일명으로 바꾸세요.
     "outing": [
-        ("버즈 트레이에 놓기", "buds_left"),   # → config/lerobot/eval_buds_left.env
-        # keys 정책 새 direct 학습 완료 시 주석 해제
-        # ("차키 트레이에 놓기", "keys_left"),   # → config/lerobot/eval_keys_left.env
+        ("버즈 트레이에 놓기", "buds_remove"),
+        ("카드키 트레이에 놓기", "card_remove"),
     ],
-
-    # ── 집중 모드 ───────────────────────────────────────────────
-    # ACT 모델 변경: 학습 완료 후 아래 profile 이름을 채우세요. 지금은 steps 없음 = 로봇 정지 상태.
-    # "focus": [
-    #     ("단계 이름", "eval profile"),
-    # ],
-
     # ── 영화 모드 ───────────────────────────────────────────────
-    # "movie": [
-    #     ("단계 이름", "eval profile"),
-    # ],
-
+    "movie": [
+        ("흰 마우스 치우기", "wm_remove"),
+        ("코딩키보드 밀기", "kboard_create_bimanual"),
+    ],
     # ── 게임 모드 ───────────────────────────────────────────────
-    # "game": [
-    #     ("단계 이름", "eval profile"),
-    # ],
+    "game": [
+        ("split 키보드 가져다 놓기", "kboard_creat"),
+        ("검은 마우스 가져오기", "bm_remove"),
+    ],
+    # ── 집중 모드 ───────────────────────────────────────────────
+    # ML 모델 안 씀 — 항목 미정의 = MODE_STEPS.get("focus", []) → [] → 즉시 complete
 }
 # ⬆️  ACT 모델을 바꾸거나 새 모드를 추가할 때는 여기만 수정하세요 ⬆️
 # =============================================================
 
 
-async def _run_policy_step(profile: str, step_name: str, task_id: str) -> bool:
+async def _run_policy_step(profile: str, step_name: str, task_id: str) -> tuple[bool, str]:
     """policy daemon 으로 정책 1 step 실행. POLICY_DAEMON=on(기본) 일 때 bash fallback 없음.
 
     데몬 모드에서 bash fallback은 orphan 프로세스를 만들어 Ctrl+C 후에도 로봇이
@@ -96,15 +90,18 @@ async def _run_policy_step(profile: str, step_name: str, task_id: str) -> bool:
             status = response.get("status")
             if status == "done":
                 logger.info(f"✅ [{step_name}] daemon 완료")
-                return True
+                return True, "success"
             if status == "estop":
                 logger.error(f"🛑 [{step_name}] daemon E-STOP 감지")
-                return False
+                return False, "estop"
+            
+            err_msg = response.get("msg") or f"daemon response error: {status}"
             logger.error("❌ [%s] daemon 응답 실패: %s (bash fallback 비활성화)", step_name, response)
-            return False
+            return False, err_msg
         except (FileNotFoundError, ConnectionRefusedError, TimeoutError, asyncio.TimeoutError, OSError, json.JSONDecodeError) as exc:
+            err_msg = f"daemon connection error: {exc}"
             logger.error("❌ [%s] daemon 사용 불가: %s (bash fallback 비활성화 — POLICY_DAEMON=off 로 강제 우회 가능)", step_name, exc)
-            return False
+            return False, err_msg
 
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -121,13 +118,13 @@ async def _run_policy_step(profile: str, step_name: str, task_id: str) -> bool:
         await proc.wait()
         if proc.returncode == 0:
             logger.info(f"✅ [{step_name}] 완료")
-            return True
+            return True, "success"
         else:
             logger.error(f"❌ [{step_name}] policy 실패 (returncode={proc.returncode})")
-            return False
+            return False, f"bash policy runner exited with code {proc.returncode}"
     except Exception as exc:
         logger.error(f"❌ [{step_name}] 예외 발생: {exc}")
-        return False
+        return False, f"bash policy runner exception: {exc}"
 
 
 async def run_mode_sequence(mode: str, task_id: str) -> None:
@@ -139,8 +136,8 @@ async def run_mode_sequence(mode: str, task_id: str) -> None:
     logger.info(f"🚀 [{mode}] task={task_id} 시퀀스 시작 (steps={len(steps)})")
 
     if not steps:
-        # 해당 모드에 policy 가 없으면 즉시 완료 처리
-        logger.info(f"ℹ️  [{mode}] 정의된 steps 없음 → 로봇 동작 없이 complete")
+        # 해당 모드에 policy 가 없으면 즉시 완료 처리 (모드는 유지 — focus/movie/game 같은 모니터링 모드)
+        logger.info(f"ℹ️  [{mode}] 정의된 steps 없음 → 로봇 동작 없이 complete (모드 유지)")
         await manager.broadcast(json.dumps({
             "type": "task_status",
             "data": {"task_id": task_id, "status": "complete", "target": f"{mode} 전환 완료"}
@@ -154,14 +151,14 @@ async def run_mode_sequence(mode: str, task_id: str) -> None:
             "data": {"task_id": task_id, "status": "executing", "target": step_name}
         }, ensure_ascii=False))
 
-        success = await _run_policy_step(profile, step_name, task_id)
+        success, reason = await _run_policy_step(profile, step_name, task_id)
         if not success:
             # 한 단계라도 실패하면 즉시 중단
             await manager.broadcast(json.dumps({
                 "type": "task_status",
-                "data": {"task_id": task_id, "status": "failed", "target": step_name}
+                "data": {"task_id": task_id, "status": "failed", "target": step_name, "message": reason}
             }, ensure_ascii=False))
-            logger.error(f"🛑 [{mode}] task={task_id} — [{step_name}] 실패로 시퀀스 중단")
+            logger.error(f"🛑 [{mode}] task={task_id} — [{step_name}] 실패로 시퀀스 중단 (사유: {reason})")
             return
 
     # 모든 단계 완료
@@ -169,7 +166,7 @@ async def run_mode_sequence(mode: str, task_id: str) -> None:
         "type": "task_status",
         "data": {"task_id": task_id, "status": "complete", "target": f"{mode} 정리 완료"}
     }, ensure_ascii=False))
-    logger.info(f"✅ [{mode}] task={task_id} 전체 시퀀스 완료 → idle")
+    logger.info(f"✅ [{mode}] task={task_id} 전체 시퀀스 완료")
 
 # S14P31D101-136: GPU 시분할 싱글턴 (lifespan에서 start/stop).
 # 실 ACT 브링업 후 `gpu_arbiter.set_act_runtime(act)` 로 주입하면 acquire("ollama")
@@ -220,9 +217,11 @@ async def watchdog_loop():
         
         # 딕셔너리 크기가 바뀌면 에러나므로 안전하게 list()로 복사해서 검사
         for ws, last_hb in list(manager.last_heartbeats.items()):
-            # 1호기에게서 10초 이상 응답이 없다면 페일세이프(안전장치) 발동!
-            if current_time - last_hb > 10.0:
-                logger.critical("🚨 [안전망 발동! E-STOP] 10초 타임아웃! 통신 단절 의심! 서보 모터 토크를 즉시 강제 OFF 합니다! 🚨")
+            # 1호기/BE 가 5s 간격으로 hb 송출 → 임계 20s = 3 회 연속 miss 허용.
+            # 이전 10s 는 margin 5s (1 회 miss 분량) 라 swap pressure 시
+            # asyncio 스케줄 지연만으로 즉시 발동 → 시연 중 임의 시점 토크 OFF.
+            if current_time - last_hb > 20.0:
+                logger.critical("🚨 [안전망 발동! E-STOP] 20초 타임아웃! 통신 단절 의심! 서보 모터 토크를 즉시 강제 OFF 합니다! 🚨")
                 # 파일 기반 페일세이프 발동
                 ESTOP_FILE.touch() 
                 logger.warning(f"Failsafe file created: {ESTOP_FILE}")
@@ -278,10 +277,13 @@ async def _execute_policy(task_id: str, action: str, target: str, arm: Optional[
             "task_id": task_id,
             "status": status,
             "action": action,
+            "target": target,
             "policy_name": result["policy_name"],
             "message": result["message"],
         },
     }, ensure_ascii=False))
+
+
 
 @app.get("/health")
 def health_check():
@@ -346,8 +348,8 @@ async def websocket_endpoint(websocket: WebSocket):
                 json_data = json.loads(data)
                 msg_type = json_data.get("type", "unknown")
                 
-                # 고빈도 메시지(heartbeat, perception)는 콘솔 로그 생략
-                if msg_type not in ("heartbeat", "perception"):
+                # 고빈도 메시지(heartbeat, perception, joint_state)는 콘솔 로그 생략
+                if msg_type not in ("heartbeat", "perception", "joint_state"):
                     logger.info(f"Received message type: {msg_type} | raw: {data}")
                 
                 if msg_type == "heartbeat":
@@ -377,6 +379,10 @@ async def websocket_endpoint(websocket: WebSocket):
                     # 통신망(BE 포함)에 있는 모든 인원에게 정보를 브로드캐스트 (릴레이 역할)
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": f"Successfully got {msg_type} and broadcasted!"}
+                elif msg_type == "joint_state":
+                    # 로봇팔 joint 값 브로드캐스트
+                    await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
+                    response = {"type": "ack", "message": "Successfully broadcasted joint_state"}
                 elif msg_type == "task_status":
                     # 로봇 태스크 상태(executing/complete/failed) → 모든 클라이언트에 broadcast
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))

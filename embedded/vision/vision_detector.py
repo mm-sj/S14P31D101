@@ -50,6 +50,7 @@ class DetectedObject:
             "object_id": self.object_id,
             "name": self.name,
             "confidence": self.confidence,
+            "bbox": self.bbox,
             "position_3d": self.position_3d,
             "size_3d": self.size_3d,
             "is_displaced": self.is_displaced,

@@ -33,6 +33,7 @@ from typing import Optional
 
 import numpy as np
 import sounddevice as sd
+from pathlib import Path
 
 from voice.detector import MultiWakeWordDetector, _find_jabra_device
 from voice.state import VoiceState, VoiceStateMachine
@@ -200,10 +201,23 @@ class VoicePipeline:
         except Exception:
             pass
 
+        threading.Thread(target=self._play_wake_sound, daemon=True).start()
+
         self._stt.start_session(
             on_text=self._wrap_on_text(),
             on_partial=self._on_partial,
         )
+
+    def _play_wake_sound(self) -> None:
+        _WAKE_SOUND = Path(__file__).parent / "assets" / "wake_sound.mp3"
+        try:
+            from tts.engine.player import _mp3_to_pcm, DEVICE
+            samples, sr = _mp3_to_pcm(_WAKE_SOUND)
+            import sounddevice as _sd
+            _sd.play(samples * 0.5, samplerate=sr, device=DEVICE)
+            _sd.wait()
+        except Exception as e:
+            print(f"[voice_pipeline] wake sound 재생 실패: {e}")
 
     def _wrap_on_text(self) -> Callable[[str], None]:
         """on_text 콜백을 감싸서 STT 종료 시 IDLE 전이를 자동 발행."""

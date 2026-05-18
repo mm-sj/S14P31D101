@@ -466,6 +466,7 @@ tasks/
 .cache/
 tmp/
 temp/
+.estop
 
 # Calibration data (captured frames + intrinsics)
 calibration_data/

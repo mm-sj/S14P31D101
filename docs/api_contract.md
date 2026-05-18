@@ -1,8 +1,14 @@
 # Jabis API 계약 문서
 
-> BE(FastAPI) ↔ 2호기(LeRobot/Python) 간 REST/WebSocket 통신 규격
+> BE(FastAPI) ↔ 2호기(LeRobot/Python) 간 통신 규격
 >
-> 최종 수정일: 2026.04.14
+> 최종 수정일: 2026.04.14 (코드 일치성 검증: 2026.05.14)
+>
+> **⚠️ 코드 검증 후 정정 사항** (자세한 내용은 본문 ⚠️ 표기 참고):
+> - BE↔2호기 통신은 **WebSocket 단일 경로** (`ws://J2:9000/ws`). REST 경로(`/robot/state`, `/robot/command` 등) 는 미존재. 2호기 server.py 에 존재하는 REST 는 `/health`, `/gpu/acquire`, `/gpu/release`, `/gpu/status` 4개뿐.
+> - 카메라 스트림 URL: `/api/camera/*` 가 아닌 **`/api/vision/stream/{camera_id}`** (camera_id: `top`, `front`, `arm-left`, `arm-right`).
+> - WS type `task_queue_update`, `proximity_alert`, `scan_result`, `trigger` 는 코드에 미구현 — 명세 잔재.
+> - 미구현 엔드포인트: `/api/objects/register/*`, `/api/no-go-zones`, `/api/settings/*`, `/api/robot/task/control`, `/api/vision/grasp-hint/*`.
 
 ---
 
@@ -26,13 +32,31 @@
 ## 1. 통신 구조 개요
 
 ```
-웹 대시보드 ←── REST/WS ──→ BE (FastAPI) ←── REST/WS ──→ 2호기 (LeRobot Python)
-                                                  LAN 직결 (1Gbps)
+[1호기 머신]                              [2호기 머신]
+ vision_to_server                          ┌────────────────────────────────────┐
+ top_yolo_runner                           │  BE (be/app/main.py)               │
+ main.py (wake/STT/LLM/TTS/LCD)            │   FastAPI 프로세스 ①  :8000        │
+ voice/ws_publisher                        │                                    │
+ llm/reason                                │  server.py (embedded/network/...)  │
+       │                                   │   FastAPI 프로세스 ②  :9000        │
+       └─── LAN 1Gbps ────────────────────►│   (로봇 서버 + WS 허브)             │
+                                           │   ↑                                │
+                                           │   └─ localhost WS (BE↔server.py)   │
+                                           │                                    │
+                                           │  policy_daemon, camera_daemon,     │
+                                           │  Ollama :11434, dual-arm servo ... │
+                                           └────────────────────────────────────┘
 ```
 
-- **BE ↔ 2호기**: REST (명령/조회) + WebSocket (실시간 상태 스트리밍)
-- **ROS2 미사용**: LeRobot이 Python으로 직접 서보 제어, LAN 직결이므로 ROS 불필요
-- 2호기에 경량 HTTP/WS 서버(FastAPI 또는 uvicorn)를 띄워 BE와 통신
+**핵심 포인트**:
+- 본 문서에서 **"2호기"** 라고 부르는 것은 **로봇 측 프로세스 묶음** (server.py:9000 + policy_daemon + camera_daemon + Ollama + 서보). **BE 자체도 같은 물리 머신**(2호기 Jetson)에서 돌지만, 역할상 BE 는 "웹 API 계층", 2호기 server.py 는 "로봇 제어 계층" 으로 분리.
+- **BE ↔ 2호기 server.py 통신**: localhost WebSocket 단일 채널 (`ws://127.0.0.1:9000/ws`). `be/app/core/jetson_bridge.py` 가 client 로 영구 접속. 모든 명령/상태가 `{type, data}` JSON 메시지로 단일 채널 위에서 흐름.
+- **2호기 server.py 의 REST 엔드포인트는 4개뿐 (보조 용도)**:
+  - `/health` — 헬스체크
+  - `/gpu/acquire` / `/gpu/release` / `/gpu/status` — 1호기 OllamaReasoner 가 LLM 호출 전후 GPU 락 (BE 와 무관)
+- **명령은 REST 가 아닌 WS** — BE 는 위 4개 외에 다른 REST 를 부르지 않음. 따라서 §5.1 매핑 테이블의 "2호기 엔드포인트" 컬럼은 모두 historical reference.
+- **1호기**: 별도 물리 머신. LAN 으로 BE(:8000) 와 2호기 server.py(:9000) 양쪽에 접근.
+- **ROS2 미사용**: LeRobot 이 Python 으로 직접 서보 제어.
 
 ---
 
@@ -68,7 +92,7 @@
 
 | 필드 | 타입 | 설명 |
 |------|------|------|
-| `type` | `string` | 메시지 종류 식별자<br>(**BE→FE**: `"joint_state"`, `"task_status"`, `"task_queue_update"`, `"perception"`, `"e_stop"`, `"heartbeat"`<br>**1호기→2호기**: `"stt_command"`, `"perception"`, `"proximity_alert"`, `"trigger"`, `"e_stop"`, `"scan_result"`) |
+| `type` | `string` | 메시지 종류 식별자<br>(**BE→FE 실사용**: `"joint_state"`, `"task_status"`, `"action_pending"`, `"perception"`, `"e_stop"`, `"e_stop_resume"`, `"mode_change"`, `"notification"`, `"log"`, `"posture"`, `"drowsiness"`, `"session_stats"`, `"heartbeat"`<br>**1호기→2호기 실사용**: `"perception"`(posture 포함), `"stt_command"`, `"e_stop"`, `"e_stop_resume"`, `"heartbeat"`<br>**2호기→BE**: `"joint_state"`, `"task_status"`, `"perception"`, `"status"`(→ mode_change 변환), `"mode_change"`, `"e_stop"`, `"e_stop_resume"`<br>**미사용/미구현 (계약 잔재)**: `"task_queue_update"`, `"proximity_alert"`, `"trigger"`, `"scan_result"`) |
 | `timestamp` | `string` | ISO 8601 (ms 포함) |
 | `data` | `object` | 메시지 본문 |
 
@@ -395,12 +419,14 @@ BE에서 2호기로 REST API 호출로 전달한다.
 
 ### 5.1 웹 → BE → 2호기 (명령 방향)
 
+> ⚠️ **"2호기 엔드포인트" 컬럼은 폐기 명세** — 실제 2호기 server.py 에는 `/health`, `/gpu/acquire`, `/gpu/release`, `/gpu/status` 만 존재. BE 가 2호기로 명령 보낼 때는 항상 **WS payload `{type:"command", data:{action, target, ...}}`** (jetson_bridge.send_message). 컬럼 값은 historical reference 로만 본다.
+
 #### 상태 확인
 
-| BE 엔드포인트 | 메서드 | 2호기 엔드포인트 | 설명 |
-|--------------|--------|-----------------|------|
-| `/api/robot/health` | GET | `/robot/health` | 로봇 연결 상태 확인 (connected, uptime) |
-| `/api/robot/state` | GET | `/robot/state` | 현재 전체 상태 스냅샷 (웹 새로고침/재연결 시 동기화용) |
+| BE 엔드포인트 | 메서드 | 2호기 처리 | 설명 |
+|--------------|--------|------------|------|
+| `/api/robot/health` | GET | jetson_bridge 연결 상태 조회 (2호기 호출 X) | BE와 2호기 WS 연결 상태 |
+| `/api/robot/state` | GET | state_manager 인메모리 dump (2호기 호출 X) | 현재 전체 상태 스냅샷 |
 
 `/api/robot/health` 응답:
 
@@ -454,20 +480,21 @@ BE에서 2호기로 REST API 호출로 전달한다.
 
 > **동시 명령 처리 정책**: 태스크 실행 중 새 명령이 들어오면 큐에 추가(대기)된다. 단, E-Stop은 큐 무시하고 즉시 실행된다.
 
-| BE 엔드포인트 | 메서드 | 2호기 엔드포인트 | 설명 |
-|--------------|--------|-----------------|------|
-| `/api/robot/command` | POST | `/robot/command` | 액션 명령 |
-| `/api/robot/e-stop` | POST | `/robot/e-stop` | 긴급 정지 |
-| `/api/robot/e-stop/resume` | POST | `/robot/e-stop/resume` | 정지 복귀 + 홈 이동 |
-| `/api/robot/action-confirm` | POST | `/robot/action-confirm` | 액션 승인/취소 |
-| `/api/robot/task/control` | POST | `/robot/task/control` | 일시정지/건너뛰기/중단 |
+| BE 엔드포인트 | 메서드 | 2호기 전달 | 설명 |
+|--------------|--------|------------|------|
+| `/api/robot/command` | POST | WS `{type:"command", data:{action, target, arm, params}}` | 액션 명령 |
+| `/api/robot/e-stop` | POST | WS `{type:"e_stop", data:{...}}` | 긴급 정지 |
+| `/api/robot/e-stop/resume` | POST | WS `{type:"e_stop_resume", data:{...}}` | 정지 복귀 |
+| `/api/robot/action-confirm` | POST | (DB status 갱신 + WS command) | 액션 승인/취소 |
+| `/api/robot/task/control` | POST | ⚠️ **미구현** (계약 잔재) | 일시정지/건너뛰기/중단 |
 
 #### 모드
 
-| BE 엔드포인트 | 메서드 | 2호기 엔드포인트 | 설명 |
-|--------------|--------|-----------------|------|
-| `/api/robot/mode` | GET | `/robot/mode` | 현재 모드 조회 |
-| `/api/robot/mode` | POST | `/robot/mode` | 모드 전환 (아래 모드 목록 참조) |
+| BE 엔드포인트 | 메서드 | 2호기 전달 | 설명 |
+|--------------|--------|------------|------|
+| `/api/robot/mode` | GET | (BE `_current_mode` 캐시 반환) | 현재 모드 조회 |
+| `/api/robot/mode` | POST | WS `{type:"command", data:{action:"mode_switch", target:mode}}` | 모드 전환 |
+| `/api/robot/command` (action=`mode_switch`) | POST | 위와 동일 (음성 경로) | 음성 mode_switch ⚠️ `/api/robot/mode` 와 일부 처리 비일관 |
 
 **모드 목록 (고정):**
 
@@ -484,21 +511,24 @@ BE에서 2호기로 REST API 호출로 전달한다.
 
 웹에서 물체의 안전 플래그(protected, fragile 등)를 수정하면, BE가 DB에 저장한 뒤 2호기에 동기화한다. 2호기의 검증 하네스가 이 플래그를 참조하여 액션을 허용/거부하므로, 플래그 변경 시 반드시 2호기에 반영되어야 한다.
 
-| BE 엔드포인트 | 메서드 | 2호기 엔드포인트 | 설명 |
-|--------------|--------|-----------------|------|
-| `/api/objects` | GET | — | 등록된 물체 목록 조회 (BE DB) |
-| `/api/objects` | POST | `/robot/objects/sync` | 물체 수동 등록 + 2호기 동기화 |
-| `/api/objects/{id}` | PUT | `/robot/objects/sync` | 물체 플래그 수정 + 2호기 동기화 |
-| `/api/objects/{id}` | DELETE | — | 물체 삭제 |
-| `/api/objects/detected` | GET | (→ 1호기) | 현재 감지된 물체 목록 (1호기 YOLO 최신 결과) |
+| BE 엔드포인트 | 메서드 | 2호기 전달 | 설명 |
+|--------------|--------|------------|------|
+| `/api/objects` | GET | — | 등록된 물체 목록 조회 (BE DB) ✅ |
+| `/api/objects` | POST | ⚠️ 2호기 sync 미구현 — BE DB 만 저장 | 물체 수동 등록 |
+| `/api/objects/{id}` | PUT | ⚠️ 2호기 sync 미구현 | 물체 플래그 수정 |
+| `/api/objects/{id}` | DELETE | — | 물체 삭제 ✅ |
+| `/api/objects/capture/{mode}` | POST | (현재 perception 의 모든 물체를 mode 별 home 으로 일괄 저장) | 비전 기반 교시 ✅ |
+| `/api/vision/perception` | GET | — | 1호기 YOLO 최신 결과 (LATEST_PERCEPTION 메모리 캐시) ✅ |
 
 #### 물체 등록 세션 (1호기 카메라 학습)
 
-| BE 엔드포인트 | 메서드 | 연동 | 설명 |
-|--------------|--------|--------|------|
-| `/api/objects/register/start` | POST | WS `capture_start` → 1호기 | 물체 캡처(학습) 시작 트리거 |
-| `/api/objects/register/{id}/status` | GET | — | 캡처 진행 상황 폴링 |
-| `/api/objects/register/{id}/confirm` | POST | DB 저장 | 캡처 완료 후 이름 확정 및 등록 |
+> ⚠️ **본 절 전체 미구현 (계약 잔재)**. 실제 물체 등록은 FE 의 디지털 트윈에서 detection box 클릭 → `ObjectRegisterPopup` → `POST /api/objects` 한방으로 처리. 별도 세션 없음.
+
+| BE 엔드포인트 | 메서드 | 상태 | 설명 |
+|--------------|--------|------|------|
+| `/api/objects/register/start` | POST | ⚠️ 미구현 | (계획만 존재) |
+| `/api/objects/register/{id}/status` | GET | ⚠️ 미구현 | |
+| `/api/objects/register/{id}/confirm` | POST | ⚠️ 미구현 | |
 
 #### 모드별 원위치
 
@@ -509,21 +539,23 @@ BE에서 2호기로 REST API 호출로 전달한다.
 
 #### 금지 구역 (No-Go Zone)
 
-웹 3D 뷰에서 설정한 진입 금지 영역. 물체와 동일하게 BE DB 저장 후 2호기에 동기화하며, 2호기 충돌 방지 레이어가 해당 구역을 참조하여 경로를 거부/우회한다.
+> ⚠️ **본 절 전체 미구현 (계약 잔재)**. BE 에 `/api/no-go-zones` 라우터 없음.
 
-| BE 엔드포인트 | 메서드 | 2호기 엔드포인트 | 설명 |
-|--------------|--------|-----------------|------|
-| `/api/no-go-zones` | GET | — | 구역 목록 조회 (BE DB) |
-| `/api/no-go-zones` | POST | `/robot/no-go-zones/sync` | 구역 등록 + 2호기 동기화 |
-| `/api/no-go-zones/{id}` | DELETE | `/robot/no-go-zones/sync` | 구역 삭제 + 2호기 동기화 |
+| BE 엔드포인트 | 메서드 | 상태 | 설명 |
+|--------------|--------|------|------|
+| `/api/no-go-zones` | GET | ⚠️ 미구현 | (계획만 존재) |
+| `/api/no-go-zones` | POST | ⚠️ 미구현 | |
+| `/api/no-go-zones/{id}` | DELETE | ⚠️ 미구현 | |
 
 #### 설정 (→ 1호기)
 
-| BE 엔드포인트 | 메서드 | 전달 대상 | 설명 |
-|--------------|--------|----------|------|
-| `/api/settings/keywords` | GET/POST | 1호기 | 웨이크워드, E-Stop, 확인/취소 키워드 |
-| `/api/settings/thresholds` | GET/PUT | 1호기 | 자세/졸음/자리비움 임계값 |
-| `/api/settings/tts` | GET/PUT | 1호기 | 음성 스타일, 속도, 볼륨 |
+> ⚠️ **본 절 전체 미구현 (계약 잔재)**. 1호기 설정은 현재 `host.local.env` / `posture_thresholds.yaml` 등 파일로만 관리. REST 미노출.
+
+| BE 엔드포인트 | 메서드 | 상태 | 설명 |
+|--------------|--------|------|------|
+| `/api/settings/keywords` | GET/POST | ⚠️ 미구현 | (파일 기반: voice/hotwords_*.txt) |
+| `/api/settings/thresholds` | GET/PUT | ⚠️ 미구현 | (파일 기반: config/posture_thresholds.yaml) |
+| `/api/settings/tts` | GET/PUT | ⚠️ 미구현 | (파일 기반: tts/cache_manifest.py) |
 
 #### 이력
 
@@ -550,21 +582,28 @@ BE에서 2호기로 REST API 호출로 전달한다.
 
 #### 비전 파지 힌트
 
-| BE 엔드포인트 | 메서드 | 연동 | 설명 |
-|--------------|--------|--------|------|
-| `/api/vision/grasp-hint/{id}` | GET | 2호기 데이터 | 로봇팔의 파지 접근 방향 및 그리퍼 너비 제공 |
+> ⚠️ **미구현 (계약 잔재)**. ACT 정책이 학습 시점에 파지 자세를 함께 학습하므로 별도 hint API 불필요해진 것으로 보임.
+
+| BE 엔드포인트 | 메서드 | 상태 | 설명 |
+|--------------|--------|------|------|
+| `/api/vision/grasp-hint/{id}` | GET | ⚠️ 미구현 | (ACT 가 처리) |
 
 #### 카메라 스트림 (MJPEG)
 
-> 1호기 카메라 영상을 실시간으로 FE에 스트리밍. BE가 2호기를 경유하여 1호기 MJPEG 피드를 릴레이하는 구조.
+> ⚠️ 실 코드는 본 절의 URL 이 아닌 `/api/vision/stream/{camera_id}` 사용 (이미 §2.3 정의). 아래 표는 폐기.
+>
+> 카메라 영상 송출 경로 (현행):
+> - **D405 Front** (1호기): vision_to_server 가 BE 의 `POST /api/vision/upload/front` 로 5fps JPEG 업로드 → FE 는 `GET /api/vision/stream/front`
+> - **D456 Top** (2호기): top_yolo_runner(1호기, ws://2호기:8001/camera/top 구독) 가 YOLO 후 `POST /api/vision/upload/top` → FE `GET /api/vision/stream/top`
+> - **Wrist L/R** (2호기): wrist_to_server 가 `POST /api/vision/upload/{arm-left|arm-right}` → FE `GET /api/vision/stream/{arm-left|arm-right}`
 
-| BE 엔드포인트 | 메서드 | 설명 |
-|--------------|--------|------|
-| `/api/camera/main` | GET | 메인 카메라 MJPEG 스트림 |
-| `/api/camera/wrist-left` | GET | 왼손목 카메라 MJPEG 스트림 |
-| `/api/camera/wrist-right` | GET | 오른손목 카메라 MJPEG 스트림 |
+| 폐기된 엔드포인트 (사용 금지) | 실제 엔드포인트 |
+|------------------------------|-----------------|
+| `/api/camera/main` | `/api/vision/stream/top` 또는 `/api/vision/stream/front` |
+| `/api/camera/wrist-left` | `/api/vision/stream/arm-left` |
+| `/api/camera/wrist-right` | `/api/vision/stream/arm-right` |
 
-> FE에서는 `<img src="http://BE_HOST:8000/api/camera/main">` 형태로 연결하면 돼.
+> FE 에서는 `<img src="http://BE_HOST:8000/api/vision/stream/top">` 형태로 연결.
 
 ### 5.2 2호기 → BE → 웹 (상태 방향)
 
