@@ -91,8 +91,15 @@ def parse_args() -> argparse.Namespace:
                             "roi-half-left", "roi-half-right"])
     p.add_argument("--root", default=str(DEFAULT_ROOT),
                    help=f"dataset root dir (default: {DEFAULT_ROOT})")
-    p.add_argument("--codec", default="av1", choices=["av1", "h264", "h264_nvenc"],
-                   help="output codec (default: av1). h264_nvenc = NVIDIA HW 인코더 (빠름, 측정 필요)")
+    p.add_argument("--codec", default="av1_nvenc",
+                   choices=["av1", "av1_nvenc", "libsvtav1", "h264", "h264_nvenc"],
+                   help="output codec (default: av1_nvenc — NVIDIA HW AV1, 측정 결과 best balance). "
+                        "av1=libaom-av1 (느림, 검증용만), libsvtav1=LeRobot record default, "
+                        "h264_nvenc=NVIDIA HW H264. 측정: docs/yolo_lerobot/samples/codec_comparison_summary.json")
+    p.add_argument("--ffmpeg-bin", default=None,
+                   help="ffmpeg binary path. 미지정 시 env FFMPEG_BIN 또는 system ffmpeg. "
+                        "av1_nvenc/libsvtav1 는 system ffmpeg(Ubuntu 22.04 4.4.2)에 없음 → BtbN static 필요: "
+                        "~/.local/bin/ffmpeg-static/bin/ffmpeg")
     p.add_argument("--crf", type=int, default=None,
                    help="encoder CRF (default: 30 av1, 23 h264)")
     p.add_argument("--roi", nargs=4, type=int, metavar=("X", "Y", "W", "H"),
@@ -156,17 +163,32 @@ def build_filter(mode: str, roi: list[int] | None = None,
 def encoder_args(codec: str, crf: int | None) -> list[str]:
     # -g (keyframe interval) 명시 필수 — S14P31D101-368 Phase 2 사고:
     # libaom-av1은 -g 안 주면 GOP 10,000+ frame 됨 → random seek 비용 폭발.
-    # 사용자 결정 2026-05-18: -g 30 → -g 2 (LeRobot record default 와 동일).
+    # 사용자 결정 2026-05-18: -g 2 (LeRobot record default 와 동일).
     # → keyframe 매 2 frame, random seek 평균 1 frame 디코딩 (정상 LeRobot 패턴).
-    # → mp4 사이즈 약 10-15배 증가 trade-off, 학습 속도 최대.
+    #
+    # codec 측정 결과 (la1 file-000 = 713 frame, ratio = ResNet18 feat 분포 격차):
+    #   libaom-av1   ratio 0.256 ★    285s/file  → 7시간/lab1to4 ❌
+    #   libsvtav1    ratio 0.602      10.9s/file → 18분/lab1to4
+    #   av1_nvenc    ratio 0.489 ⭐    2.9s/file  → 5분/lab1to4 (default)
+    #   h264_nvenc   ratio 0.609      1.0s/file  → 1.5분/lab1to4
+    # 자세한 자료: docs/yolo_lerobot/samples/codec_comparison_summary.json
     if codec == "av1":
         return ["-c:v", "libaom-av1", "-crf", str(crf if crf is not None else 30),
                 "-b:v", "0", "-cpu-used", "8", "-pix_fmt", "yuv420p",
                 "-g", "2"]
+    if codec == "av1_nvenc":
+        # NVIDIA HW AV1: BtbN static ffmpeg 필요 (system ffmpeg 4.4.2 에 없음).
+        # -bf 0 (no B-frames): -g 2 와 호환 위해 필수.
+        return ["-c:v", "av1_nvenc", "-preset", "p4",
+                "-rc", "vbr", "-cq", str(crf if crf is not None else 30),
+                "-b:v", "0", "-bf", "0", "-pix_fmt", "yuv420p", "-g", "2"]
+    if codec == "libsvtav1":
+        # LeRobot record default. BtbN static ffmpeg 필요.
+        # preset 8 = 가장 빠름 (0=느림/고품질, 13=빠름/저품질).
+        return ["-c:v", "libsvtav1", "-crf", str(crf if crf is not None else 30),
+                "-preset", "8", "-pix_fmt", "yuv420p", "-g", "2"]
     if codec == "h264_nvenc":
-        # NVIDIA HW 인코더: CRF 대신 -cq (constant quality, 0-51, 낮을수록 고품질).
-        # cq=23 ≈ libx264 crf=23, NVENC 기본 preset p4 (균형).
-        # -bf 0 (no B-frames): -g 2 와 호환 위해 필수 (NVENC default bf=2-3).
+        # NVIDIA HW H264: cq=23 ≈ libx264 crf=23. -bf 0 필수.
         return ["-c:v", "h264_nvenc", "-preset", "p4",
                 "-rc", "vbr", "-cq", str(crf if crf is not None else 23),
                 "-b:v", "0", "-bf", "0", "-pix_fmt", "yuv420p", "-g", "2"]
@@ -175,8 +197,22 @@ def encoder_args(codec: str, crf: int | None) -> list[str]:
             "-g", "2"]
 
 
-def run_ffmpeg(src: Path, dst: Path, vf: str, enc: list[str], dry_run: bool) -> None:
-    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-vf", vf, *enc, str(dst)]
+def resolve_ffmpeg_bin(arg: str | None) -> str:
+    """ffmpeg binary 경로 결정. arg > env FFMPEG_BIN > BtbN static (있으면) > system ffmpeg."""
+    if arg:
+        return arg
+    env_bin = os.environ.get("FFMPEG_BIN")
+    if env_bin:
+        return env_bin
+    btbn = Path.home() / ".local" / "bin" / "ffmpeg-static" / "bin" / "ffmpeg"
+    if btbn.exists():
+        return str(btbn)
+    return "ffmpeg"
+
+
+def run_ffmpeg(src: Path, dst: Path, vf: str, enc: list[str], dry_run: bool,
+               ffmpeg_bin: str = "ffmpeg") -> None:
+    cmd = [ffmpeg_bin, "-y", "-loglevel", "error", "-i", str(src), "-vf", vf, *enc, str(dst)]
     if dry_run:
         print(f"[dry-run] {' '.join(cmd)}")
         return
@@ -210,6 +246,7 @@ def main() -> None:
 
     vf = build_filter(args.mode, roi=args.roi, target_hw=args.target_shape)
     enc = encoder_args(args.codec, args.crf)
+    ffmpeg_bin = resolve_ffmpeg_bin(args.ffmpeg_bin)
 
     if args.mode == "crop":
         new_h, new_w = DEFAULT_CROP["h"], DEFAULT_CROP["w"]
@@ -219,8 +256,10 @@ def main() -> None:
         new_h, new_w = 480, 640
 
     # info.json shape은 출력 해상도가 원본과 다를 때만 갱신 (roi-crop-resize는 보통 동일).
+    # LeRobot info.json 의 video.codec 은 codec name (av1/h264) 단위 — 인코더 변형 통합.
+    codec_family = "av1" if args.codec in ("av1", "av1_nvenc", "libsvtav1") else "h264"
     shape_changed = (new_h, new_w) != (480, 640)
-    modify_info = shape_changed or (args.codec != "av1")
+    modify_info = shape_changed or (codec_family != "av1")
 
     target_keys = list(args.mask_keys) if args.mask_keys else [args.front_key]
 
@@ -228,6 +267,7 @@ def main() -> None:
     print(f"[info] dst           = {dst_dir}")
     print(f"[info] mode          = {args.mode}")
     print(f"[info] codec         = {args.codec}")
+    print(f"[info] ffmpeg        = {ffmpeg_bin}")
     print(f"[info] target keys   = {target_keys}")
     print(f"[info] new shape     = {new_h}x{new_w}")
     print(f"[info] info.json     = {'rewritten' if modify_info else 'symlinked (unchanged)'}")
@@ -257,8 +297,8 @@ def main() -> None:
             feat["shape"] = [new_h, new_w, 3]
             feat["info"]["video.height"] = new_h
             feat["info"]["video.width"] = new_w
-            if args.codec != "av1":
-                feat["info"]["video.codec"] = args.codec
+            if codec_family != "av1":
+                feat["info"]["video.codec"] = codec_family
         with open(dst_dir / "meta" / "info.json", "w") as f:
             json.dump(info, f, indent=2)
 
@@ -281,7 +321,7 @@ def main() -> None:
             out = dst_cam / rel
             out.parent.mkdir(parents=True, exist_ok=True)
             print(f"  [{i}/{len(mp4_files)}] {rel}")
-            run_ffmpeg(mp4, out, vf, enc, args.dry_run)
+            run_ffmpeg(mp4, out, vf, enc, args.dry_run, ffmpeg_bin=ffmpeg_bin)
 
     print(f"[done] created {dst_dir}")
 

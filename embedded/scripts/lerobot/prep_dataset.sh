@@ -94,7 +94,7 @@ echo "=== 실행 계획 ==="
 echo "  src    = $SRC"
 echo "  dst    = $DST"
 echo "  mode   = $MODE"
-echo "  codec  = av1 (default)"
+echo "  codec  = av1_nvenc (default — NVIDIA HW AV1, BtbN ffmpeg 자동 사용)"
 echo ""
 read -rp "진행할까요? [y/N]: " confirm
 if [[ "$confirm" != "y" && "$confirm" != "Y" ]]; then
