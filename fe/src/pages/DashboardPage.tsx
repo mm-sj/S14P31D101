@@ -56,7 +56,7 @@ export default function DashboardPage() {
   const setFocusSessionRunning = usePerceptionStore((s) => s.setFocusSessionRunning);
   const bboxIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [simRunning, setSimRunning] = useState(false);
-  const [devPanelVisible, setDevPanelVisible] = useState(true);
+  const [devPanelVisible, setDevPanelVisible] = useState(false);
   usePosturePolling();
 
   // F1 키로 DEV 패널 토글
@@ -131,7 +131,8 @@ export default function DashboardPage() {
           >
             <color attach="background" args={['#18181b']} />
             <ambientLight intensity={0.4} />
-            <directionalLight position={[0, 2, 2]} intensity={0.9} castShadow shadow-mapSize={[512, 512]} />
+            {/* castShadow 제거 — 매 프레임 shadow map 재계산 비용 절감 */}
+            <directionalLight position={[0, 2, 2]} intensity={0.9} />
             <directionalLight position={[0, 2, -2]} intensity={0.25} />
             <Environment preset="city" environmentIntensity={0.4} />
 
