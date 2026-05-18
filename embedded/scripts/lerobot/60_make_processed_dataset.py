@@ -47,6 +47,7 @@ front 카메라 비디오만 ffmpeg로 재인코딩하고, wrist 카메라/data/
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -90,8 +91,8 @@ def parse_args() -> argparse.Namespace:
                             "roi-half-left", "roi-half-right"])
     p.add_argument("--root", default=str(DEFAULT_ROOT),
                    help=f"dataset root dir (default: {DEFAULT_ROOT})")
-    p.add_argument("--codec", default="av1", choices=["av1", "h264"],
-                   help="output codec (default: av1)")
+    p.add_argument("--codec", default="av1", choices=["av1", "h264", "h264_nvenc"],
+                   help="output codec (default: av1). h264_nvenc = NVIDIA HW 인코더 (빠름, 측정 필요)")
     p.add_argument("--crf", type=int, default=None,
                    help="encoder CRF (default: 30 av1, 23 h264)")
     p.add_argument("--roi", nargs=4, type=int, metavar=("X", "Y", "W", "H"),
@@ -162,6 +163,13 @@ def encoder_args(codec: str, crf: int | None) -> list[str]:
         return ["-c:v", "libaom-av1", "-crf", str(crf if crf is not None else 30),
                 "-b:v", "0", "-cpu-used", "8", "-pix_fmt", "yuv420p",
                 "-g", "2"]
+    if codec == "h264_nvenc":
+        # NVIDIA HW 인코더: CRF 대신 -cq (constant quality, 0-51, 낮을수록 고품질).
+        # cq=23 ≈ libx264 crf=23, NVENC 기본 preset p4 (균형).
+        # -bf 0 (no B-frames): -g 2 와 호환 위해 필수 (NVENC default bf=2-3).
+        return ["-c:v", "h264_nvenc", "-preset", "p4",
+                "-rc", "vbr", "-cq", str(crf if crf is not None else 23),
+                "-b:v", "0", "-bf", "0", "-pix_fmt", "yuv420p", "-g", "2"]
     return ["-c:v", "libx264", "-preset", "fast",
             "-crf", str(crf if crf is not None else 23), "-pix_fmt", "yuv420p",
             "-g", "2"]
@@ -176,7 +184,18 @@ def run_ffmpeg(src: Path, dst: Path, vf: str, enc: list[str], dry_run: bool) -> 
 
 
 def symlink_abs(src: Path, dst: Path) -> None:
+    """단일 파일 공유 (info.json 등). HF hub push 가 잘 따라감."""
     os.symlink(os.path.abspath(src), dst)
+
+
+def share_item(src: Path, dst: Path) -> None:
+    """디렉토리는 항상 copytree (hub push 가 디렉토리 symlink 안 따라감 — 사고 가이드라인 #2).
+    파일은 symlink (디스크 절약). S14P31D101-368 Task #22 후속.
+    """
+    if src.is_dir():
+        shutil.copytree(src, dst, symlinks=False)
+    else:
+        symlink_abs(src, dst)
 
 
 def main() -> None:
@@ -219,14 +238,14 @@ def main() -> None:
         return
 
     dst_dir.mkdir(parents=True)
-    symlink_abs(src_dir / "data", dst_dir / "data")
+    share_item(src_dir / "data", dst_dir / "data")    # 디렉토리 → cp (hub push 안전)
 
     (dst_dir / "meta").mkdir()
     src_meta = src_dir / "meta"
     for item in src_meta.iterdir():
         if item.name == "info.json" and modify_info:
             continue
-        symlink_abs(item, dst_dir / "meta" / item.name)
+        share_item(item, dst_dir / "meta" / item.name)  # episodes 디렉토리 → cp, .json/.parquet 파일 → symlink
 
     if modify_info:
         with open(src_meta / "info.json") as f:
@@ -251,7 +270,7 @@ def main() -> None:
     for cam_dir in sorted(src_videos.iterdir()):
         cam_name = cam_dir.name
         if cam_name not in target_set:
-            symlink_abs(cam_dir, dst_videos / cam_name)
+            share_item(cam_dir, dst_videos / cam_name)   # wrist 등 비-target 카메라 디렉토리 → cp
             continue
         dst_cam = dst_videos / cam_name
         dst_cam.mkdir()
