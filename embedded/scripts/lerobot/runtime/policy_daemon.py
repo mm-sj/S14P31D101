@@ -721,7 +721,11 @@ class PolicyRuntime:
             logger.info("Follower(%s) rest pose 체크 OK (motors=%d, max_delta<=%.1f°)",
                         side, len(common), tolerance_deg)
 
-    def _goto_follower_rest(self, duration_s: float = 3.0) -> None:
+    def _goto_follower_rest(
+        self,
+        duration_s: float = 3.0,
+        on_observation=None,
+    ) -> None:
         """Active arm 을 rest pose 로 smoothstep 보간 이동.
 
         BiSOFollower 환경에서 self.robot.bus 가 없으므로 left_arm.bus /
@@ -741,7 +745,8 @@ class PolicyRuntime:
             raise RestPoseError("rest pose target 로드 실패 — JSON 부재 또는 ARM_SIDE 오설정")
 
         # BiSOFollower → side 별 bus, 단팔 SOFollower fallback
-        if hasattr(self.robot, "left_arm") and hasattr(self.robot, "right_arm"):
+        is_biarm = hasattr(self.robot, "left_arm") and hasattr(self.robot, "right_arm")
+        if is_biarm:
             arm_buses = {
                 "left":  getattr(self.robot.left_arm,  "bus", None),
                 "right": getattr(self.robot.right_arm, "bus", None),
@@ -784,6 +789,17 @@ class PolicyRuntime:
                     bus.sync_write("Goal_Position", goal)
                 except Exception as exc:
                     raise RestPoseError(f"rest sync_write 실패({side}): {exc}") from exc
+
+                # 텔레메트리(_joint_stream_loop) 가 is_inferring=True 동안 latest_obs
+                # 를 재사용하므로, rest 이동 중에도 보간된 goal 위치를 push 해 디지털
+                # 트윈 frozen 방지. side prefix + .pos suffix 는 _build_joint_entry
+                # 가 기대하는 키 포맷.
+                if on_observation is not None:
+                    side_prefix = f"{side}_" if is_biarm else ""
+                    on_observation({
+                        f"{side_prefix}{k}.pos": float(v) for k, v in goal.items()
+                    })
+
                 time.sleep(duration_s / steps)
 
             # 이동 완료 후 Goal=Present 로 정렬 — snap-back 방지 (best-effort)
@@ -873,7 +889,7 @@ class PolicyRuntime:
             # 실패해도 ACT 성공 결과는 유지 — 예외는 로그만 남기고 done 반환.
             # 다음 task 의 _check_at_follower_rest 가 mismatch 를 잡아낼 것.
             try:
-                self._goto_follower_rest()
+                self._goto_follower_rest(on_observation=on_observation)
             except RestPoseError as exc:
                 logger.error("Post-run rest pose 이동 실패 — done 유지: %s", exc)
             except Exception:  # noqa: BLE001
@@ -1223,8 +1239,11 @@ async def _handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWri
 
             if response is None:
                 # S14P31D101-363: inference 의 obs 를 telemetry 가 재사용하도록 콜백 + 플래그 set
+                # inference 는 양팔 전체 obs, rest 이동은 단일 side dict 만 push 하므로
+                # merge 로 누적해 반대 side 가 frozen 되지 않게 함.
                 def _on_obs(obs: dict) -> None:
-                    state.latest_obs = obs
+                    prev = state.latest_obs
+                    state.latest_obs = {**prev, **obs} if prev else dict(obs)
 
                 async with state._run_lock:
                     state.is_inferring = True
@@ -1422,7 +1441,8 @@ async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None
 
                         await ws.send(json.dumps(payload, ensure_ascii=False))
                     except Exception as e:
-                        logger.warning(f"Telemetry loop iteration failed: {e}")
+                        logger.warning(f"Telemetry loop iteration failed (reconnecting): {e}")
+                        break
 
 
                     # watchdog(10초 타임아웃) 회피용 heartbeat 5초마다 전송
