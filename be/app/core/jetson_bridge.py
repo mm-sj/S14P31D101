@@ -149,8 +149,10 @@ async def run_bridge():
                                 }))
                             continue
 
-                        # 2호기에서 오는 mode_change 처리 (현재는 ACT 시퀀스 종료 시 idle 복귀)
-                        # state_manager 동기화 후 아래 _relay(raw) 로 FE 전달
+                        # 2호기에서 오는 mode_change 처리 (음성/터치 등으로 발생한 사용자 트리거 모드 전환).
+                        # ACT 시퀀스 종료/실패/per-action 모두 더 이상 자동 idle 복귀시키지 않음
+                        # (server.py:run_mode_sequence 가 idle broadcast 송출 안 함). 사용자가 명시적으로
+                        # 모드 전환할 때까지 현재 모드 유지. state_manager 동기화 후 아래 _relay(raw) 로 FE 전달.
                         elif msg_type == "mode_change":
                             new_mode = msg.get("data", {}).get("mode")
                             if new_mode:
