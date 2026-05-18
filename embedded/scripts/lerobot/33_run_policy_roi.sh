@@ -22,6 +22,9 @@ cd "$ROOT_DIR"
 
 export LEROBOT_ROI_ENABLE="${LEROBOT_ROI_ENABLE:-true}"
 export LEROBOT_ROI_FRONT_KEYS="${LEROBOT_ROI_FRONT_KEYS:-front,left_front}"
+# S14P31D101-368 Phase E: 카메라 처리 모드 선택 (default = roi-center).
+# 옵션: roi-center / roi-half-left / roi-half-right
+export LEROBOT_CAM_MODE="${LEROBOT_CAM_MODE:-roi-center}"
 
 PATCH_FILE="$ROOT_DIR/scripts/lerobot/runtime/apply_roi_patch.py"
 if [[ ! -f "$PATCH_FILE" ]]; then

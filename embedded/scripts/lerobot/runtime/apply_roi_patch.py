@@ -42,6 +42,44 @@ def _front_keys() -> list[str]:
     return [k.strip() for k in raw.split(",") if k.strip()]
 
 
+def _cam_mode() -> str:
+    """LEROBOT_CAM_MODE env. roi-center (default), roi-half-left, roi-half-right.
+    S14P31D101-368 Phase E."""
+    return os.environ.get("LEROBOT_CAM_MODE", "roi-center").strip().lower()
+
+
+# Phase E (사용자 결정 2026-05-18): 절반 ROI = roi-center 안에서 가로 절반 + 회전 + letterbox.
+# 왼팔 = CCW (반시계), 오른팔 = CW (시계). 사용자 시각 선호.
+HALF_ROI_LEFT = {"x": 80, "y": 80, "w": 240, "h": 360}
+HALF_ROI_RIGHT = {"x": 320, "y": 80, "w": 240, "h": 360}
+IMAGENET_MEAN_BGR_TUPLE = (103, 116, 123)  # BGR
+
+
+def _half_crop_rotate_letterbox(frame, side: str, target_hw=(480, 640)):
+    """절반 ROI crop → 90° 회전 → letterbox (ImageNet mean padding).
+
+    side: 'left' = CCW (왼팔) / 'right' = CW (오른팔).
+    """
+    import cv2
+    import numpy as np
+    roi = HALF_ROI_LEFT if side == "left" else HALF_ROI_RIGHT
+    rx, ry, rw, rh = roi["x"], roi["y"], roi["w"], roi["h"]
+    cropped = frame[ry:ry + rh, rx:rx + rw]   # 240×360 (세로형)
+    rotated = cv2.rotate(
+        cropped,
+        cv2.ROTATE_90_COUNTERCLOCKWISE if side == "left" else cv2.ROTATE_90_CLOCKWISE,
+    )  # 360×240 (가로형)
+    th, tw = target_hw
+    h, w = rotated.shape[:2]
+    scale = min(tw / w, th / h)
+    new_w, new_h = int(w * scale), int(h * scale)
+    resized = cv2.resize(rotated, (new_w, new_h), cv2.INTER_LINEAR)
+    out = np.full((th, tw, 3), IMAGENET_MEAN_BGR_TUPLE, dtype=np.uint8)
+    y0, x0 = (th - new_h) // 2, (tw - new_w) // 2
+    out[y0:y0 + new_h, x0:x0 + new_w] = resized
+    return out
+
+
 def apply_roi_patch() -> bool:
     """env LEROBOT_ROI_ENABLE=true 면 LeRobot robot 클래스 get_observation 에 ROI hook 적용.
 
@@ -82,11 +120,24 @@ def apply_roi_patch() -> bool:
         return False
 
     front_keys = _front_keys()
+    cam_mode = _cam_mode()
 
     def _should_apply(cam_key: str) -> bool:
-        """cam_key 가 front 카메라인지. 'front' / 'left_front' / 'observation.images.front' 모두 cover."""
+        """cam_key 가 front 카메라인지."""
         short = cam_key.rsplit(".", 1)[-1].lower()
         return any(fk.lower() in short for fk in front_keys)
+
+    def _process(frame):
+        """현재 cam_mode 에 따라 frame 처리."""
+        if cam_mode == "roi-center":
+            return crop_resize_bgr_hwc_uint8(frame)
+        if cam_mode == "roi-half-left":
+            return _half_crop_rotate_letterbox(frame, "left")
+        if cam_mode == "roi-half-right":
+            return _half_crop_rotate_letterbox(frame, "right")
+        # unknown mode → roi-center fallback
+        logger.warning(f"[roi_patch] unknown LEROBOT_CAM_MODE={cam_mode!r}, fallback to roi-center")
+        return crop_resize_bgr_hwc_uint8(frame)
 
     for cls in target_classes:
         if getattr(cls, "_roi_patched", False):
@@ -103,17 +154,15 @@ def apply_roi_patch() -> bool:
                 if not isinstance(val, np.ndarray):
                     continue
                 if val.ndim != 3 or val.shape[2] != 3:
-                    continue  # image가 아닌 다른 ndarray (joint state 등)
+                    continue
                 if _should_apply(cam_key):
-                    new = crop_resize_bgr_hwc_uint8(val)
-                    obs[cam_key] = new
+                    obs[cam_key] = _process(val)
             return obs
 
         cls.get_observation = patched
         cls._roi_patched = True
 
-    msg = (f"[roi_patch] ✓ active  front_keys={front_keys}  "
-           f"ROI={DEFAULT_ROI}  target={DEFAULT_TARGET_HW}  "
+    msg = (f"[roi_patch] ✓ active  cam_mode={cam_mode}  front_keys={front_keys}  "
            f"classes={[c.__name__ for c in target_classes]}")
     print(msg, flush=True)
     logger.info(msg)
