@@ -47,7 +47,7 @@ for _noisy in ("urllib3", "urllib3.connectionpool", "matplotlib",
 
 from network.client import JabisClient  # noqa: E402
 from vision.be_uploader import enqueue_frame, start_upload_worker  # noqa: E402
-from vision.network_camera_client import NetworkCameraClient  # noqa: E402
+from vision.network_camera_client import NetworkCameraClient, NetworkDepthClient  # noqa: E402
 from vision.vision_detector import YoloDetector  # noqa: E402
 
 
@@ -64,7 +64,7 @@ def main() -> None:
     parser.add_argument("--fps", type=int, default=5,
                         help="객체 감지 송출 fps (기본 5)")
     parser.add_argument("--cam-h", type=float, default=0.55,
-                        help="카메라 마운트 높이 (m). depth 없으므로 size3d 추정용 기본값.")
+                        help="카메라 마운트 높이 (m). size3d.h 계산용.")
     args = parser.parse_args()
 
     be_url = args.be_url.rstrip("/")
@@ -87,8 +87,15 @@ def main() -> None:
     )
     camera.start()
 
+    depth_client = NetworkDepthClient(
+        camera_id="top",
+        host=args.remote_host,
+        port=args.remote_port,
+    )
+    depth_client.start()
+
     detector = YoloDetector(cam_h=args.cam_h)
-    logger.info("Top YOLO runner 시작 (1호기). 네트워크 fps 보장 안 됨 — 새 프레임 도착 시만 처리.")
+    logger.info("Top YOLO runner 시작 (1호기, depth WS 포함).")
 
     send_interval = 1.0 / max(1, args.fps)
     last_send_time = 0.0
@@ -98,12 +105,18 @@ def main() -> None:
             # 새 프레임 도착까지 대기 (네트워크 cadence 와 자연 동기화 → CPU 폭주 방지)
             color_image = camera.read_new(timeout_s=1.0)
             if color_image is None:
-                # 1초 동안 새 프레임 없음 — 네트워크 끊김 가능. read_new 가 내부적으로 재연결.
                 continue
 
+            # color 와 최대한 동시 depth 읽기 (non-blocking)
+            depth_frame = depth_client.read_new_depth(timeout_s=0.05)
+            rs_intrinsics = depth_client.rs_intrinsics
+
             try:
-                # 네트워크 경로에는 depth 없음 (JPEG 만 송출). YoloDetector 가 graceful 처리.
-                detections = detector.detect(color_image, depth_frame=None, depth_intrinsics=None)
+                detections = detector.detect(
+                    color_image,
+                    depth_frame=depth_frame,
+                    depth_intrinsics=rs_intrinsics,
+                )
             except Exception as e:
                 if not getattr(main, "_yolo_warned", False):
                     logger.warning("YOLO 추론 실패 (raw 영상 업로드는 계속): %s", e)
@@ -116,15 +129,19 @@ def main() -> None:
                     objects_data = [det.to_dict() for det in detections]
                     client.send_perception(objects_data)
                     det_summary = ", ".join(
-                        f"{det.name}({det.confidence:.2f})" for det in detections
+                        f"{det.name}({det.confidence:.2f}"
+                        + (f", z={det.position_3d['z']:.2f}m" if det.position_3d else "")
+                        + ")"
+                        for det in detections
                     )
-                    logger.info("객체 전송 완료 (객체 수: %d) [%s]", len(objects_data), det_summary)
+                    logger.info("객체 전송 (객체 수: %d) [%s]", len(objects_data), det_summary)
                 enqueue_frame(upload_q, "top", color_image)
                 last_send_time = current_time
     except KeyboardInterrupt:
         logger.info("종료 중... (Ctrl+C)")
     finally:
         camera.stop()
+        depth_client.stop()
         logger.info("Top YOLO runner 자원 해제 완료.")
 
 

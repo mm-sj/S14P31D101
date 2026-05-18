@@ -267,6 +267,7 @@ class Coordinator:
         }
 
         if result.action == "mode_switch" and result.mode:
+            payload["target"] = result.mode
             payload["params"]["destination"] = result.mode
 
         try:

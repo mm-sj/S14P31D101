@@ -24,6 +24,7 @@ cameras:
     height: 480
     fps: 30
     expose_ws: true        # 1호기 YOLO 가 ws://2호기:8001/camera/top 으로 구독
+    expose_depth_ws: true  # 1호기 YOLO 가 ws://2호기:8001/camera/top_depth 로 depth 수신
 
   - id: arm-left
     type: v4l2
