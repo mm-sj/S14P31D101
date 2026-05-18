@@ -217,9 +217,11 @@ async def watchdog_loop():
         
         # 딕셔너리 크기가 바뀌면 에러나므로 안전하게 list()로 복사해서 검사
         for ws, last_hb in list(manager.last_heartbeats.items()):
-            # 1호기에게서 10초 이상 응답이 없다면 페일세이프(안전장치) 발동!
-            if current_time - last_hb > 10.0:
-                logger.critical("🚨 [안전망 발동! E-STOP] 10초 타임아웃! 통신 단절 의심! 서보 모터 토크를 즉시 강제 OFF 합니다! 🚨")
+            # 1호기/BE 가 5s 간격으로 hb 송출 → 임계 20s = 3 회 연속 miss 허용.
+            # 이전 10s 는 margin 5s (1 회 miss 분량) 라 swap pressure 시
+            # asyncio 스케줄 지연만으로 즉시 발동 → 시연 중 임의 시점 토크 OFF.
+            if current_time - last_hb > 20.0:
+                logger.critical("🚨 [안전망 발동! E-STOP] 20초 타임아웃! 통신 단절 의심! 서보 모터 토크를 즉시 강제 OFF 합니다! 🚨")
                 # 파일 기반 페일세이프 발동
                 ESTOP_FILE.touch() 
                 logger.warning(f"Failsafe file created: {ESTOP_FILE}")
