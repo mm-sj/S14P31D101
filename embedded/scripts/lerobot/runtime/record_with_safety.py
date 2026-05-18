@@ -964,4 +964,11 @@ if __name__ == "__main__":
     apply_rerecord_video_png_cleanup_patch()
     apply_startup_stale_png_cleanup_patch()
     apply_pil_load_truncated_images_patch()
+    # S14P31D101-368: ROI dataset 학습 모델 추론 시 카메라 frame 에 동일 처리 적용.
+    # env LEROBOT_ROI_ENABLE 안 켜져 있으면 no-op. 33_run_policy_roi.sh 가 set.
+    try:
+        from apply_roi_patch import apply_roi_patch
+        apply_roi_patch()
+    except ImportError:
+        pass
     lerobot_record.main()
