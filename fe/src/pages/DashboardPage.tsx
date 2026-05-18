@@ -56,7 +56,7 @@ export default function DashboardPage() {
   const setFocusSessionRunning = usePerceptionStore((s) => s.setFocusSessionRunning);
   const bboxIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [simRunning, setSimRunning] = useState(false);
-  const [devPanelVisible, setDevPanelVisible] = useState(true);
+  const [devPanelVisible, setDevPanelVisible] = useState(false);
   usePosturePolling();
 
   // F1 키로 DEV 패널 토글
