@@ -107,11 +107,15 @@ export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
     const { arm, lp, ld, rp, rd } = jointsRef.current;
 
     // 1~5축 lerp + 적용 (문자열 조회 없이 캐시된 레퍼런스 사용)
+    // ─── 오른팔 부호 반전 매핑 (mirror 보정) ───────────────
+    // URDF 모든 조인트가 local axis [0,0,1]을 쓰지만 origin rpy가 달라서
+    // mirror(scale X=-1)에 의해 각 조인트가 다르게 영향받음.
+    // true 인 인덱스만 부호를 뒤집습니다. 시각적으로 맞을 때까지 토글하며 조정하세요.
+    const RIGHT_FLIP = [true, false, false, false, true] as const;
+    //                  pan    lift   elbow  wflex  wroll
+    // ────────────────────────────────────────────────────
     for (let idx = 0; idx < arm.length; idx++) {
-      // 오른쪽 팔일 경우 거울상(scale X=-1) 시각적 축 반전을 상쇄하기 위해 각도 부호를 뒤집습니다.
-      // - 실제 하드웨어에서 오는 데이터(hasRealData)만 뒤집어야 합니다.
-      // - IDLE_ANGLES_DEG는 왼팔 기준으로 작성되어 있으므로, 거울상 모델에 그대로 넣으면 완벽한 대칭(거울상)이 됩니다.
-      const sign = (hasRealData && side === 'right' && (idx === 0 || idx === 4)) ? -1 : 1;
+      const sign = (side === 'right' && RIGHT_FLIP[idx]) ? -1 : 1;
       const targetDeg = (angles[idx] ?? 0) * sign;
       const rad = MathUtils.degToRad(targetDeg);
 

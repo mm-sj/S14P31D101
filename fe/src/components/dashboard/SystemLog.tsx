@@ -5,7 +5,7 @@
 // 터미널 스타일로 표시합니다.
 // ──────────────────────────────────────────────
 
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { Terminal, Trash2 } from 'lucide-react';
 import { useActionStore } from '@/stores/useActionStore';
 import type { LogEntry } from '@/stores/useActionStore';
@@ -23,6 +23,25 @@ const LEVEL_LABELS: Record<LogEntry['level'], string> = {
   error: 'ERR ',
   ai: ' AI ',
 };
+
+// 로그 엔트리는 한 번 만들어지면 변경되지 않으므로 메모이즈 — 새 로그 추가 시
+// 기존 엔트리들은 리렌더 안 함. 작업 완료처럼 연속 로그가 올 때 메인 스레드 부담 감소.
+const LogItem = memo(function LogItem({ log }: { log: LogEntry }) {
+  const style = LEVEL_STYLES[log.level];
+  const time = new Date(log.timestamp).toLocaleTimeString('ko-KR', {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  return (
+    <div className="flex gap-2 py-0.5">
+      <span className="text-zinc-600 shrink-0">{time}</span>
+      <span className={`shrink-0 ${style.badge}`}>[{LEVEL_LABELS[log.level]}]</span>
+      <span className={style.text}>{log.message}</span>
+    </div>
+  );
+});
 
 export function SystemLog() {
   const logs = useActionStore((s) => s.logs);
@@ -60,24 +79,7 @@ export function SystemLog() {
             <p>로그 없음</p>
           </div>
         ) : (
-          logs.map((log) => {
-            const style = LEVEL_STYLES[log.level];
-            const time = new Date(log.timestamp).toLocaleTimeString('ko-KR', {
-              hour12: false,
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit',
-            });
-            return (
-              <div key={log.id} className="flex gap-2 py-0.5">
-                <span className="text-zinc-600 shrink-0">{time}</span>
-                <span className={`shrink-0 ${style.badge}`}>
-                  [{LEVEL_LABELS[log.level]}]
-                </span>
-                <span className={style.text}>{log.message}</span>
-              </div>
-            );
-          })
+          logs.map((log) => <LogItem key={log.id} log={log} />)
         )}
       </div>
     </div>
