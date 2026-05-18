@@ -80,7 +80,6 @@ export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
     });
   }, []);
 
-
   // 로봇 로드 완료 시 조인트 레퍼런스 캐시 빌드
   useEffect(() => {
     if (!robot) return;
@@ -131,14 +130,14 @@ export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
     let mapped = lutCache[lutCache.length - 1].joint_angles;
     for (let i = 1; i < lutCache.length; i++) {
       if (clamped <= lutCache[i].motor_deg) {
-        const t = (clamped - lutCache[i - 1].motor_deg) / (lutCache[i].motor_deg - lutCache[i - 1].motor_deg);
+        const ratio = (clamped - lutCache[i - 1].motor_deg) / (lutCache[i].motor_deg - lutCache[i - 1].motor_deg);
         const a = lutCache[i - 1].joint_angles;
         const b = lutCache[i].joint_angles;
         mapped = {
-          left_proximal: a.left_proximal + t * (b.left_proximal - a.left_proximal),
-          left_distal: a.left_distal + t * (b.left_distal - a.left_distal),
-          right_proximal: a.right_proximal + t * (b.right_proximal - a.right_proximal),
-          right_distal: a.right_distal + t * (b.right_distal - a.right_distal),
+          left_proximal: a.left_proximal + ratio * (b.left_proximal - a.left_proximal),
+          left_distal: a.left_distal + ratio * (b.left_distal - a.left_distal),
+          right_proximal: a.right_proximal + ratio * (b.right_proximal - a.right_proximal),
+          right_distal: a.right_distal + ratio * (b.right_distal - a.right_distal),
         };
         break;
       }
