@@ -16,8 +16,10 @@ cd "$ROOT"
 echo "=== 카메라 처리 모드 ==="
 echo "  1) raw             (처리 없음 — 원본 모델용)"
 echo "  2) roi-center      (매트 중앙 4:3 — 현재 학습된 lab1to4_roi 모델용)"
-echo "  3) roi-half-left   (왼팔 task — 매트 왼쪽 절반 + CCW + letterbox)"
-echo "  4) roi-half-right  (오른팔 task — 매트 오른쪽 절반 + CW + letterbox)"
+echo "  3) roi-half-left   (사용자 왼팔 task — 카메라 오른쪽 + CW + letterbox)"
+echo "  4) roi-half-right  (사용자 오른팔 task — 카메라 왼쪽 + CCW + letterbox)"
+echo ""
+echo "  ⚠️ 왼팔/오른팔 = 사용자 기준 (카메라 시점과 좌우 반대)"
 read -rp "모드 선택 [1-4]: " mode_choice
 
 case "$mode_choice" in

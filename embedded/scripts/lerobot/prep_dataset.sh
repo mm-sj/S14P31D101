@@ -47,10 +47,12 @@ SRC="ssafy-d101/$SRC_NAME"
 echo ""
 echo "=== 처리 모드 ==="
 echo "  1) roi-center      (매트 중앙 4:3 crop+resize — 현재 학습된 lab1to4_roi 와 동일 방식)"
-echo "  2) roi-half-left   (왼팔 task — 매트 왼쪽 절반 + 90° CCW + letterbox)"
-echo "  3) roi-half-right  (오른팔 task — 매트 오른쪽 절반 + 90° CW + letterbox)"
+echo "  2) roi-half-left   (사용자 왼팔 task — 카메라 오른쪽 영역 + 90° CW + letterbox)"
+echo "  3) roi-half-right  (사용자 오른팔 task — 카메라 왼쪽 영역 + 90° CCW + letterbox)"
 echo "  4) mask            (drawbox 검정 fill — 기존 모드)"
 echo "  5) crop            (640×320 crop — 기존 모드)"
+echo ""
+echo "  ⚠️ 왼팔/오른팔 = 사용자 기준 (카메라 시점과 좌우 반대)"
 read -rp "모드 선택 [1-5]: " mode_choice
 case "$mode_choice" in
     1) MODE="roi-crop-resize"; SUFFIX="_roi" ;;

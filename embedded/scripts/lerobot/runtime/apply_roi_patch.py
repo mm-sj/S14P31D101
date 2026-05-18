@@ -49,16 +49,20 @@ def _cam_mode() -> str:
 
 
 # Phase E (사용자 결정 2026-05-18): 절반 ROI = roi-center 안에서 가로 절반 + 회전 + letterbox.
-# 왼팔 = CCW (반시계), 오른팔 = CW (시계). 사용자 시각 선호.
-HALF_ROI_LEFT = {"x": 80, "y": 80, "w": 240, "h": 360}
-HALF_ROI_RIGHT = {"x": 320, "y": 80, "w": 240, "h": 360}
+# ⚠️ 명명 = "사용자 기준" (카메라 시점과 좌우 반대):
+#   사용자 왼팔 task  = 카메라 오른쪽 영역 (image x=320~560) + CW
+#   사용자 오른팔 task = 카메라 왼쪽 영역 (image x=80~320) + CCW
+HALF_ROI_LEFT = {"x": 320, "y": 80, "w": 240, "h": 360}   # 사용자 왼팔
+HALF_ROI_RIGHT = {"x": 80, "y": 80, "w": 240, "h": 360}   # 사용자 오른팔
 IMAGENET_MEAN_BGR_TUPLE = (103, 116, 123)  # BGR
 
 
 def _half_crop_rotate_letterbox(frame, side: str, target_hw=(480, 640)):
     """절반 ROI crop → 90° 회전 → letterbox (ImageNet mean padding).
 
-    side: 'left' = CCW (왼팔) / 'right' = CW (오른팔).
+    side (사용자 기준):
+      'left'  = 사용자 왼팔 = image right + CW
+      'right' = 사용자 오른팔 = image left + CCW
     """
     import cv2
     import numpy as np
@@ -67,7 +71,8 @@ def _half_crop_rotate_letterbox(frame, side: str, target_hw=(480, 640)):
     cropped = frame[ry:ry + rh, rx:rx + rw]   # 240×360 (세로형)
     rotated = cv2.rotate(
         cropped,
-        cv2.ROTATE_90_COUNTERCLOCKWISE if side == "left" else cv2.ROTATE_90_CLOCKWISE,
+        # 사용자 왼팔 = CW, 사용자 오른팔 = CCW
+        cv2.ROTATE_90_CLOCKWISE if side == "left" else cv2.ROTATE_90_COUNTERCLOCKWISE,
     )  # 360×240 (가로형)
     th, tw = target_hw
     h, w = rotated.shape[:2]

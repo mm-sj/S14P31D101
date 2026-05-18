@@ -68,10 +68,13 @@ DEFAULT_ROI = {"x": 80, "y": 80, "w": 480, "h": 360}
 DEFAULT_TARGET_HW = (480, 640)
 
 # S14P31D101-368 Phase E (사용자 결정 2026-05-18):
-# 절반 ROI = roi-center 안에서 가로 절반. task별 분기 (왼팔/오른팔).
-# 처리: crop → 90° 회전 (왼팔=CCW, 오른팔=CW) → letterbox padding (ImageNet mean BGR).
-HALF_ROI_LEFT = {"x": 80, "y": 80, "w": 240, "h": 360}
-HALF_ROI_RIGHT = {"x": 320, "y": 80, "w": 240, "h": 360}
+# 절반 ROI = roi-center 안에서 가로 절반. task별 분기 (사용자 기준 왼팔/오른팔).
+# ⚠️ 명명 = "사용자 기준" (카메라 시점과 좌우 반대):
+#   - 사용자 오른팔 task → 카메라 왼쪽 영역 (image x=80~320) + 90° CCW
+#   - 사용자 왼팔 task  → 카메라 오른쪽 영역 (image x=320~560) + 90° CW
+# letterbox padding = ImageNet mean BGR.
+HALF_ROI_LEFT = {"x": 320, "y": 80, "w": 240, "h": 360}   # 사용자 왼팔 task = 카메라 오른쪽
+HALF_ROI_RIGHT = {"x": 80, "y": 80, "w": 240, "h": 360}   # 사용자 오른팔 task = 카메라 왼쪽
 IMAGENET_MEAN_BGR = "0x677a83"   # ffmpeg color string = (103, 116, 123) BGR
 
 
@@ -122,14 +125,17 @@ def build_filter(mode: str, roi: list[int] | None = None,
         th, tw = target_hw
         return f"crop={rw}:{rh}:{rx}:{ry},scale={tw}:{th}:flags=bilinear"
     if mode in ("roi-half-left", "roi-half-right"):
-        # 절반 crop → 90° 회전 → letterbox (ImageNet mean padding)
+        # 절반 crop → 90° 회전 → letterbox (ImageNet mean padding).
+        # ⚠️ 사용자 기준 명명:
+        #   roi-half-left  = 사용자 왼팔 task = 카메라 오른쪽 영역 + CW (transpose=1)
+        #   roi-half-right = 사용자 오른팔 task = 카메라 왼쪽 영역 + CCW (transpose=2)
         # ffmpeg transpose: 0=90°CCW, 1=90°CW, 2=90°CCW flip, 3=90°CW flip
         if mode == "roi-half-left":
-            r = HALF_ROI_LEFT
-            transpose = 2  # 90° CCW (사용자 선호 왼팔)
-        else:
-            r = HALF_ROI_RIGHT
-            transpose = 1  # 90° CW (사용자 선호 오른팔)
+            r = HALF_ROI_LEFT   # 사용자 왼팔 = image right
+            transpose = 1       # CW
+        else:  # roi-half-right
+            r = HALF_ROI_RIGHT  # 사용자 오른팔 = image left
+            transpose = 2       # CCW
         th, tw = target_hw
         # crop 240x360 → transpose → 360x240 → scale to fit target (640x480 aspect 4:3)
         # 360x240 aspect 3:2 vs target 4:3 → scale by min(640/360, 480/240) = 1.33
