@@ -36,6 +36,8 @@ from pathlib import Path
 from typing import Optional
 
 import cv2
+import json
+import numpy as np
 import websockets
 import yaml
 
@@ -147,14 +149,20 @@ class CameraDaemon:
         self._instances: list[_CameraInstance] = []
         self._ws_cameras: list[str] = []  # WS 노출 카메라 ID 목록
         self._ws_clients: dict[str, set] = {}  # camera_id → set of WebSocket
+        # depth WS: camera_id → set of WebSocket (expose_depth_ws: true 인 카메라)
+        self._depth_ws_clients: dict[str, set] = {}
+        # camera_id → intrinsics dict (depth stream 활성화된 카메라)
+        self._depth_intrinsics: dict[str, dict] = {}
 
         for cfg in configs:
             cam_id = cfg["id"]
+            h = int(cfg.get("height", 480))
+            w = int(cfg.get("width", 640))
             source = make_source(cfg)
             shm_writer = SharedMemoryWriter(
                 camera_id=cam_id,
-                height=int(cfg.get("height", 480)),
-                width=int(cfg.get("width", 640)),
+                height=h,
+                width=w,
                 channels=int(cfg.get("channels", 3)),
             )
             self._instances.append(_CameraInstance(source, shm_writer))
@@ -162,6 +170,17 @@ class CameraDaemon:
             if cfg.get("expose_ws", False):
                 self._ws_cameras.append(cam_id)
                 self._ws_clients[cam_id] = set()
+
+            if cfg.get("expose_depth_ws", False):
+                depth_shm = SharedMemoryWriter(
+                    camera_id=f"{cam_id}_depth",
+                    height=h, width=w, channels=1,
+                    dtype=np.uint16,
+                )
+                source.set_depth_callback(depth_shm.write)
+                self._depth_ws_clients[cam_id] = set()
+                # intrinsics는 open() 후에 채워짐 — _run_async 에서 참조
+                self._depth_intrinsics[cam_id] = {}
 
         self._running = threading.Event()
 
@@ -201,10 +220,22 @@ class CameraDaemon:
         # SHM writer 가 데이터 채울 시간 잠깐 대기 (reader 가 빈 SHM 에 접근하면 실패할 수 있음)
         await asyncio.sleep(0.3)
 
+        # depth intrinsics 수집 (capture thread 가 open() 완료한 후)
+        for cam_id in list(self._depth_ws_clients.keys()):
+            for inst in self._instances:
+                if inst.camera_id == cam_id and hasattr(inst._source, "depth_intrinsics_dict"):
+                    intr = inst._source.depth_intrinsics_dict
+                    if intr:
+                        self._depth_intrinsics[cam_id] = intr
+
         # 각 WS 카메라마다 broadcast task 시작
         broadcast_tasks = [
             asyncio.create_task(self._broadcast_loop(cam_id), name=f"broadcast-{cam_id}")
             for cam_id in self._ws_cameras
+        ]
+        broadcast_tasks += [
+            asyncio.create_task(self._broadcast_depth_loop(cam_id), name=f"broadcast-depth-{cam_id}")
+            for cam_id in self._depth_ws_clients
         ]
 
         # WS 서버 (path 기반 라우팅)
@@ -241,6 +272,30 @@ class CameraDaemon:
             return
 
         cam_id = parts[1]
+
+        # /camera/{id}_depth → depth raw 스트림
+        if cam_id.endswith("_depth"):
+            base_id = cam_id[:-len("_depth")]
+            if base_id not in self._depth_ws_clients:
+                logger.warning("[ws] unknown depth camera: %s", base_id)
+                await websocket.close(1003, f"unknown depth camera: {base_id}")
+                return
+            self._depth_ws_clients[base_id].add(websocket)
+            logger.info("[ws] %s depth 클라이언트 연결 (총 %d)", base_id, len(self._depth_ws_clients[base_id]))
+            # 연결 즉시 intrinsics 전송
+            intr = self._depth_intrinsics.get(base_id)
+            if intr:
+                try:
+                    await websocket.send(json.dumps({"type": "intrinsics", **intr}))
+                except Exception:
+                    pass
+            try:
+                await websocket.wait_closed()
+            finally:
+                self._depth_ws_clients[base_id].discard(websocket)
+                logger.info("[ws] %s depth 클라이언트 해제", base_id)
+            return
+
         if cam_id not in self._ws_clients:
             logger.warning("[ws] unknown camera: %s", cam_id)
             await websocket.close(1003, f"unknown camera: {cam_id}")
@@ -294,6 +349,58 @@ class CameraDaemon:
         finally:
             reader.close()
             logger.info("[ws/%s] broadcast loop 종료", camera_id)
+
+    async def _broadcast_depth_loop(self, camera_id: str) -> None:
+        """SHM 에서 depth 프레임 읽어 raw bytes 로 WS 클라이언트에 브로드캐스트.
+
+        프로토콜: [4-byte big-endian length][raw Z16 bytes (H×W×2)]
+        intrinsics 는 클라이언트 연결 시 _ws_handler 에서 별도 전송.
+        """
+        loop = asyncio.get_running_loop()
+        shm_id = f"{camera_id}_depth"
+
+        reader: Optional[SharedMemoryReader] = None
+        for _ in range(20):
+            try:
+                reader = SharedMemoryReader(shm_id)
+                break
+            except FileNotFoundError:
+                await asyncio.sleep(0.3)
+        if reader is None:
+            logger.error("[ws/%s] depth SHM 연결 실패 — depth broadcast 중단", camera_id)
+            return
+
+        # intrinsics 지연 수집 (open() 완료 타이밍 따라)
+        if not self._depth_intrinsics.get(camera_id):
+            for inst in self._instances:
+                if inst.camera_id == camera_id and hasattr(inst._source, "depth_intrinsics_dict"):
+                    intr = inst._source.depth_intrinsics_dict
+                    if intr:
+                        self._depth_intrinsics[camera_id] = intr
+
+        logger.info("[ws/%s] depth broadcast loop 시작", camera_id)
+        try:
+            while self._running.is_set():
+                frame = await loop.run_in_executor(None, reader.read_new, 1.0)
+                if frame is None:
+                    continue
+                if not self._depth_ws_clients[camera_id]:
+                    continue
+                raw = frame.tobytes()
+                payload = struct.pack(">I", len(raw)) + raw
+                clients = list(self._depth_ws_clients[camera_id])
+                results = await asyncio.gather(
+                    *[ws.send(payload) for ws in clients],
+                    return_exceptions=True,
+                )
+                for ws, result in zip(clients, results):
+                    if isinstance(result, Exception):
+                        self._depth_ws_clients[camera_id].discard(ws)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            reader.close()
+            logger.info("[ws/%s] depth broadcast loop 종료", camera_id)
 
     @staticmethod
     def _encode_jpeg(frame, quality: int) -> Optional[bytes]:
