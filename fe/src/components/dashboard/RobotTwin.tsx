@@ -10,8 +10,9 @@ import { useFrame } from '@react-three/fiber';
 import { useRobotStore } from '@/stores/useRobotStore';
 import URDFLoader from 'urdf-loader';
 import type { URDFRobot } from 'urdf-loader';
-import { Mesh, MathUtils, Object3D } from 'three';
+import { MathUtils } from 'three';
 
+// 60FPS 기준 lerp 계수. useFrame delta로 정규화해 프레임율 변동에도 일정한 속도.
 const LERP = 0.2;
 
 // ─── idle 자세 조정 (도 단위) ───────────────────
@@ -79,21 +80,6 @@ export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
     });
   }, []);
 
-  // 그림자 세팅 — STL/DAE 비동기 로드 대응을 위해 별도 effect 에서 polling.
-  useEffect(() => {
-    if (!robot) return;
-    const applyToTree = () => {
-      robot.traverse((c: Object3D) => {
-        if (!(c instanceof Mesh)) return;
-        c.castShadow = true;
-        c.receiveShadow = true;
-      });
-    };
-    applyToTree();
-    const timers = [100, 300, 600, 1000].map((ms) => setTimeout(applyToTree, ms));
-    return () => timers.forEach(clearTimeout);
-  }, [robot]);
-
   // 로봇 로드 완료 시 조인트 레퍼런스 캐시 빌드
   useEffect(() => {
     if (!robot) return;
@@ -106,8 +92,11 @@ export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
     };
   }, [robot]);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     if (!robot || !lutCache || !jointsRef.current) return;
+
+    // 프레임율 독립 lerp 계수 — 60FPS 기준 LERP 를 실제 delta(초)로 정규화
+    const t = 1 - Math.pow(1 - LERP, delta * 60);
 
     const state = useRobotStore.getState().jointState;
     const armState = state[side];
@@ -118,20 +107,24 @@ export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
     const { arm, lp, ld, rp, rd } = jointsRef.current;
 
     // 1~5축 lerp + 적용 (문자열 조회 없이 캐시된 레퍼런스 사용)
+    // ─── 오른팔 부호 반전 매핑 (mirror 보정) ───────────────
+    // URDF 모든 조인트가 local axis [0,0,1]을 쓰지만 origin rpy가 달라서
+    // mirror(scale X=-1)에 의해 각 조인트가 다르게 영향받음.
+    // true 인 인덱스만 부호를 뒤집습니다. 시각적으로 맞을 때까지 토글하며 조정하세요.
+    const RIGHT_FLIP = [true, false, false, false, true] as const;
+    //                  pan    lift   elbow  wflex  wroll
+    // ────────────────────────────────────────────────────
     for (let idx = 0; idx < arm.length; idx++) {
-      // 오른쪽 팔일 경우 거울상(scale X=-1) 시각적 축 반전을 상쇄하기 위해 각도 부호를 뒤집습니다.
-      // - 실제 하드웨어에서 오는 데이터(hasRealData)만 뒤집어야 합니다.
-      // - IDLE_ANGLES_DEG는 왼팔 기준으로 작성되어 있으므로, 거울상 모델에 그대로 넣으면 완벽한 대칭(거울상)이 됩니다.
-      const sign = (hasRealData && side === 'right' && (idx === 0 || idx === 4)) ? -1 : 1;
+      const sign = (side === 'right' && RIGHT_FLIP[idx]) ? -1 : 1;
       const targetDeg = (angles[idx] ?? 0) * sign;
       const rad = MathUtils.degToRad(targetDeg);
 
-      smoothAngles.current[idx] = MathUtils.lerp(smoothAngles.current[idx], rad, LERP);
+      smoothAngles.current[idx] = MathUtils.lerp(smoothAngles.current[idx], rad, t);
       arm[idx]?.setJointValue(smoothAngles.current[idx]);
     }
 
     // PincOpen 그리퍼 링키지 LUT 매핑
-    smoothGripper.current = MathUtils.lerp(smoothGripper.current, gripperPct, LERP);
+    smoothGripper.current = MathUtils.lerp(smoothGripper.current, gripperPct, t);
     const motorAngleDeg = smoothGripper.current * 130;
     const clamped = Math.max(
       lutCache[0].motor_deg,
@@ -141,14 +134,14 @@ export function RobotTwin({ side, position, rotation, scale }: RobotTwinProps) {
     let mapped = lutCache[lutCache.length - 1].joint_angles;
     for (let i = 1; i < lutCache.length; i++) {
       if (clamped <= lutCache[i].motor_deg) {
-        const t = (clamped - lutCache[i - 1].motor_deg) / (lutCache[i].motor_deg - lutCache[i - 1].motor_deg);
+        const ratio = (clamped - lutCache[i - 1].motor_deg) / (lutCache[i].motor_deg - lutCache[i - 1].motor_deg);
         const a = lutCache[i - 1].joint_angles;
         const b = lutCache[i].joint_angles;
         mapped = {
-          left_proximal: a.left_proximal + t * (b.left_proximal - a.left_proximal),
-          left_distal: a.left_distal + t * (b.left_distal - a.left_distal),
-          right_proximal: a.right_proximal + t * (b.right_proximal - a.right_proximal),
-          right_distal: a.right_distal + t * (b.right_distal - a.right_distal),
+          left_proximal: a.left_proximal + ratio * (b.left_proximal - a.left_proximal),
+          left_distal: a.left_distal + ratio * (b.left_distal - a.left_distal),
+          right_proximal: a.right_proximal + ratio * (b.right_proximal - a.right_proximal),
+          right_distal: a.right_distal + ratio * (b.right_distal - a.right_distal),
         };
         break;
       }
