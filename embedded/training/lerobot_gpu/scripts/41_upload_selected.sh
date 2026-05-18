@@ -157,7 +157,8 @@ for ep in "${EPOCHS[@]}"; do
 
   # eval.env 생성 — 메모리에 담긴 TEMPLATE_CONTENT를 awk에 stdin으로 흘려보내야
   # ep20 같은 같은-경로 덮어쓰기에 안전함.
-  if [[ -n "$TEMPLATE_CONTENT" ]]; then
+  # SKIP_EVAL_ENV=true 면 자동 생성 끔 (max-ep 단일 eval env 컨벤션 사용 시).
+  if [[ -n "$TEMPLATE_CONTENT" && "${SKIP_EVAL_ENV:-}" != "true" ]]; then
     EVAL_FILE="$CONFIG_DIR/eval_${REPO_LOCAL}.env"
     awk -v repo="$REPO" -v eval_prefix="ssafy-d101/eval_${REPO_LOCAL}" -v ep="$ep" -v step="$step" '
       /^POLICY_REPO_ID=/ { print "POLICY_REPO_ID=" repo; next }

@@ -466,10 +466,19 @@ generate_eval_dataset_repo_id() {
     return 0
   fi
   if [[ -z "${EVAL_DATASET_PREFIX:-}" ]]; then
-    echo "[error] EVAL_DATASET_REPO_ID 가 비어 있고 EVAL_DATASET_PREFIX 도 없습니다."
-    echo "  config/lerobot/eval.env 에 EVAL_DATASET_PREFIX 를 설정하거나,"
-    echo "  EVAL_DATASET_REPO_ID=team_em/<dataset_name> 으로 명시하세요."
-    exit 2
+    # S14P31D101-368: POLICY_REPO_ID 에서 자동 추출.
+    # 패턴: ssafy-d101/<model_basename> → ssafy-d101-result/eval_<model_basename>
+    if [[ -n "${POLICY_REPO_ID:-}" ]]; then
+      local policy_basename="${POLICY_REPO_ID##*/}"
+      local policy_owner="${POLICY_REPO_ID%%/*}"
+      EVAL_DATASET_PREFIX="${policy_owner}-result/eval_${policy_basename}"
+      echo "[eval] auto EVAL_DATASET_PREFIX=${EVAL_DATASET_PREFIX} (POLICY_REPO_ID 에서 추출)"
+    else
+      echo "[error] EVAL_DATASET_REPO_ID 가 비어 있고 EVAL_DATASET_PREFIX 도 없습니다."
+      echo "  config/lerobot/eval.env 에 EVAL_DATASET_PREFIX 를 설정하거나,"
+      echo "  EVAL_DATASET_REPO_ID=team_em/<dataset_name> 으로 명시하세요."
+      exit 2
+    fi
   fi
   local suffix
   suffix="$(date +%Y%m%d_%H%M%S)"
