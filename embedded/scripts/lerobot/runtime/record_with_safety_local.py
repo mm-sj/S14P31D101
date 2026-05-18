@@ -21,6 +21,7 @@ drift 주의: record_with_safety.py 에 새로운 `apply_*_patch()` 가 추가�
 
 from __future__ import annotations
 
+from apply_roi_patch import apply_roi_patch
 from gripper_safety import apply_gripper_safety_patch
 from lerobot.scripts import lerobot_record
 from record_with_safety import (
@@ -49,4 +50,7 @@ if __name__ == "__main__":
     apply_rerecord_video_png_cleanup_patch()
     apply_startup_stale_png_cleanup_patch()
     apply_pil_load_truncated_images_patch()
+    # S14P31D101-368: ROI dataset 학습 모델 추론 시 카메라 frame 에 동일 처리 적용.
+    # env LEROBOT_ROI_ENABLE 안 켜져 있으면 no-op. 33_run_policy_roi.sh 가 set.
+    apply_roi_patch()
     lerobot_record.main()
