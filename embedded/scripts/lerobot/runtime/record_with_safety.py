@@ -557,7 +557,8 @@ def _action_log(
     # Auto-stop (Early Stopping) Heuristic
     # 최소 3초(90프레임) 진행 후, 최근 윈도우(기본 30프레임=1초) 내 움직임이 1.5도 미만이면 조기 종료
     # ---------------------------------------------------------
-    import os
+    # NOTE: 같은 함수에서 위쪽에 os.environ 호출이 있어, 여기서 `import os` 하면
+    # Python 이 os 를 local 로 분류 → 위쪽 호출이 UnboundLocalError. module 상위 import 사용.
     auto_stop_enabled = os.environ.get("LEROBOT_AUTO_STOP_ENABLE", "false").strip().lower() == "true"
     auto_stop_min_steps = int(os.environ.get("LEROBOT_AUTO_STOP_MIN_STEPS", "90"))
     auto_stop_threshold = float(os.environ.get("LEROBOT_AUTO_STOP_THRESHOLD", "1.5"))
@@ -963,4 +964,11 @@ if __name__ == "__main__":
     apply_rerecord_video_png_cleanup_patch()
     apply_startup_stale_png_cleanup_patch()
     apply_pil_load_truncated_images_patch()
+    # S14P31D101-368: ROI dataset 학습 모델 추론 시 카메라 frame 에 동일 처리 적용.
+    # env LEROBOT_ROI_ENABLE 안 켜져 있으면 no-op. 33_run_policy_roi.sh 가 set.
+    try:
+        from apply_roi_patch import apply_roi_patch
+        apply_roi_patch()
+    except ImportError:
+        pass
     lerobot_record.main()
