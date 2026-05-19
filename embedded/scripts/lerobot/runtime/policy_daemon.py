@@ -443,6 +443,10 @@ def _install_safety_patches() -> None:
         apply_record_timing_patch,
     )
     from gripper_safety import apply_gripper_safety_patch
+    try:
+        from apply_roi_patch import apply_roi_patch
+    except ImportError:
+        apply_roi_patch = None
 
     apply_calibration_auto_accept_patch()
     apply_keep_torque_on_disconnect_patch()
@@ -453,6 +457,8 @@ def _install_safety_patches() -> None:
     # camera_daemon SHM 어댑터로 카메라 클래스 swap — frame_upload 패치보다 먼저.
     apply_camera_daemon_patch()
     apply_frame_upload_patch()
+    if apply_roi_patch is not None:
+        apply_roi_patch()
 
 
 class PolicyRuntime:

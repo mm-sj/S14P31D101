@@ -1,5 +1,23 @@
 # History — jetson_roi_integration
 
+## 2026-05-19 16:22 Asia/Seoul — F1 적용 완료 (policy_daemon ROI patch 호출 추가)
+
+- Codex (session `019e3efa-6460-7851-8bd5-3fe7fe5318b7`, gpt-5.5 xhigh, read-only) 으로 F1 patch 1차 작성 위임. 출력 회수 완료.
+- 페어 리뷰: Codex 가 본 코드 컨텍스트 정확 (함수명/변수명/호출 순서 OK), 단 hunk header 라인 번호만 ±9 어긋남 (Codex 표기 449/464 vs 실제 443/457). patch 내용은 그대로 사용 가능.
+- 사용자 추가 우려 검증 ("FE 영상은 raw, policy 입력만 ROI 처리되는지"): 코드 직접 verify 완료.
+  - `apply_frame_upload_patch` (record_with_safety.py:586-646) 도 SOFollower.get_observation monkey-patch 함 (라인 645).
+  - `apply_roi_patch` (apply_roi_patch.py:147-167) 도 SOFollower/BiSoFollower.get_observation monkey-patch.
+  - 호출 순서 `frame_upload → roi` 로 적용되면 ROI patch 가 frame_upload patch 를 wrap. 호출 흐름:
+    1. ROI patched 진입 → `_orig(self)` 호출 = frame_upload patched
+    2. frame_upload patched 안에서 진짜 original 호출 → raw frame dict 반환
+    3. frame_upload patched 가 raw frame 을 BE 로 enqueue (record_with_safety.py:641) → obs 그대로 반환
+    4. ROI patched 가 obs 받음 → front 카메라 key 만 `_process()` 로 교체 (apply_roi_patch.py:163-164)
+    5. ROI 처리된 obs 반환 (policy 입력)
+  - 추가 안전망: 두 패치가 건드리는 카메라 key 자체가 다름 — BE 업로드 = `wrist_left/wrist_right` (LEROBOT_TO_BE_CAMERA_ID, record_with_safety.py:635), ROI = `front/left_front` (LEROBOT_ROI_FRONT_KEYS, apply_roi_patch.py:127). 호출 순서 어긋나도 사고 안 남. **이중 안전망**.
+- F1 적용 결과 (`policy_daemon.py` diff): import 라인 446-449 직후 `try/except ImportError → None fallback`, 호출 라인 459-460 직후 `if apply_roi_patch is not None: apply_roi_patch()`. 좌우/회전 매핑 (`HALF_ROI_LEFT/RIGHT`, CW/CCW) 안 건드림.
+- syntax check: `python3 -m py_compile policy_daemon.py` OK.
+- 다음 액션: F2 design (모델 이름 ↔ env mismatch fail-fast guard) Codex 1차 위임.
+
 ## 2026-05-19 15:30 Asia/Seoul — 코드 흐름 stitch + Phase 1 design 확정
 
 - 사용자 요청: Codex 페어 리뷰 진입 전, 모델 호출 흐름 + 좌우/회전 처리가 코드 어디서 결정되는지 확정. 임의 추정 금지.

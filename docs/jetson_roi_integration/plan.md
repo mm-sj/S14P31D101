@@ -9,8 +9,8 @@
 - **Worktrees**:
   - origin sprint: /home/gunho/project/master_yolo
   - 통합/시연: /home/gunho/project/jetson_demo
-- **Status**: Phase 1 진입 — 코드 흐름 stitch 완료 (모델 호출 + 좌우/회전 매핑 verify). F1 fix design + Codex 페어 리뷰 단계
-- **Last update**: 2026-05-19 15:30 Asia/Seoul
+- **Status**: Phase 1 진행 중 — F1 (policy_daemon apply_roi_patch 호출 추가) 적용 완료. 다음 = F2 (모델↔env mismatch fail-fast) Codex 페어 리뷰 진입
+- **Last update**: 2026-05-19 16:22 Asia/Seoul
 
 ## Goal
 
