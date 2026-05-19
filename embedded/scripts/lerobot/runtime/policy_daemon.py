@@ -1299,6 +1299,12 @@ class DaemonState:
                 runtime.dataset_features = cached["dataset_features"]
                 runtime.profile = cached["profile"]
 
+                # process env 동기화 (boot 시 PolicyRuntime.__init__ 라인 594 와 같은 갱신).
+                # apply_roi_patch 의 dynamic _is_enabled()/_cam_mode() 가 os.environ 참조하므로
+                # swap 시 LEROBOT_ROI_ENABLE/LEROBOT_CAM_MODE 가 새 profile 값으로 반영되어야 함.
+                # 이게 없으면 cache hit swap 시 ROI 모드가 갈아치워지지 않는다.
+                os.environ.update(cached["env"])
+
                 # rebind 직후 reset 4종 (cache hit 시에도 이전 inference stateful 잔재 정리)
                 # bridge.reset() 누락 시 _held_positions 가 stale → 왼팔 jerk (S14P31D101-363).
                 runtime.policy.reset()
