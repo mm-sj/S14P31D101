@@ -117,6 +117,11 @@ def _load_runtime_env(profile: str) -> dict[str, str]:
 set -euo pipefail
 cd "$ROOT_DIR"
 export HF_LEROBOT_CALIBRATION="${HF_LEROBOT_CALIBRATION:-$ROOT_DIR/calibration/lerobot/shared}"
+# Reset ROI env so prior profile's auto-derived values don't leak (bug/camera/005).
+# kboard (roi-center) 박힌 후 wm_remove preload 시 subprocess 가 그 값 상속 → auto_derive
+# "cam_already" 판단 → no-op → halfR vs roi-center mismatch raise.
+# host.local.env / eval_*.env 의 명시는 아래 source 가 다시 박으므로 leak 차단 전용.
+unset LEROBOT_ROI_ENABLE LEROBOT_CAM_MODE LEROBOT_ROI_FRONT_KEYS
 if [[ -f "$HOST_ENV" ]]; then
   set -a
   # shellcheck disable=SC1090
