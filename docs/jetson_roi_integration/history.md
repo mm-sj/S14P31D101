@@ -1,5 +1,104 @@
 # History — jetson_roi_integration
 
+## 2026-05-19 21:32 Asia/Seoul — Phase 1.5 (auto-derive + dynamic patch) 완료 / 실 환경 boot 에서 SHM 접속 실패 직면
+
+### 사용자 의도 확장 (21:00~)
+
+사용자가 명시적으로 새 요구사항 던짐 (auto mode exit 후 직접 진행 모드):
+
+> "팀원이 받아뒀나봐 최대한 팀원 코드 망가뜨리지 않고 평소대로 실행시키는데 알아서 카메라 화면이 모델에 맞게 왼쪽테스크면 왼쪽 화면 회전하고 오른쪽 화면 회전하고 양팔이면 크롭 리사이징만 하고..."
+
+즉 production/eval_*.env (팀원 작업물) **건드리지 않고** policy_daemon 이 POLICY_REPO_ID 토큰 보고 ROI 모드 자동 추론. 매핑:
+- `*_halfL_*` → roi-half-left (사용자 왼팔 = image right + CW 회전)
+- `*_halfR_*` → roi-half-right (사용자 오른팔 = image left + CCW 회전)
+- `*_roi_*` (half 없음) → roi-center (양팔, crop+resize 만, 회전 X)
+- 토큰 없음 → ROI off (masked / 일반 act, raw 그대로)
+
+release 워크트리(~/S14P31D101) production/eval_*.env 정찰 결과 — 팀원이 마이그레이션 시작했지만 ROI env 미박음:
+- bm_remove: masked (right) — 미진행
+- buds_remove: **halfL** (left) — 진행
+- card_remove: **halfL** (left) — 진행
+- kboard_create_bimanual: **roi** (both, slash 두 개 오타 `ssafy-d101//bkboard_m1_roi_...`) — 진행
+- kboard_creat: masked (left) — 미진행
+- wm_remove: **halfL** (right) — 진행 (단 arm=right 인데 halfL=left 모델 미스매치 의심, 별건)
+
+### 적용 코드 (3건, 시연 브랜치 uncommitted)
+
+**1. policy_daemon.py — F2 guard 에 auto-derive 단계 추가** (라인 170~ 위치)
+
+```
+_auto_derive_roi_env_from_model(env, profile)  # 신규
+    ↓ env 미명시면 model 토큰 보고 setdefault, 명시되어있으면 안 건드림
+_validate_roi_env_guard(env, profile)          # 기존 (cross-wire 방어 그대로)
+```
+
+두 호출 위치 (`PolicyRuntime.__init__` 라인 540 / `DaemonState._load_to_cache` 라인 1069) 직전에 `_auto_derive` 호출 추가. inline unit test 11/11 PASS:
+- halfL/halfR/roi 토큰 + env 비어있음 → 자동 setdefault + validate PASS
+- halfL 모델 + env explicit roi-half-right → RAISE (cross-wire 방어 그대로)
+- halfL 모델 + env explicit ROI=false → RAISE (명시 우선)
+- masked + env explicit ROI=true → RAISE
+- 부분 명시 (CAM_MODE only / ROI_ENABLE only) → 나머지만 derive
+- ambiguous halfL+halfR / unknown half* / missing POLICY_REPO_ID → RAISE
+
+**2. apply_roi_patch.py — dynamic env 평가** (Phase 2+ Codex 한계 해결)
+
+- `apply_roi_patch()` 의 진입 `_is_enabled()` 게이트 제거 → 항상 patch 설치.
+- `patched(self)` 함수가 매 호출마다 `_is_enabled()` 평가 → false 면 raw obs 그대로 반환.
+- `_process(frame)` 내부에서 cam_mode 매번 `_cam_mode()` 호출 → closure 안 잡힘.
+- 로그: `[roi_patch] ✓ installed (dynamic ROI gated by env)` (boot 시점에 한 번).
+
+이로써 boot profile 이 ROI off 여도 hot-swap 후 즉시 ROI 활성 가능. plan.md "Locked decisions" 의 좌우/회전 매핑은 그대로 유지.
+
+**3. apply_roi_patch.py — debug dump hook**
+
+env 기반 비침해적 추가:
+- `LEROBOT_ROI_DEBUG_DUMP_DIR` (default unset = no-op)
+- `LEROBOT_ROI_DEBUG_DUMP_MAX` (default 3)
+
+설정 시 raw + roi + combined PNG (cv2.hconcat) 3장 저장. RGB→BGR reverse 후 cv2.imwrite (ShmCameraAdapter 가 RGB return 이라서).
+
+**4. production/eval_card_remove.env — POLICY_REPO_ID 한 줄 변경**
+
+```
+- POLICY_REPO_ID=ssafy-d101/card_remove_o1_masked_act_b96_ep10_cs80_as40_lr75e6
++ POLICY_REPO_ID=ssafy-d101/card_remove_merged_halfL_act_b16_ep50_cs80_as40_lr5e5
+```
+
+release 워크트리와 동일하게 맞춤. 다른 production env 5개 (bm_remove, buds_remove, kboard_create_bimanual, kboard_creat, wm_remove) 는 시연 브랜치 그대로 (masked).
+
+### 실 환경 boot 시도 결과 (21:30~)
+
+```
+LEROBOT_ROI_DEBUG_DUMP_DIR=/tmp/roi_debug LEROBOT_ROI_DEBUG_DUMP_MAX=5 bash ./j2.sh
+```
+
+- j2.sh permission denied (rw-rw-r--) → `bash ./j2.sh` 로 우회. **다음 세션 시 `chmod +x` 또는 wrap 결정 필요**.
+- camera_daemon 떠서 top/arm-left/arm-right 30fps 캡처 OK.
+- 첫 시도 [top] open 실패 (Device or resource busy) 후 회복.
+- `[roi_patch] ✓ installed (dynamic ROI gated by env)  classes=['SOFollower']  current: cam_mode=roi-center enabled=False` 로그 떴음 → 코드 변경 적용 확인.
+- **boot profile (kboard_create_bimanual) PolicyRuntime 초기화 시 실패**:
+  - `ConnectionError: [adapter:front→top] camera_daemon 연결 실패: [top] camera_daemon SHM 접속 실패 (10.0s 초과)`
+  - 즉 ShmCameraAdapter 가 SHM 못 찾음.
+- Phase 7 preload (6개 profile) 모두 "runtime not initialized" 로 fail.
+- 단 `/tmp/policy_daemon.sock` 은 생성됨 (daemon 자체는 살아있는 빈 상태).
+
+### 환경 진단 결과 (현 시점)
+
+- `/dev/shm/camera_*` 명명으로는 안 보임 — SHM 이름 규약 다를 가능성.
+- pgrep 결과 **이중 j2.sh 떠있음** (PID 49083 sh + 49334 bash + 두 개의 policy_daemon 49173/49404) — 이전 시도들이 남긴 잔재. 다음 세션에서 깨끗 정리 필요.
+- camera_daemon 30fps 캡처 로그는 계속 출력 중이라 SHM 자체는 생성된 것으로 추정 (publish 까진 도달).
+
+### 다음 세션 액션 (plan.md "Next action" 참조)
+
+1. 떠있는 process 정리 (2개의 j2.sh + policy_daemon)
+2. `/dev/shm/` 안 실제 SHM 이름 확인
+3. camera_daemon ↔ ShmCameraAdapter SHM 명명 규약 코드 추적
+4. 단일 j2.sh 깨끗 재시작 후 SHM 접속 verify
+5. socket 으로 `run card_remove` 호출 → [roi_auto] / [roi_debug] 로그 확인
+6. /tmp/roi_debug/*.png 시각 검증
+
+---
+
 ## 2026-05-19 20:53 Asia/Seoul — Jetson 2호기 F2 실 환경 검증 완료 (PASS 2회 + RAISE 1회)
 
 - Jetson 2호기 (gunho@192.168.100.230) 에 시연 브랜치 워크트리 셋업: `git worktree add ../S14P31D101-212-test-jetson_demo-001-qa <branch>` (release 워크트리에서 호출). dwim 으로 origin tracking 자동 설정.

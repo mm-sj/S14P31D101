@@ -170,6 +170,55 @@ env -0
 _ROI_FALSE_VALUES = {"", "0", "false", "no", "n", "off"}
 
 
+def _auto_derive_roi_env_from_model(env: dict[str, str], profile: str) -> None:
+    """POLICY_REPO_ID 모델 이름 토큰 보고 LEROBOT_ROI_ENABLE/LEROBOT_CAM_MODE 자동 setdefault.
+
+    팀원 production/eval_*.env 가 halfL/halfR 모델만 가리키고 ROI env 안 박은 케이스 대응.
+    평소대로 run 명령 돌리면 daemon 이 모델 이름 토큰 보고 알맞은 ROI 모드로 자동 활성.
+
+    env 에 이미 명시되어있으면 건드리지 않음 (사용자/팀원 명시 우선 — 검증은 _validate 가).
+    토큰 없으면 (masked_act / 일반 act) 안 건드림 (raw frame 유지).
+    ambiguous (halfL+halfR 동시) / unknown half* 는 _validate 가 raise.
+    """
+    policy_repo_id = env.get("POLICY_REPO_ID", "").strip()
+    if not policy_repo_id:
+        return
+
+    policy_name = policy_repo_id.rsplit("/", 1)[-1].lower()
+    has_half_l = re.search(r"(^|_)halfl(?=_|$)", policy_name) is not None
+    has_half_r = re.search(r"(^|_)halfr(?=_|$)", policy_name) is not None
+    has_roi = re.search(r"(^|_)roi(?=_|$)", policy_name) is not None
+
+    derived_mode: str | None = None
+    if has_half_l and not has_half_r:
+        derived_mode = "roi-half-left"
+    elif has_half_r and not has_half_l:
+        derived_mode = "roi-half-right"
+    elif has_roi:
+        derived_mode = "roi-center"
+
+    if derived_mode is None:
+        return
+
+    roi_already = "LEROBOT_ROI_ENABLE" in env and env["LEROBOT_ROI_ENABLE"].strip() != ""
+    cam_already = "LEROBOT_CAM_MODE" in env and env["LEROBOT_CAM_MODE"].strip() != ""
+
+    derived: list[str] = []
+    if not roi_already:
+        env["LEROBOT_ROI_ENABLE"] = "true"
+        derived.append("LEROBOT_ROI_ENABLE=true")
+    if not cam_already:
+        env["LEROBOT_CAM_MODE"] = derived_mode
+        derived.append(f"LEROBOT_CAM_MODE={derived_mode}")
+
+    if derived:
+        print(
+            f"[roi_auto] profile={profile!r} model={policy_repo_id!r}: "
+            f"auto-derived {', '.join(derived)} from model name token",
+            flush=True,
+        )
+
+
 def _validate_roi_env_guard(env: dict[str, str], profile: str) -> None:
     """POLICY_REPO_ID 모델 이름 토큰 ↔ LEROBOT_ROI_ENABLE / LEROBOT_CAM_MODE 정합성 검증.
 
@@ -538,6 +587,7 @@ class PolicyRuntime:
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
         self.profile = profile
         self.env = _load_runtime_env(profile)
+        _auto_derive_roi_env_from_model(self.env, profile)
         _validate_roi_env_guard(self.env, profile)
         # Q1+Q2: daemon 은 항상 bi_so_follower 사용 → _config_args 가 내부에서
         # _build_bi_so_cameras 호출. 기존 ROBOT_CAMERAS env 할당은 제거 (불필요).
@@ -1067,6 +1117,7 @@ class DaemonState:
 
         # Step 1. 새 profile env 로드
         new_env = _load_runtime_env(profile)
+        _auto_derive_roi_env_from_model(new_env, profile)
         _validate_roi_env_guard(new_env, profile)
         # Step 2. 신규 cfg 파싱 (robot 재빌드 X — CLI 인자만 만듦)
         warm_repo_id = _make_dataset_repo_id(new_env, "daemon_warm_cache")

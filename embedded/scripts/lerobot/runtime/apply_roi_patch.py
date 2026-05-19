@@ -86,14 +86,15 @@ def _half_crop_rotate_letterbox(frame, side: str, target_hw=(480, 640)):
 
 
 def apply_roi_patch() -> bool:
-    """env LEROBOT_ROI_ENABLE=true 면 LeRobot robot 클래스 get_observation 에 ROI hook 적용.
+    """LeRobot robot 클래스 get_observation 에 ROI hook 항상 설치.
+
+    ENABLE/CAM_MODE 는 patched 함수가 매 호출마다 env 에서 평가 → hot-swap 대응.
+    apply_roi_patch() 자체는 module load 시점에 한 번만 호출되어도 OK
+    (이후 LEROBOT_ROI_ENABLE/LEROBOT_CAM_MODE 가 동적으로 바뀌어도 즉시 반영).
 
     Returns:
-        True if patch was applied, False if env not set (no-op).
+        True if patch was applied, False if target robot class not found.
     """
-    if not _is_enabled():
-        return False
-
     # roi_preprocess 모듈 import (같은 디렉토리의 lib/ 하위)
     lib_path = Path(__file__).resolve().parent.parent / "lib"
     if str(lib_path) not in sys.path:
@@ -124,25 +125,68 @@ def apply_roi_patch() -> bool:
         logger.warning("[roi_patch] target robot class 못 찾음 (SOFollower / BiSoFollower)")
         return False
 
-    front_keys = _front_keys()
-    cam_mode = _cam_mode()
-
     def _should_apply(cam_key: str) -> bool:
-        """cam_key 가 front 카메라인지."""
+        """cam_key 가 front 카메라인지 — front_keys 는 매번 env 에서 평가."""
         short = cam_key.rsplit(".", 1)[-1].lower()
-        return any(fk.lower() in short for fk in front_keys)
+        return any(fk.lower() in short for fk in _front_keys())
 
     def _process(frame):
-        """현재 cam_mode 에 따라 frame 처리."""
-        if cam_mode == "roi-center":
+        """현재 cam_mode 에 따라 frame 처리 — env 매번 평가 (hot-swap 대응)."""
+        cam_mode_now = _cam_mode()
+        if cam_mode_now == "roi-center":
             return crop_resize_bgr_hwc_uint8(frame)
-        if cam_mode == "roi-half-left":
+        if cam_mode_now == "roi-half-left":
             return _half_crop_rotate_letterbox(frame, "left")
-        if cam_mode == "roi-half-right":
+        if cam_mode_now == "roi-half-right":
             return _half_crop_rotate_letterbox(frame, "right")
         # unknown mode → roi-center fallback
-        logger.warning(f"[roi_patch] unknown LEROBOT_CAM_MODE={cam_mode!r}, fallback to roi-center")
+        logger.warning(f"[roi_patch] unknown LEROBOT_CAM_MODE={cam_mode_now!r}, fallback to roi-center")
         return crop_resize_bgr_hwc_uint8(frame)
+
+    _debug_dump_count: dict[str, int] = {}
+
+    def _maybe_dump_debug(cam_key: str, raw, processed) -> None:
+        """LEROBOT_ROI_DEBUG_DUMP_DIR 박혀있으면 raw + ROI frame 처음 N번 PNG 저장.
+
+        시각 비교용. 운영 영향 0 (env unset 시 즉시 return).
+        ShmCameraAdapter 가 RGB 로 return → cv2.imwrite 직전 BGR reverse.
+        """
+        dump_dir = os.environ.get("LEROBOT_ROI_DEBUG_DUMP_DIR", "").strip()
+        if not dump_dir:
+            return
+        try:
+            max_count = int(os.environ.get("LEROBOT_ROI_DEBUG_DUMP_MAX", "3") or "3")
+        except ValueError:
+            max_count = 3
+        count = _debug_dump_count.get(cam_key, 0)
+        if count >= max_count:
+            return
+        try:
+            import cv2
+            import time
+            safe_key = cam_key.replace(".", "_").replace("/", "_")
+            ts = time.strftime("%H%M%S")
+            Path(dump_dir).mkdir(parents=True, exist_ok=True)
+            raw_bgr = raw[..., ::-1] if raw.ndim == 3 and raw.shape[2] == 3 else raw
+            proc_bgr = processed[..., ::-1] if processed.ndim == 3 and processed.shape[2] == 3 else processed
+            raw_path = Path(dump_dir) / f"{ts}_{safe_key}_{count:02d}_raw.png"
+            roi_path = Path(dump_dir) / f"{ts}_{safe_key}_{count:02d}_roi.png"
+            cv2.imwrite(str(raw_path), raw_bgr)
+            cv2.imwrite(str(roi_path), proc_bgr)
+            try:
+                combined = cv2.hconcat([raw_bgr, proc_bgr])
+                comb_path = Path(dump_dir) / f"{ts}_{safe_key}_{count:02d}_combined.png"
+                cv2.imwrite(str(comb_path), combined)
+            except Exception:
+                pass
+            print(
+                f"[roi_debug] {cam_key} #{count}: raw{raw.shape} → roi{processed.shape}  "
+                f"→ {raw_path.name} / {roi_path.name}",
+                flush=True,
+            )
+            _debug_dump_count[cam_key] = count + 1
+        except Exception as exc:
+            logger.warning(f"[roi_debug] dump failed for {cam_key}: {exc}")
 
     for cls in target_classes:
         if getattr(cls, "_roi_patched", False):
@@ -154,6 +198,9 @@ def apply_roi_patch() -> bool:
             obs = _orig(self)
             if not isinstance(obs, dict):
                 return obs
+            # ROI enable 은 매 호출마다 env 평가 (hot-swap 대응).
+            if not _is_enabled():
+                return obs
             for cam_key in list(obs.keys()):
                 val = obs[cam_key]
                 if not isinstance(val, np.ndarray):
@@ -161,14 +208,17 @@ def apply_roi_patch() -> bool:
                 if val.ndim != 3 or val.shape[2] != 3:
                     continue
                 if _should_apply(cam_key):
-                    obs[cam_key] = _process(val)
+                    processed = _process(val)
+                    _maybe_dump_debug(cam_key, val, processed)
+                    obs[cam_key] = processed
             return obs
 
         cls.get_observation = patched
         cls._roi_patched = True
 
-    msg = (f"[roi_patch] ✓ active  cam_mode={cam_mode}  front_keys={front_keys}  "
-           f"classes={[c.__name__ for c in target_classes]}")
+    msg = (f"[roi_patch] ✓ installed (dynamic ROI gated by env)  "
+           f"classes={[c.__name__ for c in target_classes]}  "
+           f"current: cam_mode={_cam_mode()} enabled={_is_enabled()}")
     print(msg, flush=True)
     logger.info(msg)
     return True
