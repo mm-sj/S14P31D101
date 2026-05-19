@@ -1,5 +1,108 @@
 # History — jetson_roi_integration
 
+## 2026-05-20 02:21 Asia/Seoul — SHM 접속 timeout 근본원인 해결 + Standalone F1 검증 PASS
+
+### 근본원인 발견
+
+SHM 접속 실패의 진짜 원인 = **두 j2.sh 동시 가동** (ssh1 사용자 + ssh2 Claude). 두 번째 j2.sh의 camera_daemon 시작 시 `SharedMemoryWriter.__init__` 의 "기존 SHM 잔재 정리" 로직 (`shm_transport.py:90-97`) 이 첫 번째 daemon이 publish 중인 SHM file 을 unlink. 첫 daemon process 는 그대로 살아서 mmap 상태로 캡처 진행 (자기 자신 read 는 OK), 하지만 외부 consumer (policy_daemon, wrist_to_server) 는 `/dev/shm/camera_*` file 자체가 없으므로 attach 실패.
+
+증상 일치 점검:
+- 첫 daemon log: `SHM writer 생성` + 캡처 30fps 정상.
+- 두 번째 daemon log: `[arm-left] 기존 SHM 잔재 제거` → 직후 `[top] 카메라 open 실패 — Device or resource busy` (D456 점유 경쟁).
+- 외부 consumer: `[Errno 2] No such file or directory: '/camera_arm-left'`.
+
+해결: 모든 j2.sh tree (양쪽 ssh 의 자식 process 전부) SIGKILL → 깨끗한 단일 j2.sh 재시작. boot OK, SHM 4개 (`camera_top` + `camera_top_depth` + `camera_arm-left` + `camera_arm-right`), socket OK, preload 6/6 모두 success (card_remove loaded 16547ms).
+
+### Fix 추가 1: swap_policy os.environ.update 누락 (policy_daemon.py:1297 근처)
+
+swap_policy 가 cache hit 시 `runtime.env = cached["env"]` 만 갱신하고 **`os.environ.update(cached["env"])` 안 함**. apply_roi_patch 의 dynamic `_is_enabled()` 와 `_cam_mode()` 가 `os.environ.get(...)` 참조하므로 swap 후에도 boot profile (kboard masked) 의 ROI 값 (없음) 그대로. → ROI 활성 안 됨.
+
+Fix: pointer rebind 직후 `os.environ.update(cached["env"])` 1줄 추가 (PolicyRuntime.__init__ 라인 594 와 일관). syntax check PASS. 검증은 process 안에서만 가능 (`/proc/<PID>/environ` 은 process start 시 env 만 보임).
+
+### Standalone F1 검증 (`/tmp/verify_roi.py`)
+
+policy_daemon 의 monkey-patch 흐름은 실 inference (run 명령) 시에만 발동. 발표 흐름 전 시각 검증 위해 별도 Python script:
+
+1. `SharedMemoryReader("top")` 로 SHM 직접 read → raw frame (480, 640, 3) uint8 BGR.
+2. `apply_roi_patch._half_crop_rotate_letterbox(raw, "left")` → roi-half-left frame.
+3. `apply_roi_patch._half_crop_rotate_letterbox(raw, "right")` → roi-half-right.
+4. `roi_preprocess.crop_resize_bgr_hwc_uint8(raw)` → roi-center.
+5. cv2.imwrite + hconcat combined.
+
+저장 위치 `/tmp/roi_debug/`:
+- `standalone_raw_top.png` — 원본 Top
+- `standalone_roi_half_left_top.png` — 사용자 왼팔 (image right + CW)
+- `standalone_roi_half_right_top.png` — 사용자 오른팔 (image left + CCW)
+- `standalone_roi_center_top.png` — 양팔 (crop+resize, 회전 X)
+- `standalone_combined.png` — raw ↔ ROI half-left side-by-side
+
+발표 흐름 실 run 시점에는 `_maybe_dump_debug` 가 자동으로 `HHMMSS_*_raw/roi/combined.png` 형태로 추가 dump (`LEROBOT_ROI_DEBUG_DUMP_DIR=/tmp/roi_debug LEROBOT_ROI_DEBUG_DUMP_MAX=5` 환경변수 박혀있음).
+
+### Uncommitted
+
+```
+embedded/scripts/lerobot/runtime/policy_daemon.py   # swap_policy os.environ.update 1줄 fix (대기)
+```
+
+WIP commit 6994b58 + Merge commit cd7a729 후 추가된 fix. 사용자 commit 승인 후 push 가능.
+
+### 다음
+
+1. 사용자 PNG 시각 확인 (eog /tmp/roi_debug/standalone_combined.png).
+2. 발표 흐름 실 run 시 `_maybe_dump_debug` 자동 dump 검증 (timestamp prefix 파일).
+3. 카메라 SHM 버그 리포트 작성 (`embedded/docs/bug/camera/002_*.md`).
+4. 시간되면 swap_policy fix Codex 리뷰.
+
+---
+
+## 2026-05-20 01:40 Asia/Seoul — 발표 D-1 진입 / release 머지 + 카메라 SHM 진단 시작
+
+### 환경 정리
+
+- 이전 세션의 좀비 process 전부 종료: 이중 j2.sh + run_master + camera_daemon + 두 개 policy_daemon + 두 그룹 wrist_to_server. SIGTERM → SIGKILL fallback.
+- `/tmp/policy_daemon.sock` + `/dev/shm/camera_*` 잔재 cleanup.
+- `network/server.py` (PPID=1, BE daemon 추정)는 j2.sh 흐름과 별개라 그대로 둠.
+
+### Pre-merge WIP commit (6994b58)
+
+`[S14P31D101-212] feat: ROI env auto-derive + dynamic patch + debug dump` — uncommitted 5 파일 한 commit으로 묶음. 332 insertions / 115 deletions. unit test 11/11 PASS 명시. 실 환경 검증은 SHM 접속 실패에서 막혀있다 명시.
+
+### release(S14P31D101-debug-scenario-2) → 시연 브랜치 머지 (cd7a729)
+
+- **사용자 지시**: 릴리즈(팀원) 브랜치 = 내일 발표용. release 자체는 안 건드림. 시연 브랜치에 머지 받아서 작업 계속. 시연 망가져도 OK / release 망가지면 안 됨.
+- divergence: 시연이 release 대비 65 commit 앞섬 / release가 시연에 없는 7 commit.
+- 교집합 0 (시연 uncommitted 5 파일 ↔ release 7 commit 만진 파일들) — 충돌 위험 낮음 예상.
+- 실 머지 결과: 충돌 **1건** — `fe/src/pages/DashboardPage.tsx`.
+  - ours (시연): `<CameraStreamBbox src=".../top" label="Top View" />` + `label="Front (D456)"` — YOLO bbox 오버레이.
+  - theirs (release): 일반 `<CameraStream>` + `label="Front"`.
+  - **ours 채택** — 발표 임팩트 (Top YOLO bbox + D456 라벨 명시). release 변경은 라벨 단순화로 사소.
+- 자동 머지 OK 파일들: be/app/api/robot.py, embedded/main.py, embedded/network/server.py.
+- 머지 결과 들어온 변경 (발표 도움):
+  - `[embedded] feat: 거북목 감지 개선 + Front/Top 카메라 업로드 속도 개선`
+  - `[embedded] fix: lcd_bridge.start() 누락으로 터치 입력 무반응 수정`
+  - `0e436d2 ver.1 : 6개 모델 정해진 위치에서 작업 완료까지 성공`
+  - BE/FE MODE_STATE 동기 채널, posture 매핑 fix.
+  - `embedded/docs/bug/camera/001_front_camera_low_fps_tcp_reconnect.md` — 카메라 버그 리포트 패턴 참고 가능.
+
+### 카메라 SHM 진단 시작 (다음 작업)
+
+- **명명 규약 확인 OK**: `embedded/vision/shm_transport.py:_shm_name(camera_id)` = `f"camera_{camera_id}"`. yaml id (top/arm-left/arm-right) + LEROBOT_TO_DAEMON_ID 매핑 + CameraClient 모두 같은 이름.
+- 즉 SHM 이름 mismatch 가설 **무효**. 다른 원인:
+  - 타이밍: policy_daemon 이 camera_daemon SHM ready 전 접속 시도 (10s 안에 못 받음).
+  - 좀비 잔재: 이전 세션에서 두 j2.sh 동시 가동 → SHM file 점유 경쟁 → 한 쪽이 unlink했을 가능성.
+- 깨끗 환경 + 단일 j2.sh 재시작 후 `/dev/shm/camera_top` 등 실제 file 존재 확인 필요.
+
+### 다음 액션 (재시작 + 검증)
+
+1. 단일 j2.sh 깨끗 재시작 (`bash ./j2.sh` background)
+2. 부팅 직후 `ls /dev/shm/camera_*` 확인 → 3개 file 있어야
+3. `/tmp/policy_daemon.sock` 생성 + policy_daemon log 에 `ConnectionError` 없는지 확인
+4. `{"action":"run","profile":"card_remove",...}` socket 호출 → `[roi_auto] auto-derived` + `[roi_patch] enabled=True` + `[roi_debug]` 로그
+5. `/tmp/roi_debug/*.png` 시각 검증
+6. 진행하면서 `embedded/docs/bug/camera/002_*.md` 작성 (사용자 요청 — 버그 리포트 동시 진행)
+
+---
+
 ## 2026-05-19 21:32 Asia/Seoul — Phase 1.5 (auto-derive + dynamic patch) 완료 / 실 환경 boot 에서 SHM 접속 실패 직면
 
 ### 사용자 의도 확장 (21:00~)

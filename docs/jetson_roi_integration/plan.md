@@ -9,8 +9,8 @@
 - **Worktrees**:
   - 통합/시연: ~/S14P31D101-212-test-jetson_demo-001-qa (Jetson 2호기)
   - release: ~/S14P31D101 (참고용, 팀원이 halfL 마이그레이션 일부 진행)
-- **Status**: F1 검증 진입 중. 코드 3건 보강 완료(auto-derive + dynamic ROI + debug dump). 실 환경 boot 에서 **ShmCameraAdapter [top] 접속 10s 초과 실패** 직면 — 다음 세션 진단 필요.
-- **Last update**: 2026-05-19 21:32 Asia/Seoul
+- **Status**: 발표 D-1 (2026-05-20 09:00). release 머지 완료. **SHM 접속 timeout 근본원인 해결** (두 j2.sh 동시 가동 → 두 번째 daemon이 첫 SHM unlink). swap_policy os.environ 누락 fix 적용. Standalone PNG 5개 시각 검증 완료. monkey-patch 흐름은 실 run 시 자동 dump.
+- **Last update**: 2026-05-20 02:21 Asia/Seoul
 
 ## Goal
 
