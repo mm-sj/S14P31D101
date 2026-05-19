@@ -1352,6 +1352,7 @@ async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None
     daemon 이 항상 bi_so_follower 빌드 → 양팔 동시 송출 (반대편 0.0 패딩 제거).
     """
     import websockets
+    from websockets.exceptions import ConnectionClosed
     from datetime import datetime, timezone
     from telemetry_adapter import read_joint_positions
 
@@ -1374,6 +1375,20 @@ async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None
                     runtime = state.runtime
                     if runtime is None or not getattr(runtime.robot, "is_connected", False):
                         break  # 연결 끊김 시 재접속
+
+                    # heartbeat 를 read/send 시도 앞으로 이동 — ACT inference 중
+                    # latest_obs=None 또는 빈 positions 로 continue 가 발생해도
+                    # heartbeat 가 유지돼야 server.py watchdog(10s) 에 안 끊김.
+                    now = asyncio.get_event_loop().time()
+                    if now - last_hb_time >= 5.0:
+                        try:
+                            await ws.send(json.dumps({"type": "heartbeat"}, ensure_ascii=False))
+                        except ConnectionClosed as e:
+                            logger.warning(f"Joint stream closed during heartbeat, reconnecting: {e}")
+                            break
+                        except Exception:
+                            pass
+                        last_hb_time = now
 
                     try:
                         # S14P31D101-363: inference 중이면 inference 가 read 한 obs 재사용
@@ -1421,21 +1436,18 @@ async def _joint_stream_loop(state: DaemonState, interval: float = 0.05) -> None
                         }
 
                         await ws.send(json.dumps(payload, ensure_ascii=False))
+                    except ConnectionClosed as e:
+                        # ACT inference 중 시리얼 bus 점유로 heartbeat 5초 누락 시
+                        # server.py watchdog 이 connection 을 close. inner exception 을
+                        # swallow 하면 closed ws 로 무한 send → 영원히 telemetry 0건.
+                        # break 로 inner while 종료 → async with 종료 → outer 재연결.
+                        logger.warning(f"Joint stream closed during send, reconnecting: {e}")
+                        break
                     except Exception as e:
                         logger.warning(f"Telemetry loop iteration failed: {e}")
 
-
-                    # watchdog(10초 타임아웃) 회피용 heartbeat 5초마다 전송
-                    now = asyncio.get_event_loop().time()
-                    if now - last_hb_time >= 5.0:
-                        try:
-                            await ws.send(json.dumps({"type": "heartbeat"}, ensure_ascii=False))
-                        except Exception:
-                            pass
-                        last_hb_time = now
-
                     await asyncio.sleep(interval)
-                    
+
         except asyncio.CancelledError:
             raise
         except Exception as e:
