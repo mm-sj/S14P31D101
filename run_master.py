@@ -101,7 +101,7 @@ def main():
 
             # D456 (2호기) 프레임을 1호기에서 YOLO 처리 — 2호기 camera_daemon 이 있어야 유효.
             if args.left_arm_cam == "on" or args.right_arm_cam == "on":
-                ty_cmd = f"python scripts/top_yolo_runner.py --be-url http://{args.backend_ip}:8000"
+                ty_cmd = f"python scripts/top_yolo_runner.py --be-url http://{args.backend_ip}:8000 --fps 15"
                 processes.append(run_process("Top-YOLO-Runner", ty_cmd, cwd="embedded", env=common_env))
 
         # --- 2호기 가동 ---

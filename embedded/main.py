@@ -226,6 +226,17 @@ def main() -> int:
         # BE → 1호기 채널: 웹 UI E-Stop / 음성 E-Stop(2호기 경유) 이 BE 로 도달했을 때
         # 1호기 LCD 화면을 갱신하기 위해 `/ws/device` 구독.
         # LCD 펌웨어 v2.6 drawMainPage 의 documented status 사용 — alert(빨간 헤더) / active(정상).
+        #
+        # mode_change 도 동일 채널로 수신 — FE 클릭 경로에서 1호기 MODE_STATE 가
+        # 동기되지 않아 vision_to_server.py focus 가드가 통과 안 되던 결함을 메움.
+        # LCD 터치/음성 경로는 MODE_STATE.set 을 먼저 호출 후 BE 를 거치므로,
+        # BE echo 가 돌아왔을 때 set() 은 same-mode no-op 으로 안전하게 흡수됨.
+        def _on_be_mode_change(new_mode: str) -> None:
+            try:
+                MODE_STATE.set(new_mode, source="be_ws")
+            except ValueError as e:
+                log.warning(f"BE mode_change 무시 (invalid): {e}")
+
         be_ws_client = BeWsClient(
             on_estop=lambda: lcd_bridge.send_display_update(
                 mode=MODE_STATE.get(), status="alert", message="E-STOP"
@@ -233,7 +244,9 @@ def main() -> int:
             on_estop_resume=lambda: lcd_bridge.send_display_update(
                 mode=MODE_STATE.get(), status="active", message=""
             ),
+            on_mode_change=_on_be_mode_change,
         )
+        lcd_bridge.start()
         be_ws_client.start()
     else:
         log.info("LCD 비활성화 (--lcd-port=none)")

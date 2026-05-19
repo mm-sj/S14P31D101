@@ -155,6 +155,9 @@ async def post_command(cmd: RobotCommand, session: Session = Depends(get_session
             "type": "mode_change",
             "data": {"mode": cmd.target}
         }))
+        # 1호기 MODE_STATE 동기화 — FE 클릭 경로에서 vision_to_server.py focus 가드 통과용.
+        from app.core.outbound import jetson_one
+        await jetson_one.push_mode_change(cmd.target)
 
     # 프론트엔드 연동 테스트를 위해 백그라운드에서 가짜 로봇 동작(task_status) 이벤트 발생
     # MOCK_MODE 가드: 운영 실행(j1/j2.sh)에선 가짜 task_status 생성 안 함.
@@ -384,6 +387,10 @@ async def set_mode(body: ModeSwitch, session: Session = Depends(get_session)):
         "type": "mode_change",
         "data": {"mode": body.mode}
     }))
+
+    # 1호기 MODE_STATE 동기화 — FE 클릭 경로에서 vision_to_server.py focus 가드 통과용.
+    from app.core.outbound import jetson_one
+    await jetson_one.push_mode_change(body.mode)
 
     # focus 모드 전환 시 세션 카운트 초기화 후 FE에 알림
     if body.mode == "focus":

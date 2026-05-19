@@ -48,9 +48,25 @@ class PostureEngine:
     ) -> None:
         self.cam = cam
         self.pose_detector = PoseDetector(model_path=model_path, conf=pose_conf)
-        self.face_analyzer = FaceAnalyzer()
-        self.mp_pose_detector = MPPoseDetector()
+        self.face_analyzer: FaceAnalyzer | None = None
+        self.mp_pose_detector: MPPoseDetector | None = None
         self.calibrator = BaselineCalibrator()
+
+    def enable_mediapipe(self) -> None:
+        """FaceAnalyzer + MPPoseDetector lazy init. 이미 활성화된 경우 no-op."""
+        if self.face_analyzer is None:
+            self.face_analyzer = FaceAnalyzer()
+        if self.mp_pose_detector is None:
+            self.mp_pose_detector = MPPoseDetector()
+
+    def disable_mediapipe(self) -> None:
+        """FaceAnalyzer + MPPoseDetector 리소스 해제."""
+        if self.face_analyzer is not None:
+            self.face_analyzer.close()
+            self.face_analyzer = None
+        if self.mp_pose_detector is not None:
+            self.mp_pose_detector.close()
+            self.mp_pose_detector = None
 
     def start_calibration(self, now: float) -> None:
         """바른 자세 샘플링 시작 (이전 baseline 리셋)."""
@@ -58,8 +74,7 @@ class PostureEngine:
 
     def close(self) -> None:
         """MediaPipe 리소스 정리."""
-        self.face_analyzer.close()
-        self.mp_pose_detector.close()
+        self.disable_mediapipe()
 
     def process(self, frame, now: float) -> PostureResult | None:
         """프레임 한 장을 처리해 PostureResult 반환. pose 미검출 시 None."""
@@ -69,9 +84,9 @@ class PostureEngine:
 
         fo_metrics     = compute_forward_offset(self.cam, frame, pose)
         cva_d_metrics  = compute_cva_3d(self.cam, frame, pose)
-        mp_pose        = self.mp_pose_detector.detect(frame.color)
+        mp_pose        = self.mp_pose_detector.detect(frame.color) if self.mp_pose_detector else None
         cva_mp_metrics = compute_cva_mp(mp_pose)
-        face_metrics   = self.face_analyzer.analyze(frame.color)
+        face_metrics   = self.face_analyzer.analyze(frame.color) if self.face_analyzer else None
 
         shoulder_3d_mm, shoulder_px, shoulder_dist_px = (
             compute_shoulder_geometry(self.cam, frame, pose)

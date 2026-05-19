@@ -28,3 +28,19 @@ async def hide_estop() -> None:
         "type": "e_stop_resume",
         "data": {"eStopped": False},
     }))
+
+
+async def push_mode_change(mode: str) -> None:
+    """모드 전환을 1호기로 전파.
+
+    FE 클릭으로 mode_switch가 일어났을 때 1호기 MODE_STATE가 동기되지 않아
+    vision_to_server.py 의 focus 가드(자세 알림/졸음 tap/posture push)가
+    통과 안 되던 결함을 메우는 채널.
+
+    mode 허용값: VALID_MODES = {idle, focus, outing, movie, game}.
+    수신측은 embedded/network/be_ws_client.py 의 on_mode_change 콜백.
+    """
+    await broadcast_to_devices(json.dumps({
+        "type": "mode_change",
+        "data": {"mode": mode},
+    }))

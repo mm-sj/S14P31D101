@@ -8,6 +8,7 @@
 수신 메시지 → 콜백 디스패치:
     {"type": "e_stop", "data": {"eStopped": true, ...}}        → on_estop()
     {"type": "e_stop_resume", "data": {"eStopped": false}}     → on_estop_resume()
+    {"type": "mode_change", "data": {"mode": "focus"}}         → on_mode_change(mode)
 
 환경변수:
     BACKEND_HOST   BE 호스트 (default: 192.168.100.230)
@@ -45,11 +46,13 @@ class BeWsClient:
         uri: str = DEFAULT_URI,
         on_estop: Optional[Callable[[], None]] = None,
         on_estop_resume: Optional[Callable[[], None]] = None,
+        on_mode_change: Optional[Callable[[str], None]] = None,
         connect_timeout: float = CONNECT_TIMEOUT,
     ) -> None:
         self._uri = uri
         self._on_estop = on_estop
         self._on_estop_resume = on_estop_resume
+        self._on_mode_change = on_mode_change
         self._connect_timeout = connect_timeout
 
         self._thread: Optional[threading.Thread] = None
@@ -138,6 +141,14 @@ class BeWsClient:
                     self._on_estop_resume()
                 except Exception:
                     logger.exception("on_estop_resume callback error")
+
+        elif msg_type == "mode_change":
+            mode = payload.get("mode")
+            if mode and self._on_mode_change is not None:
+                try:
+                    self._on_mode_change(mode)
+                except Exception:
+                    logger.exception("on_mode_change callback error")
 
         else:
             logger.debug("BeWsClient unhandled type: %s", msg_type)

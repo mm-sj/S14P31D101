@@ -33,6 +33,8 @@ async def e_stop():
         "type": "mode_change",
         "data": {"mode": "idle"},
     })
+    # 1호기 MODE_STATE 도 idle 로 동기. vision 프로세스 focus 가드 즉시 해제용.
+    await jetson_one.push_mode_change("idle")
 
     return {"status": "stopped", "e_stop": True}
 

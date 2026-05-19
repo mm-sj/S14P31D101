@@ -95,27 +95,29 @@ def _handle_alert(event: AlertEvent, be_url: str) -> None:
     except Exception:
         pass
 
-    try:
-        import asyncio
-        import tempfile
-        from pathlib import Path as _Path
-        from tts.engine.engine import synthesize_to_file
-        from tts.engine.player import play_file
-
-        tmp = _Path(tempfile.mktemp(suffix=".mp3"))
-        asyncio.run(synthesize_to_file(event.message, tmp))
-        play_file(tmp)
-        tmp.unlink(missing_ok=True)
-    except Exception as e:
-        logger.error("자세 알림 TTS 실패: %s", e)
-
-    if event.level >= 2:
+    from mode.state import MODE_STATE
+    if MODE_STATE.get() == "focus":
         try:
-            import subprocess, sys
-            subprocess.Popen([sys.executable, str(Path(__file__).parent / "actions" / "tap_the_desk.py")])
-            logger.info("거북목 2단계 — tap_the_desk 실행")
+            import asyncio
+            import tempfile
+            from pathlib import Path as _Path
+            from tts.engine.engine import synthesize_to_file
+            from tts.engine.player import play_file
+
+            tmp = _Path(tempfile.mktemp(suffix=".mp3"))
+            asyncio.run(synthesize_to_file(event.message, tmp))
+            play_file(tmp)
+            tmp.unlink(missing_ok=True)
         except Exception as e:
-            logger.warning("tap_the_desk 실행 실패: %s", e)
+            logger.error("자세 알림 TTS 실패: %s", e)
+
+        if event.level >= 2:
+            try:
+                import subprocess, sys
+                subprocess.Popen([sys.executable, str(Path(__file__).parent / "actions" / "tap_the_desk.py")])
+                logger.info("거북목 2단계 — tap_the_desk 실행")
+            except Exception as e:
+                logger.warning("tap_the_desk 실행 실패: %s", e)
 
 
 def _handle_drowsy_tap(event: AlertEvent, be_url: str) -> None:
@@ -201,21 +203,20 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
         return False
 
     engine = None
-    policy = None
-    dismiss_watcher = None
+    policy = TriggerPolicy(config_path=config_path)
+    dismiss_watcher = DismissWatcher()
     try:
         from vision.posture.engine import PostureEngine
         engine = PostureEngine(cam405)
         engine.start_calibration(time.monotonic())
-        policy = TriggerPolicy(config_path=config_path)
-        dismiss_watcher = DismissWatcher()
-        logger.info("D405 PostureEngine 시작 (캘리브레이션 중...)")
+        logger.info("D405 PostureEngine 시작 (YOLO 로드 완료, MediaPipe 대기 중...)")
     except Exception as e:
         logger.warning("PostureEngine init 실패 (Front 영상 업로드만 계속): %s", e)
 
     def _loop():
         last_upload_time = 0.0
-        upload_interval = 0.2  # 5fps
+        upload_interval = 0.067  # 15fps
+        last_mode = None
         try:
             while True:
                 frame = cam405.read()
@@ -231,8 +232,60 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
                 if engine is None:
                     continue
 
+                from mode.state import MODE_STATE
+                current_mode = MODE_STATE.get()
+
+                # focus/movie 진입 시 MediaPipe lazy init + 캘리브레이션
+                if current_mode in ("focus", "movie") and last_mode not in ("focus", "movie"):
+                    try:
+                        engine.enable_mediapipe()
+                        engine.start_calibration(now)
+                        logger.info("MediaPipe 활성화 (캘리브레이션 중...)")
+                        if current_mode == "focus":
+                            try:
+                                import asyncio, tempfile
+                                from pathlib import Path as _Path
+                                from tts.engine.engine import synthesize_to_file
+                                from tts.engine.player import play_file
+                                _msg = "자세 측정을 시작합니다. 잠시 바른 자세를 유지해 주세요."
+                                _tmp = _Path(tempfile.mktemp(suffix=".mp3"))
+                                asyncio.run(synthesize_to_file(_msg, _tmp))
+                                play_file(_tmp)
+                                _tmp.unlink(missing_ok=True)
+                            except Exception as e:
+                                logger.warning("캘리브레이션 시작 TTS 실패: %s", e)
+                    except Exception as e:
+                        logger.warning("MediaPipe 활성화 실패: %s", e)
+
+                # focus/movie 벗어나면 MediaPipe 해제
+                if current_mode not in ("focus", "movie") and last_mode in ("focus", "movie"):
+                    engine.disable_mediapipe()
+                    policy.reset()
+                    logger.info("MediaPipe 비활성화 (모드=%s)", current_mode)
+
+                last_mode = current_mode
+
+                # focus/movie 모드 아닐 때 추론 스킵 — 업로드 루프 블로킹 방지
+                if current_mode not in ("focus", "movie"):
+                    continue
+
                 result = engine.process(frame, now)
                 if result is not None:
+                    if result.calibration_just_completed:
+                        try:
+                            from mode.state import MODE_STATE
+                            if MODE_STATE.get() == "focus":
+                                import asyncio, tempfile
+                                from pathlib import Path as _Path
+                                from tts.engine.engine import synthesize_to_file
+                                from tts.engine.player import play_file
+                                _msg = "자세 기준이 설정되었습니다. 자세 감지를 시작합니다."
+                                _tmp = _Path(tempfile.mktemp(suffix=".mp3"))
+                                asyncio.run(synthesize_to_file(_msg, _tmp))
+                                play_file(_tmp)
+                                _tmp.unlink(missing_ok=True)
+                        except Exception as e:
+                            logger.warning("캘리브레이션 완료 TTS 실패: %s", e)
                     with posture_lock:
                         posture_store[0] = _build_posture_for_ws(result)
                         posture_store[1] = _build_posture_for_be(result)
@@ -241,9 +294,8 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
                         policy.dismiss(now)
                         logger.info("자세 알림 1시간 비활성화 (dismiss 요청 감지)")
 
-                    from mode.state import MODE_STATE
                     is_eyes_closed = result.face_metrics.is_eyes_closed if result.face_metrics else False
-                    if MODE_STATE.get() == "focus":
+                    if current_mode in ("focus", "movie"):
                         event = policy.update(result.main_status, now, is_eyes_closed=is_eyes_closed)
                     else:
                         policy.reset()
@@ -312,7 +364,7 @@ def main():
                 status = ws_posture.get("main_status", "none") if ws_posture else "캘리브레이션 중"
                 logger.info(f"자세 WS 전송 완료 (status={status})")
 
-                if be_url and be_posture and MODE_STATE.get() == "focus":
+                if be_url and be_posture and MODE_STATE.get() in ("focus", "movie"):
                     _push_posture_to_be(be_url, be_posture)
                     logger.info(f"자세 BE push 완료 (main_status={be_posture.get('main_status')})")
 

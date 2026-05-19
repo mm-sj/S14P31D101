@@ -401,10 +401,19 @@ async def websocket_endpoint(websocket: WebSocket):
                     response = {"type": "ack", "task_id": task_id, "message": "Command received and scheduled"}
 
                     # ── mode_switch: MODE_STEPS 딕셔너리에서 해당 모드 시퀀스 실행 ──
-                    if action == "mode_switch" and target in MODE_STEPS:
-                        asyncio.create_task(run_mode_sequence(target, task_id))
-                    elif action == "mode_switch":
-                        logger.info(f"ℹ️  [{target}] MODE_STEPS 에 미정의 — 로봇 동작 없음")
+                    if action == "mode_switch":
+                        # 1호기(JabisClient/WSPublisher) MODE_STATE 동기화용 mode_change 선행 broadcast.
+                        # focus/movie/game 처럼 MODE_STEPS 가 비어있으면 run_mode_sequence 가
+                        # mode_change 를 안 보내기 때문에, 여기서 target 모드로 한 번 명시 발행.
+                        await manager.broadcast(json.dumps({
+                            "type": "mode_change",
+                            "data": {"mode": target},
+                        }, ensure_ascii=False))
+
+                        if target in MODE_STEPS:
+                            asyncio.create_task(run_mode_sequence(target, task_id))
+                        else:
+                            logger.info(f"ℹ️  [{target}] MODE_STEPS 에 미정의 — 로봇 동작 없음")
                     else:
                         # 일반 액션 (tap, pick_and_place 등) → LeRobot policy 실행
                         asyncio.create_task(_execute_policy(task_id, action, target, arm))

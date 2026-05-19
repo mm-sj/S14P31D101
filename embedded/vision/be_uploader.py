@@ -35,13 +35,22 @@ _last_fps_log: dict[str, float] = collections.defaultdict(float)
 _FPS_LOG_INTERVAL = 5.0  # 5초마다 실효 fps 출력
 
 
+_session: requests.Session | None = None
+
+def _get_session() -> requests.Session:
+    global _session
+    if _session is None:
+        _session = requests.Session()
+    return _session
+
+
 def _upload_frame_to_be(be_url: str, camera_id: str, jpeg_bytes: bytes) -> None:
     """BE POST /api/vision/upload/{camera_id}. 실패는 warn 로그, raise 안 함."""
     t0 = time.monotonic()
     ok = False
     elapsed = 0.0
     try:
-        resp = requests.post(
+        resp = _get_session().post(
             f"{be_url}/api/vision/upload/{camera_id}",
             files={"file": (f"{camera_id}.jpg", jpeg_bytes, "image/jpeg")},
             timeout=0.5,
