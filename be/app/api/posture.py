@@ -55,23 +55,38 @@ async def update_posture(data: PostureData, session: Session = Depends(get_sessi
         lean_deg=data.lean_deg,
         delta_pitch=data.delta_pitch,
         delta_cva=data.delta_cva,
-        calibrated=data.calibrated
+        calibrated=data.calibrated,
+        is_drowsy=data.is_drowsy,
+        ear_value=data.ear_value,
     )
     session.add(record)
     session.commit()
 
-    # 자세 상태 변경 시 WS 브로드캐스트 + 거북목 세션 카운트
+    # 거북목 세션 카운트 (상태 변화 시점에만 증가)
     stats_updated = False
     if data.main_status != _last_status:
         if data.main_status == "turtle_neck":
             _session_turtle_count += 1
             stats_updated = True
         _last_status = data.main_status
-        await broadcast(json.dumps({
-            "type": "posture",
-            "timestamp": datetime.utcnow().isoformat() + "Z",
-            "data": data.dict()
-        }))
+
+    # 자세 WS 브로드캐스트 — 매 호출마다 발신 (FE 차트 실시간 갱신).
+    # FE PostureState 가 camelCase 이므로 명시적으로 키 변환해서 내보낸다
+    # (drowsiness 블록과 동일 패턴). data.dict() 직출력은 FE setPosture 호출 자체를 막음.
+    await broadcast(json.dumps({
+        "type": "posture",
+        "timestamp": datetime.utcnow().isoformat() + "Z",
+        "data": {
+            "mainStatus": data.main_status,
+            "mainMode": data.main_mode,
+            "pitchDeg": data.pitch_deg,
+            "cvaMpMeanDeg": data.cva_mp_mean_deg,
+            "leanDeg": data.lean_deg,
+            "deltaPitch": data.delta_pitch,
+            "deltaCva": data.delta_cva,
+            "calibrated": data.calibrated,
+        },
+    }))
 
     # 졸음 감지 WS 브로드캐스트 + 졸음 세션 카운트
     if data.is_drowsy is not None:

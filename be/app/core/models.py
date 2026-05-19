@@ -75,3 +75,5 @@ class PostureHistory(SQLModel, table=True):
     delta_pitch: Optional[float] = None
     delta_cva: Optional[float] = None
     calibrated: bool = False
+    is_drowsy: Optional[bool] = None
+    ear_value: Optional[float] = None
