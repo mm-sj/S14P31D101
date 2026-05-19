@@ -9,8 +9,8 @@
 - **Worktrees**:
   - origin sprint: /home/gunho/project/master_yolo
   - 통합/시연: /home/gunho/project/jetson_demo
-- **Status**: Phase 0 완료 — Phase 1 Critical fix (F1 policy_daemon apply_roi_patch) 작업 시작 단계, jetson_demo 브랜치에서 F1+F2 진행 + Jetson 5분 체크리스트 시연
-- **Last update**: 2026-05-19 15:18 Asia/Seoul
+- **Status**: Phase 1 진입 — 코드 흐름 stitch 완료 (모델 호출 + 좌우/회전 매핑 verify). F1 fix design + Codex 페어 리뷰 단계
+- **Last update**: 2026-05-19 15:30 Asia/Seoul
 
 ## Goal
 
@@ -23,29 +23,31 @@
 - IMAGENET_MEAN padding 색 mismatch 는 important 수준 (~11% 영역, 학습 가능 범위) — 후속 fix.
 - ROI 모드 명명 = 사용자 기준 (카메라 시점의 거울상): roi-half-left = 사용자 왼팔 = image right + CW. 코드 변수 `HALF_ROI_LEFT/RIGHT` 도 같은 규칙.
 - record_with_safety.py 의 patch 순서 (apply_camera_daemon_patch → apply_roi_patch) OK — 절대 바꾸지 말 것.
+- **policy_daemon.py 의 F1 적용 위치**: `apply_frame_upload_patch()` 직후 (라인 455 다음). 외부 stream/upload 은 raw 유지, policy 입력만 ROI. Codex 권고 + record_with_safety.py 패턴과 일관 (2026-05-19 stitch 로 확정).
+- **F2 fail-fast 위치**: `policy_daemon.py` 가장 안쪽 (`_load_runtime_env` 직후 / `apply_roi_patch()` 직전). profile env 선택 메커니즘이 코드 추적으로 안 잡혀서, 가장 안쪽에서 한 번만 verify 하는 게 안전 (run_master.py / j2.sh 단에서 막으면 우회 가능).
+- **좌우/회전 매핑은 절대 변경 X**: `apply_roi_patch.py:55-56` 상수 (HALF_ROI_LEFT x=320 / HALF_ROI_RIGHT x=80), `apply_roi_patch.py:72-75` 회전 (CW/CCW), `apply_roi_patch.py:52-66` 주석 모두 "사용자 기준" 으로 박혀있음. F1/F2 작업은 이 매핑을 절대 건드리지 않음.
 
 ## Open questions
 
-- `policy_daemon.py` 의 ROI patch 적용 위치: `apply_camera_daemon_patch()` 직후 vs `apply_frame_upload_patch()` 직후? Codex 권고 = upload_patch 직후 (외부 stream/upload raw 유지).
+- profile env (`eval_{profile}.env`) 선택 메커니즘 코드 위치 — be/fe 가 어디서 어떻게 profile 명을 골라 `run_master.py` 로 넘기는지 (F2 fail-fast guard 가 막을 attack surface 전체 확인용).
 - Jetson aarch64 용 ffmpeg static binary (libsvtav1/av1_nvenc 포함) 어디서 받나? BtbN 의 linux64 는 x86_64 만. → 별도 호스트 후처리 + hub push 후 Jetson download 우회로 충분?
 - IMAGENET_MEAN fix 시 dataset 재변환 필요. 이미 학습된 모델 (la1_halfL_ep30, lab1to4_halfL_ep20) 도 재학습 vs 그냥 유지?
-- ROI 모델 ↔ env mismatch fail-fast 위치: policy_daemon, 33_run_policy_roi.sh, run_policy_pick.sh 중 어디?
 
 ## Phases
 
 1. **[DONE]** Phase 0 — 분석 + Codex review + docs 작성 — 2026-05-19. 산출물: `docs/yolo_lerobot/jetson_integration.md`, 본 plan/history. 핵심 발견: policy_daemon ROI patch 누락 (critical).
-2. **[TODO]** Phase 1 (Critical) — F1 (policy_daemon apply_roi_patch 추가) + F2 (모델↔env mismatch fail-fast) — 팀원 작업, 사용자 모델 망가짐 즉시 차단.
+2. **[IN PROGRESS]** Phase 1 (Critical) — F1 (policy_daemon apply_roi_patch 추가) + F2 (모델↔env mismatch fail-fast). 2026-05-19 stitch 완료, Codex 페어 리뷰 진입 단계. 좌우/회전 매핑은 절대 건드리지 않음 (위 Locked decisions 참조).
 3. **[TODO]** Phase 2 (Important) — F3 (IMAGENET_MEAN shared RGB constant) + F4 (half ROI golden frame test) + F5 (ShmCameraAdapter.color_mode public attr).
 4. **[TODO]** Phase 3 (Nice-to-have) — F6 (apply_roi_patch debug log) + F7 (unknown CAM_MODE fail-fast) + F8 (bimanual right-front 대응).
 5. **[TODO]** Phase 4 — Jetson 5분 체크리스트 검증 + 통합 테스트 (record_with_safety + policy_daemon 양쪽).
 
 ## Next action
 
-`/home/gunho/project/jetson_demo` 워크트리 (branch S14P31D101-212-test-jetson_demo-001-qa, master 기반) 에서 Phase 1 시작:
+Phase 1 진행 흐름 (Codex 페어 리뷰):
 
-1. F1: `policy_daemon.py:454` 에 `apply_roi_patch()` 호출 추가 — `docs/yolo_lerobot/jetson_integration.md` section 6 F1 의 코드 패턴 그대로.
-2. F2: ROI 모델 ↔ env mismatch fail-fast guard.
-3. fe/be 와 함께 돌리는 통합 시연 (master HEAD 상태) — Jetson 5분 체크리스트 + S14P31D101-214 smoke test 산출물.
+1. **F1 design**: `policy_daemon.py:455` (apply_frame_upload_patch 호출 직후) 에 `apply_roi_patch()` 호출 추가. import 는 `try/except ImportError`. Codex 1차 patch → 사용자/Claude 리뷰 → 적용.
+2. **F2 design**: profile env 로드 직후 (`_load_runtime_env` 반환값 검증) — POLICY_REPO_ID 의 모델 이름 토큰 (`halfL`/`halfR`/`roi`/`mask`) 과 `LEROBOT_CAM_MODE` 의 정합성 검사. mismatch 시 RuntimeError. Codex 1차 design → 모델 이름 컨벤션 확정 (현존 모델 목록 추출) → 적용.
+3. **검증**: Jetson 5분 체크리스트 로그 키워드 4종 (camera_daemon_patch / roi_patch ✓ active / adapter:front→top) 출력 확인 + S14P31D101-214 smoke test 산출물.
 
 시연 브랜치 정책: 정식 룰 (feature → part → master) 의 예외. master 기반 분기 + upstream 해제 상태. MR target 결정 (또는 cherry-pick 으로 fix 만 em 에 보낼지) 은 시연 후 결정.
 

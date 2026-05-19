@@ -1,5 +1,26 @@
 # History — jetson_roi_integration
 
+## 2026-05-19 15:30 Asia/Seoul — 코드 흐름 stitch + Phase 1 design 확정
+
+- 사용자 요청: Codex 페어 리뷰 진입 전, 모델 호출 흐름 + 좌우/회전 처리가 코드 어디서 결정되는지 확정. 임의 추정 금지.
+- Explore 에이전트로 stitch 완료. 결과:
+  - **모델 선택**: `policy_daemon.py:311` `--policy.path={env['POLICY_REPO_ID']}` — env 직접 매핑. `_load_runtime_env(profile)` (라인 109-166) 이 `eval_{profile}.env` + `robot.env` + `host.local.env` 순서로 로드.
+  - **모드 분기**: `apply_roi_patch.py:45-48` env `LEROBOT_CAM_MODE` 로 분기 (default `roi-center`). 활성화는 `LEROBOT_ROI_ENABLE=true` (default off, 라인 37).
+  - **좌우 상수**: `apply_roi_patch.py:55-56` `HALF_ROI_LEFT={x:320,...}` (사용자 왼팔 = image right) / `HALF_ROI_RIGHT={x:80,...}` (사용자 오른팔 = image left). 주석 라인 52-66 에 "사용자 기준" 명시.
+  - **회전 방향**: `apply_roi_patch.py:72-75` side=left → `cv2.ROTATE_90_CLOCKWISE`, side=right → `cv2.ROTATE_90_COUNTERCLOCKWISE`. 메모리 `feedback_arm_naming_user_perspective.md` 와 100% 일치.
+  - **monkey-patch 대상**: `SOFollower.get_observation` / `BiSoFollower.get_observation` (라인 147-168). 단순 후킹이라 좌우/회전 로직은 패치 호출 추가만으로 안 깨짐.
+- F1 fix 안전성 검증: apply_roi_patch() 호출 추가는 좌우/회전 매핑을 절대 건드리지 않음. 위험은 호출 순서 (apply_camera_daemon → apply_frame_upload → apply_roi_patch) 와 호출 누락 (현재 상태). 호출 위치 확정 = `policy_daemon.py:455` 직후 (apply_frame_upload_patch 다음).
+- F2 fail-fast 위치 확정: `policy_daemon.py` 가장 안쪽 (`_load_runtime_env` 직후 / `apply_roi_patch()` 직전). 이유: profile env 선택 메커니즘이 코드 추적으로 안 잡혀서 (be/fe → run_master.py 경로 미확인), 가장 안쪽에서 한 번 verify 하는 게 우회 불가.
+- 신규 위험 식별: profile env 선택 메커니즘 코드 위치 미확인 → F2 design 시 attack surface 전체 확인 필요 (Open question 으로 등록).
+- 사용자 우려 ("좌우/회전 깨질지") 해소: 코드+메모리 일치 확인. F1 fix 는 안전, F2 가 "halfL 모델 + roi-half-right env" 같은 cross-wired mismatch 를 막는 진짜 방어선.
+- plan.md 갱신:
+  - Status → Phase 1 진입 + 페어 리뷰 단계.
+  - Locked decisions 에 F1 위치 / F2 위치 / 좌우·회전 매핑 변경 금지 항목 추가.
+  - Open questions 중 위치 결정된 항목 (F1 위치, F2 위치) 제거 → Locked decisions 이동. 신규 question 추가 (profile env 선택 메커니즘).
+  - Phases #2 [TODO] → [IN PROGRESS].
+  - Next action 을 "Codex 1차 patch → 사용자/Claude 리뷰 → 적용" 흐름으로 재작성.
+- 다음 액션: Codex 에 F1 patch 1차 작성 위임 (background 비동기, `.output` 파일 회수).
+
 ## 2026-05-19 15:18 Asia/Seoul — 통합/시연 브랜치 셋업
 
 - 사용자 결정: be/fe/em 모두 머지된 master 상태 위에서 통합 테스트 + 발표 시연을 한 브랜치로 진행. 정식 룰 (feature → part → master) 의 예외 — 단일 파트 변경분이 아니라 cross-part integration 검증이라 master 기반 분기가 맞는다는 판단.
