@@ -1,10 +1,16 @@
 # Jetson ROI Integration
 
-- **Jira**: S14P31D101-368 (origin sprint, 완료) + 후속 ticket 필요
-- **Branch**: S14P31D101-368-feat-yolo_mask-001-em (origin sprint), 후속은 새 branch
-- **Worktree**: /home/gunho/project/master_yolo
-- **Status**: Phase 0 (분석/문서화) 완료 — Phase 1 Critical fix 대기 (팀원 작업)
-- **Last update**: 2026-05-19 06:22 Asia/Seoul
+- **Jira**:
+  - origin sprint (완료): S14P31D101-368 (ROI dataset 학습/추론), S14P31D101-370 (docs hand-off)
+  - 통합/시연 (진행 중): S14P31D101-212 (로봇+인식+음성 통합 테스트 케이스) + 동반 S14P31D101-214 (시연 직전 smoke test 스크립트)
+- **Branches**:
+  - origin sprint: S14P31D101-368-feat-yolo_mask-001-em (em 머지 완료)
+  - 통합/시연: S14P31D101-212-test-jetson_demo-001-qa (master 기반, fe/be/em 모두 머지된 상태 검증)
+- **Worktrees**:
+  - origin sprint: /home/gunho/project/master_yolo
+  - 통합/시연: /home/gunho/project/jetson_demo
+- **Status**: Phase 0 완료 — Phase 1 Critical fix (F1 policy_daemon apply_roi_patch) 작업 시작 단계, jetson_demo 브랜치에서 F1+F2 진행 + Jetson 5분 체크리스트 시연
+- **Last update**: 2026-05-19 (jetson_demo 시연 브랜치 생성)
 
 ## Goal
 
@@ -35,7 +41,13 @@
 
 ## Next action
 
-팀원 (또는 그쪽 AI) 이 `docs/yolo_lerobot/jetson_integration.md` 의 **section 0 (🚨 가장 중요한 발견)** + **section 6 F1** 읽고 `policy_daemon.py:454` 에 `apply_roi_patch()` 호출 추가하는 PR 작성. 변경 위치 예시 + import 패턴 jetson_integration.md 의 F1 에 명시됨.
+`/home/gunho/project/jetson_demo` 워크트리 (branch S14P31D101-212-test-jetson_demo-001-qa, master 기반) 에서 Phase 1 시작:
+
+1. F1: `policy_daemon.py:454` 에 `apply_roi_patch()` 호출 추가 — `docs/yolo_lerobot/jetson_integration.md` section 6 F1 의 코드 패턴 그대로.
+2. F2: ROI 모델 ↔ env mismatch fail-fast guard.
+3. fe/be 와 함께 돌리는 통합 시연 (master HEAD 상태) — Jetson 5분 체크리스트 + S14P31D101-214 smoke test 산출물.
+
+시연 브랜치 정책: 정식 룰 (feature → part → master) 의 예외. master 기반 분기 + upstream 해제 상태. MR target 결정 (또는 cherry-pick 으로 fix 만 em 에 보낼지) 은 시연 후 결정.
 
 ## References
 

@@ -1,5 +1,16 @@
 # History — jetson_roi_integration
 
+## 2026-05-19 (later) — 통합/시연 브랜치 셋업
+
+- 사용자 결정: be/fe/em 모두 머지된 master 상태 위에서 통합 테스트 + 발표 시연을 한 브랜치로 진행. 정식 룰 (feature → part → master) 의 예외 — 단일 파트 변경분이 아니라 cross-part integration 검증이라 master 기반 분기가 맞는다는 판단.
+- Jira 재사용 (번다운 보호): 신규 ticket 만들지 않고 기존 자기 할당 ticket 두 개를 묶어 사용.
+  - **S14P31D101-212** (로봇+인식+음성 통합 테스트 케이스, SP=3) — 1차 ticket. description 보강 (Jetson ROI 학습 모델 추론 통합 + S14P31D101-214 산출물 동반 명시).
+  - **S14P31D101-214** (시연 직전 smoke test 스크립트, SP=3) — 동반 ticket. 본 브랜치 산출물에 포함.
+  - 둘 다 transition: "해야 할 일" → "진행 중" (transition id 21).
+- Worktree: `git worktree add -b S14P31D101-212-test-jetson_demo-001-qa /home/gunho/project/jetson_demo origin/master`. upstream 은 `git branch --unset-upstream` 으로 origin/master tracking 해제 (시연 브랜치를 master pull 로 오염시키는 사고 방지).
+- 브랜치 접미사 `-qa`: 212/214 parent 가 QA epic (S14P31D101-209) 인 점 반영. git_branch.md 정식 룰엔 없는 접미사지만, 시연 브랜치 자체가 예외 케이스.
+- Next: F1 (policy_daemon apply_roi_patch) 부터 jetson_demo 워크트리에서 작업. fe/be 데몬과 함께 돌려가며 통합 검증.
+
 ## 2026-05-19 06:22 Asia/Seoul
 
 - Plan 생성. Goal: 본 sprint S14P31D101-368 의 ROI dataset 학습 모델을 Jetson 통합환경 (camera_daemon + policy_daemon + ShmCameraAdapter) 으로 안전히 이전. **학습-추론 입력 분포 일관성 유지가 성공 조건**.
