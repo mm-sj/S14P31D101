@@ -25,6 +25,7 @@ def run_process(name, command, cwd=None, env=None, use_uv=True):
         shell=True,
         cwd=cwd,
         env=full_env,
+        start_new_session=(os.name != 'nt'),
         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0
     )
 

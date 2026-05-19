@@ -169,20 +169,45 @@ def setup(app):
     @app.on_event("startup")
     async def _start_background_tasks():
         # 실제 로봇 연결 브릿지 시작
-        asyncio.create_task(jetson_bridge.run_bridge())
+        # task handle 을 app.state 에 저장 → shutdown 시 cancel + gather 가능.
+        # 누락 시 BE uvicorn orphan + jetson_bridge while True retry spam 발생
+        # (docs/bug/server/001_jetson_bridge_orphan_be_retry_spam.md).
+        app.state.jetson_bridge_task = asyncio.create_task(jetson_bridge.run_bridge())
 
         # FE 테스트를 위한 가짜 데이터 시뮬레이션 시작
-        asyncio.create_task(mock_gen.run_simulation())
+        app.state.mock_simulation_task = asyncio.create_task(mock_gen.run_simulation())
 
         # 하트비트 시작
-        asyncio.create_task(_heartbeat_loop())
+        app.state.heartbeat_task = asyncio.create_task(_heartbeat_loop())
 
         # 카메라 liveness watchdog — 끊김 감지 시 SystemLog 발송
         from app.api.vision import camera_liveness_watchdog
-        asyncio.create_task(camera_liveness_watchdog())
+        app.state.camera_watchdog_task = asyncio.create_task(camera_liveness_watchdog())
 
         # 장비(LCD/Audio) liveness watchdog
         from app.api.system import device_liveness_watchdog
-        asyncio.create_task(device_liveness_watchdog())
+        app.state.device_watchdog_task = asyncio.create_task(device_liveness_watchdog())
 
         logger.info("[ws] 브릿지, 시뮬레이터, heartbeat, 카메라/장비 watchdog 백그라운드 태스크 시작")
+
+    @app.on_event("shutdown")
+    async def _stop_background_tasks():
+        """uvicorn SIGTERM 시 background task 명시 cancel + gather.
+
+        누락 시 jetson_bridge.run_bridge() 의 while True retry 가 orphan 되어
+        BE process 종료 안 됨 (docs/bug/server/001).
+        """
+        task_attrs = (
+            "jetson_bridge_task",
+            "mock_simulation_task",
+            "heartbeat_task",
+            "camera_watchdog_task",
+            "device_watchdog_task",
+        )
+        tasks = [getattr(app.state, name, None) for name in task_attrs]
+        tasks = [t for t in tasks if t is not None and not t.done()]
+        for t in tasks:
+            t.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        logger.info("[ws] background task 정리 완료 (%d 개)", len(tasks))
