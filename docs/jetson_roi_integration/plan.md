@@ -9,8 +9,8 @@
 - **Worktrees**:
   - 통합/시연: ~/S14P31D101-212-test-jetson_demo-001-qa (Jetson 2호기)
   - release: ~/S14P31D101 (참고용, 팀원이 halfL 마이그레이션 일부 진행)
-- **Status**: 발표 D-2 (2026-05-21 09:00, 하루 미뤄짐). release 머지 + swap_policy fix commit 완료 (95ead5e + 116e688). Standalone PNG 5개 검증 완료. 부가 bug 1건 진단 — j2.sh ^C 시 BE uvicorn orphan + jetson_bridge 무한 retry spam (docs/bug/server/001). 코드 fix 안 3-piece 확정, 발표 후 적용.
-- **Last update**: 2026-05-20 03:17 Asia/Seoul
+- **Status**: 발표 D-2. 3 모델 통합 테스트 준비 완료 — preload 6/6 success (kboard roi ep10 / wm_remove halfR ep15 / card_remove halfL ep45 / 나머지 3 masked). 5가지 fix 적용 (swap_policy os.environ + Codex 3-piece + env leak unset). 다음 = 사용자가 셋업 바꿔가며 3 task 순차 검증.
+- **Last update**: 2026-05-20 04:43 Asia/Seoul
 
 ## Goal
 

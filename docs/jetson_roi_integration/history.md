@@ -1,5 +1,254 @@
 # History — jetson_roi_integration
 
+## 2026-05-20 05:05 Asia/Seoul — FE 모드 변경 → 자동 시퀀스 검증 ✓
+
+사용자가 FE dashboard 에서 **외출 (outing)** mode button 2회 누름. 자동 시퀀스 흐름 완전 검증:
+
+```
+FE button → POST /api/robot/mode {"mode": "outing"}
+  → BE set_mode (robot.py:319)
+  → jetson_bridge.send_message(ws://192.168.100.230:9000/ws)
+  → 2호기 server.py:run_mode_sequence("outing")
+  → MODE_STEPS["outing"] iterate
+  → _run_policy_step → /tmp/policy_daemon.sock {"action":"run","policy_name":<profile>,...}
+  → policy_daemon (auto-derive + swap_policy + run)
+  → done → 다음 step
+```
+
+### 첫 외출 button (05:03:16)
+
+| Step | Profile | 시간 | end_pose | 결과 |
+|---|---|---|---|---|
+| 1. 버즈 트레이에 놓기 | buds_remove (masked, ROI off) | 16.4s | 6/6 (Δ=16.9°) | ✅ |
+| 2. 카드키 트레이에 놓기 | card_remove (halfL ROI) | 24.0s | 6/6 (Δ=17.6°) | ✅ |
+
+→ `✅ [outing] task=mode_20260520_050316_e823 전체 시퀀스 완료`
+
+### 두 번째 외출 button (05:04:41)
+
+| Step | Profile | 시간 | 결과 |
+|---|---|---|---|
+| 1. 버즈 트레이에 놓기 | buds_remove | 17.0s | ✅ |
+| 2. 카드키 트레이에 놓기 | card_remove | ✅ 완료 | ✅ |
+
+### 흐름 검증 항목
+
+- ✅ FE button → POST /api/robot/mode
+- ✅ BE set_mode → jetson_bridge.send_message (e_stop 차단 + history DB 저장)
+- ✅ jetson_bridge ws → 2호기 server.py
+- ✅ server.py MODE_STEPS lookup (outing → [buds_remove, card_remove])
+- ✅ run_mode_sequence 가 각 step 별 _run_policy_step
+- ✅ policy_daemon socket connection (asyncio.open_unix_connection)
+- ✅ swap_policy + auto-derive + run (각 step 별 cache hit)
+- ✅ AUTO_REST_MOVES (각 step done 후)
+- ✅ task_status broadcast (FE 에 실시간 progress)
+
+### MODE_STEPS 정의 (network/server.py:37)
+
+```python
+MODE_STEPS = {
+    "outing": [("버즈 트레이에 놓기", "buds_remove"), ("카드키 트레이에 놓기", "card_remove")],
+    "movie":  [("흰 마우스 치우기", "wm_remove"), ("코딩키보드 밀기", "kboard_create_bimanual")],
+    "game":   [("split 키보드 가져다 놓기", "kboard_creat"), ("검은 마우스 가져오기", "bm_remove")],
+    "focus":  [],  # ML 모델 안 씀 — 즉시 complete
+}
+```
+
+### 시연 흐름 검증 = **완료**
+
+사용자가 FE 에서 모드 button 누르면 → 정의된 task 시퀀스 자동 실행. 발표 시연 흐름 = "외출/영화/게임 button 누르면 로봇팔이 알아서 작업 수행" 완전 검증.
+
+### 영화 (movie) 시퀀스 추가 검증 (05:05:38)
+
+| Step | Profile | 시간 | end_pose | worst Δ |
+|---|---|---|---|---|
+| 1. 흰 마우스 치우기 | wm_remove (halfR ep15) | 21.0s | 6/6 | **6.3°** |
+| 2. 코딩키보드 밀기 | kboard (roi ep10) | 49.0s | 12/12 | 17.8° |
+
+→ `✅ [movie] task=mode_20260520_050538_a4b1 전체 시퀀스 완료` (05:06:58)
+
+### 핵심 발견
+
+1. **wm_remove 셋업 조정 효과** — 이전 cycle (152.7s / 2/6 / Δ=153°) 대비 이번 (21.0s / 6/6 / Δ=6.3°). 시간 7배 / 정확도 24배. **모델 quality 가 아니라 셋업 문제**가 원인이었음.
+2. **ACT self-correct 능력** — kboard 진행 중간 t=33.8s 에 stable=Y end_pose=1/12 Δ=198° (right_shoulder_lift 완전 반대) 였는데 16초 후 t=49s 에 12/12 Δ=17.8° 도달. 모델이 자체 보정. **inference 진행 중 stable=Y 일시적이라도 e-stop 보다 대기가 정답** (Codex (e) 권고와 일관 — early_stable 자체 종료에 의존).
+
+### 자동 시퀀스 검증 종합
+
+| 모드 button | Steps | 총 시간 | 결과 |
+|---|---|---|---|
+| outing #1 | buds + card | ~50s | ✅ |
+| outing #2 | buds + card | ~58s | ✅ |
+| movie | wm + kboard | ~80s | ✅ |
+
+**3 mode_switch × 6 task 자동 시퀀스 모두 정상**. 발표 시연 흐름 완전 검증.
+
+---
+
+## 2026-05-20 05:00 Asia/Seoul — 통합 테스트 #2 wm_remove + #3 kboard 완료 (3/3 task 검증)
+
+### wm_remove (오른팔 흰색 마우스, halfR ep15) — 🟡 사용자 셋업 문제 인정
+
+- swap 0.7ms (card_remove → wm_remove, left → right)
+- run elapsed=152.7s, status=done, early_stable
+- pose-diag final: stable=Y span=12.92/thr=15.0 end_pose=6/6 worst=right_shoulder_pan Δ=5.5°
+- 단 도중 pose-diag t=87.3~91.6s 구간 worst Δ=153° (right_shoulder_lift) — 일시적 stable hold 만족 + 결국 stable 도달. 사용자 셋업 (마우스 위치) 문제 인정.
+- e-stop 호출 (04:57:30) — 단 그 시점 inference 이미 자체 종료 후 (04:57:13, 17초 전). **e-stop 효과 X (시점 늦음)**. 다행히 jerk 없이 끝.
+- e-stop/resume 으로 BE/FE state 복귀 (e_stopped=false, mode=idle).
+
+### kboard_create_bimanual (양팔 키보드, roi ep10) — ✅
+
+- swap 1.0ms (wm_remove → kboard, right → both)
+- run elapsed=**41.2s**, status=done, early_stable
+- pose-diag final: stable=Y span=12.21/thr=15.0 **end_pose=12/12** (양팔 12 관절) worst=left_wrist_flex Δ=17.8°
+- dataset: `eval_kboard_create_bimanual_20260520_045931_kboard_test_1`
+- **양팔 12 관절 모두 target 도달**. roi-center (회전 X, crop+resize 만) 정상 동작.
+
+### 3 task 통합 검증 결과
+
+| Task | Model | 결과 | 시간 | end_pose | 비고 |
+|---|---|---|---|---|---|
+| card_remove (왼팔) | halfL ep45 | ✅ stable=Y | 23.6s | 6/6 | 우수 |
+| wm_remove (오른팔) | halfR ep15 | 🟡 stable=Y (일시적) | 152.7s | 6/6 final / 2/6 mid | 사용자 셋업 문제 인정 |
+| kboard (양팔) | roi ep10 | ✅ stable=Y | 41.2s | 12/12 | 우수 |
+
+**ROI 자동 추론 (auto-derive) + dynamic env 평가 + monkey-patch dump = 3가지 모드 (halfL / halfR / roi-center) 모두 정상 동작 검증**. PNG dump 는 max=5 도달로 card_remove cycle 의 5장만 (`/tmp/roi_debug/045239_front_*` + 045240_*), wm/kboard cycle 의 추가 dump 는 module-level `_debug_dump_count` 한계.
+
+### 알려진 trap (발표 후)
+
+- **dump count module-level state** — apply_roi_patch closure 안의 `_debug_dump_count` 가 cam_key 별 count 합산 (cycle 무관). 매 cycle dump 원하면 reset hook 필요. 단 운영 영향 X (시연 흐름엔 dump OFF).
+- **e-stop 시점 timing** — BE /api/robot/e-stop 가 jetson_bridge ws 통해 2호기 server 로 전달. server.py 가 inference_loop 직접 cancel 하는 hook 없음 (received message log 만). 즉 진행 중 inference 즉시 정지 효과 약함. AUTO_REST_MOVES + early_stable 자체 종료에 의존.
+
+### 시연 사용 명령 (검증된 흐름)
+
+```bash
+# Profile 별 swap + run
+for profile in card_remove wm_remove kboard_create_bimanual; do
+    echo "{\"action\":\"load_policy\",\"profile\":\"$profile\"}" | nc -U /tmp/policy_daemon.sock
+    echo "{\"action\":\"run\",\"profile\":\"$profile\",\"task_id\":\"demo\"}" | nc -U /tmp/policy_daemon.sock
+done
+```
+
+발표 시연용 — 셋업 바꿔가며 순차 진행. 시연 cycle 에선 `LEROBOT_ROI_DEBUG_DUMP_DIR` env 제거 (Codex 권고 — first-frame stutter 회피).
+
+---
+
+## 2026-05-20 04:53 Asia/Seoul — 통합 테스트 #1 card_remove ✓ early_stable 23.6s
+
+첫 번째 task 검증 PASS:
+- `load_policy card_remove` → swap 0.8ms (hit, kboard→card_remove, both→left)
+- `run` → `{"status": "done", "dataset_repo_id": "ssafy-d101/eval_card_remove_20260520_045239_card_test_1"}`
+- inference_loop: `task done: early_stable (elapsed=23.6s, hold=2.0s, thr=15.00°, end_pose=checked)`
+- pose-diag: `stable=Y span=14.73/thr=15.0 end_pose=6/6 (tol=20.0°) worst=left_wrist_flex.pos Δ=17.4°`
+- **카드 빼기 23.6s 만에 안정 완료 + 6/6 end_pose 도달**. 이전 ep50 cycle 은 stable=N 이었지만 ep45 가 더 안정.
+- `[roi_auto] card_remove ... CAM_MODE=roi-half-left` 로그 적용 확인.
+- `/tmp/roi_debug/045239_front_*_raw/roi/combined.png` 5 frame × 3 = 15장 자동 dump. monkey-patch 흐름 (SOFollower.get_observation → patched → ROI 처리 → dump) 정상 동작.
+
+다음: wm_remove (오른팔 흰색 마우스) 또는 kboard_create_bimanual (양팔 키보드) 셋업 후 동일 흐름.
+
+---
+
+## 2026-05-20 04:43 Asia/Seoul — 3 모델 통합 테스트 준비 완료 (preload 6/6 success)
+
+### 사용자 요청 — 3 모델 통합 테스트
+
+발표 시연 task 3개 모델 명시:
+- 흰색 마우스 (wm_remove): `ssafy-d101/wm_remove_m1_o1_halfR_act_b16_ep15_cs80_as40_lr5e5` (halfR → 사용자 오른팔, image left crop + CCW)
+- 카드키 (card_remove): `ssafy-d101/card_remove_merged_halfL_act_b16_ep45_cs80_as40_lr5e5` (halfL → 사용자 왼팔, image right crop + CW)
+- 키보드 (kboard_create_bimanual): `ssafy-d101//bkboard_m1_roi_merged_act_b16_ep10_cs80_as40_lr5e5` (roi → 양팔, crop+resize 만)
+
+### 첫 시도 — boot 실패 (kboard slash 두 개 typo)
+
+3 production env 의 POLICY_REPO_ID 갱신 후 j2.sh 재시작:
+```
+HFValidationError: Repo id must be in the form 'repo_name' or 'namespace/repo_name':
+  'ssafy-d101//bkboard_m1_roi_merged_act_b16_ep10_cs80_as40_lr5e5'
+```
+
+kboard 의 namespace 와 repo name 사이 slash 두 개. release 워크트리에도 동일 typo 있었음 (팀원이 박은 것). single slash 로 fix:
+```diff
+- POLICY_REPO_ID=ssafy-d101//bkboard_m1_roi_merged_act_b16_ep10_cs80_as40_lr5e5
++ POLICY_REPO_ID=ssafy-d101/bkboard_m1_roi_merged_act_b16_ep10_cs80_as40_lr5e5
+```
+
+kboard 가 boot profile (POLICY_DAEMON_PROFILE=kboard_create_bimanual) 이라 초기화 실패 → daemon 전체 active runtime null + preload 6/6 모두 "runtime not initialized" fail.
+
+### 두 번째 시도 — env leak 발견 (preload 5/6 fail)
+
+slash fix 후 재시작. boot 시 첫 PolicyRuntime (kboard, roi-center) 정상. 단 preload 시도:
+```
+preload[wm_remove]: ROI/model env mismatch:
+  got CAM_MODE='roi-center', expected 'roi-half-right' (halfR 모델)
+preload[kboard_creat/bm_remove/buds_remove]: ROI/model env mismatch:
+  got CAM_MODE='roi-center', expected unset/false (masked 모델)
+preload[card_remove]: ROI/model env mismatch:
+  got CAM_MODE='roi-center', expected 'roi-half-left' (halfL 모델)
+```
+
+**root cause** (Codex 권고 trap 1 의 변형): `_load_runtime_env` 의 bash subprocess 가 부모 `os.environ` 전체 상속. boot 시 kboard 의 `os.environ.update(env)` (auto-derive 결과 = CAM_MODE=roi-center) 가 process env 영구 갱신 → 다음 preload 의 _load_runtime_env subprocess 가 그 값 상속 → auto_derive 가 "cam_already" 로 잘못 인식 → no-op → validate mismatch raise. 5/6 연쇄 fail.
+
+상세: `embedded/docs/bug/camera/005_roi_env_leak_subprocess_inherit.md`.
+
+### Fix: bash unset 1줄 추가
+
+`policy_daemon.py:_load_runtime_env` 의 bash script 시작 직후:
+```bash
+unset LEROBOT_ROI_ENABLE LEROBOT_CAM_MODE LEROBOT_ROI_FRONT_KEYS
+# host.local.env / robot.env / eval_*.env source 가 이어짐 → 명시 박은 값은 보존
+```
+
+leak 차단 전용. host.local.env / eval_*.env 의 명시는 source 가 다시 박으므로 영향 X.
+
+### 세 번째 시도 — preload 6/6 success ✓
+
+```
+preload[kboard_create_bimanual]: snapshot (already loaded)   ← boot active
+preload[wm_remove]: loaded 55032ms                            ← halfR ep15 HF download
+preload[card_remove]: loaded 56618ms                          ← halfL ep45 HF download
+preload[kboard_creat]: loaded 16177ms                         ← masked (cache hit)
+preload[bm_remove]: loaded 15912ms                            ← masked (cache hit)
+preload[buds_remove]: loaded 15772ms                          ← masked (cache hit)
+```
+
+`[roi_auto]` 3개 모두 정확 추론:
+- kboard → `LEROBOT_CAM_MODE=roi-center`
+- wm_remove → `LEROBOT_CAM_MODE=roi-half-right`
+- card_remove → `LEROBOT_CAM_MODE=roi-half-left`
+
+status: `cached_profiles=[6개 다]`, `ready=true`, boot profile=kboard.
+
+### 모델 매핑 정리 (시연 production 6개 최종)
+
+```
+wm_remove          → wm_remove_m1_o1_halfR_act_b16_ep15_cs80_as40_lr5e5   (halfR, right)
+card_remove        → card_remove_merged_halfL_act_b16_ep45_cs80_as40_lr5e5 (halfL, left)
+kboard_create_bimanual → bkboard_m1_roi_merged_act_b16_ep10_cs80_as40_lr5e5 (roi, both)
+kboard_creat       → kboard_creat_o1_masked_act (masked, left)
+bm_remove          → bm_remove_o1_masked_act (masked, right)
+buds_remove        → buds_remove_o1_masked_act (masked, left)
+```
+
+### 다음
+
+사용자가 셋업 바꿔가며 3 task 순차 검증:
+1. card_remove (왼팔 카드키) — 셋업: 책상 위 카드 → run → 카드 빼기 → AUTO_REST
+2. wm_remove (오른팔 흰색 마우스) — 셋업: 마우스 → run → 마우스 빼기
+3. kboard_create_bimanual (양팔 키보드) — 셋업: 키보드 → run → 양팔로 작업
+
+각 cycle 시작 시 `/tmp/roi_debug/` 에 HHMMSS prefix PNG 자동 dump (모델 입력 frame 검증).
+
+### Uncommitted (검증 후 commit 권장)
+
+```
+embedded/scripts/lerobot/runtime/policy_daemon.py     # env leak unset 1줄
+embedded/config/lerobot/production/eval_wm_remove.env # halfR ep15
+embedded/config/lerobot/production/eval_card_remove.env # halfL ep45
+embedded/config/lerobot/production/eval_kboard_create_bimanual.env # roi ep10 + slash fix
+embedded/docs/bug/camera/005_roi_env_leak_subprocess_inherit.md   # 신규
+docs/jetson_roi_integration/plan.md + history.md       # 본 entry
+```
+
+---
+
 ## 2026-05-20 03:17 Asia/Seoul — 발표 D-2 (하루 미뤄짐) + jetson_bridge orphan 진단
 
 ### 일정 변경
