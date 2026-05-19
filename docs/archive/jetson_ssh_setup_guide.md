@@ -2,6 +2,8 @@
 
 팀원 6명이 원활하게 Jetson에 접속하고 개발할 수 있도록 정리한 매뉴얼입니다.
 
+> **2026-05-19 갱신**: 1호기/2호기 IP·계정·프로젝트 path 가 운영 중 바뀌어 본 문서 갱신. 호기↔IP 매핑도 뒤집힘. 현재 정보 = 1호기 `192.168.100.250` (soypark), 2호기 `192.168.100.230` (gunho, 로봇팔/카메라 연결 시연 환경). 이전 값 (.226 / .227 / soypark only) 은 history 차원에서 commit log 참고.
+
 ---
 
 ## 💻 1. 팀원용 VS Code SSH 접속 가이드
@@ -16,14 +18,14 @@
 ```
 # Jetson 1호기
 Host jetson1
-  HostName 192.168.100.226
+  HostName 192.168.100.250
   User soypark
   Port 22
 
-# Jetson 2호기 (세팅 완료 후)
+# Jetson 2호기 (시연 환경 — 로봇팔/카메라 연결)
 Host jetson2
-  HostName 192.168.100.227
-  User soypark
+  HostName 192.168.100.230
+  User gunho
   Port 22
 ```
 
@@ -66,9 +68,9 @@ ip route | grep default
 nmcli connection show
 ```
 
-### Step 4. IP 고정 (1호기 .226과 겹치지 않게 .227로 설정)
+### Step 4. IP 고정 (1호기 .250과 겹치지 않게 .230으로 설정)
 ```bash
-sudo nmcli connection modify "SSAFY-3F" ipv4.addresses 192.168.100.227/24
+sudo nmcli connection modify "SSAFY-3F" ipv4.addresses 192.168.100.230/24
 sudo nmcli connection modify "SSAFY-3F" ipv4.gateway 192.168.100.1
 sudo nmcli connection modify "SSAFY-3F" ipv4.dns "8.8.8.8,8.8.4.4"
 sudo nmcli connection modify "SSAFY-3F" ipv4.method manual
@@ -109,16 +111,18 @@ uv sync
 | `Connection refused` | Jetson이 켜져 있는지 확인 |
 | `Host not found` | Jetson과 같은 SSAFY-3F 와이파이 연결 확인 |
 | `Permission denied` | 비밀번호 재확인 (`1234`) |
-| 이름으로 안 될 때 | IP로 직접 시도: `ssh soypark@192.168.100.226` |
+| 이름으로 안 될 때 | IP로 직접 시도: `ssh soypark@192.168.100.250` (1호) / `ssh gunho@192.168.100.230` (2호) |
 
 ---
 
 ## 🔑 접속 정보 요약
 
-| 항목 | Jetson 1호기 | Jetson 2호기 |
+| 항목 | Jetson 1호기 | Jetson 2호기 (시연) |
 |------|-------------|-------------|
 | 별칭 | `jetson1` | `jetson2` |
-| 고정 IP | `192.168.100.226` | `192.168.100.227` |
-| 사용자명 | `soypark` | `soypark` |
+| 고정 IP | `192.168.100.250` | `192.168.100.230` |
+| 사용자명 | `soypark` | `gunho` |
 | 비밀번호 | `1234` | `1234` |
 | 와이파이 | `SSAFY-3F` | `SSAFY-3F` |
+| 프로젝트 path | `~/Desktop/prj/S14P31D101` | `~/S14P31D101` |
+| 하드웨어 | (검증·실험용) | 로봇팔 + 카메라 연결 |
