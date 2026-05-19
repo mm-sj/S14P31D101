@@ -80,13 +80,15 @@ class PoseLandmarks:
 
 class PoseDetector:
     def __init__(self, model_path: str = "yolov8n-pose.pt", conf: float = 0.5) -> None:
+        import torch
         from ultralytics import YOLO
 
         self._model = YOLO(model_path)
+        self._device = "cuda" if torch.cuda.is_available() else "cpu"
         self._conf = conf
 
     def detect(self, image: np.ndarray) -> PoseLandmarks | None:
-        results = self._model(image, conf=self._conf, verbose=False)
+        results = self._model(image, conf=self._conf, verbose=False, device=self._device)
         if not results:
             return None
         result = results[0]
