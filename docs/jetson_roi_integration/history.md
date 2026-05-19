@@ -1,5 +1,31 @@
 # History — jetson_roi_integration
 
+## 2026-05-19 17:04 Asia/Seoul — F2 적용 완료 (ROI 모델 ↔ env mismatch fail-fast guard)
+
+- Codex (session 별도, gpt-5.5 xhigh, read-only) 으로 F2 design 위임. 출력 회수 후 페어 리뷰.
+- Codex 사전 조사 결과:
+  - `embedded/config/lerobot/production/eval_*.env` 의 모든 `POLICY_REPO_ID` = `*_masked_act_*` 계열, ROI 토큰 (halfL/halfR/roi) 없음.
+  - production eval_*.env 에 `LEROBOT_ROI_ENABLE` / `LEROBOT_CAM_MODE` 없음.
+  - 비-production 에서 `*_halfL_act_*` + ROI_ENABLE=true 일부 있음. halfR eval 못 찾음.
+- 사용자 confirm: `masked` 모델 = 폐기된 정책 (이전 버전 영상). 우선 안 쓰니까 관련 데이터 정리해도 됨. → masked 는 non-ROI fall-through 로 처리 (Codex 안 그대로).
+- 적용 위치 (4곳, policy_daemon.py):
+  - 라인 17 직후: `import re` 추가.
+  - 라인 167-168: `_ROI_FALSE_VALUES` 상수 + `_validate_roi_env_guard(env, profile)` 함수 추가 (~70 줄).
+  - 라인 469: `PolicyRuntime.__init__` 의 `self.env = _load_runtime_env(profile)` 직후 호출.
+  - 라인 998: `DaemonState._load_to_cache` 의 `new_env = _load_runtime_env(profile)` 직후 호출 (hot-swap/preload 경로).
+- 검증 로직:
+  - 토큰 추출: `POLICY_REPO_ID.rsplit("/", 1)[-1].lower()` 후 regex token boundary `(^|_)halfl(?=_|$)`, `halfr`, `roi`.
+  - 매핑: halfL→roi-half-left+ROI=true, halfR→roi-half-right+ROI=true, roi (half 없음)→roi-center+ROI=true, 토큰 없음→ROI unset/false.
+  - 추가 fail-fast: halfL+halfR 동시 (ambiguous), 알 수 없는 half* 토큰, missing POLICY_REPO_ID.
+  - ROI false 인정값: `{"", "0", "false", "no", "n", "off"}` (`apply_roi_patch.py:37` default-off 와 일관).
+- syntax check (`python3 -m py_compile`) OK. 74 insertions.
+- Unit test 11/11 통과 (`/home/gunho/project/master` 에서 inline `python3 -c`):
+  - halfL/halfR/roi-center/masked-non-ROI OK 4건.
+  - halfL × right env (좌우 뒤집힘 시나리오) / halfL × ROI off / halfL × env unset / masked × ROI=true / halfL+halfR ambig / unknown halfx / missing POLICY_REPO_ID → 모두 raise.
+  - 특히 사용자가 가장 두려워한 시나리오 (halfL 모델 + roi-half-right env) 가 정확히 차단됨.
+- Codex 가 솔직히 짚은 한계 (Phase 2+ 추가 작업): `apply_roi_patch()` 가 적용 시점 `LEROBOT_CAM_MODE` 를 closure 로 잡으므로 ROI mode hot-swap 까진 안 막힘.
+- 다음 액션: Phase 1 완료. Phase 2 (F3-F5 important) 진입 또는 Jetson 실 환경 5분 체크리스트 검증.
+
 ## 2026-05-19 16:22 Asia/Seoul — F1 적용 완료 (policy_daemon ROI patch 호출 추가)
 
 - Codex (session `019e3efa-6460-7851-8bd5-3fe7fe5318b7`, gpt-5.5 xhigh, read-only) 으로 F1 patch 1차 작성 위임. 출력 회수 완료.

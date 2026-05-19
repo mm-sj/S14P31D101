@@ -9,8 +9,8 @@
 - **Worktrees**:
   - origin sprint: /home/gunho/project/master_yolo
   - 통합/시연: /home/gunho/project/jetson_demo
-- **Status**: Phase 1 진행 중 — F1 (policy_daemon apply_roi_patch 호출 추가) 적용 완료. 다음 = F2 (모델↔env mismatch fail-fast) Codex 페어 리뷰 진입
-- **Last update**: 2026-05-19 16:22 Asia/Seoul
+- **Status**: Phase 1 완료 — F1 (policy_daemon apply_roi_patch 호출) + F2 (ROI 모델↔env mismatch fail-fast guard) 적용 완료, unit test 11/11 통과. 다음 = Phase 2 (F3 IMAGENET_MEAN shared / F4 golden frame / F5 color_mode public attr) 또는 Jetson 실 검증
+- **Last update**: 2026-05-19 17:04 Asia/Seoul
 
 ## Goal
 
@@ -36,7 +36,7 @@
 ## Phases
 
 1. **[DONE]** Phase 0 — 분석 + Codex review + docs 작성 — 2026-05-19. 산출물: `docs/yolo_lerobot/jetson_integration.md`, 본 plan/history. 핵심 발견: policy_daemon ROI patch 누락 (critical).
-2. **[IN PROGRESS]** Phase 1 (Critical) — F1 (policy_daemon apply_roi_patch 추가) + F2 (모델↔env mismatch fail-fast). 2026-05-19 stitch 완료, Codex 페어 리뷰 진입 단계. 좌우/회전 매핑은 절대 건드리지 않음 (위 Locked decisions 참조).
+2. **[DONE]** Phase 1 (Critical) — F1 (policy_daemon apply_roi_patch 추가) + F2 (모델↔env mismatch fail-fast). 2026-05-19 Codex 페어 리뷰 거쳐 적용 완료, unit test 11/11 통과. 좌우/회전 매핑은 안 건드림 (Locked decisions 참조).
 3. **[TODO]** Phase 2 (Important) — F3 (IMAGENET_MEAN shared RGB constant) + F4 (half ROI golden frame test) + F5 (ShmCameraAdapter.color_mode public attr).
 4. **[TODO]** Phase 3 (Nice-to-have) — F6 (apply_roi_patch debug log) + F7 (unknown CAM_MODE fail-fast) + F8 (bimanual right-front 대응).
 5. **[TODO]** Phase 4 — Jetson 5분 체크리스트 검증 + 통합 테스트 (record_with_safety + policy_daemon 양쪽).
