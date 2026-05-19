@@ -1,5 +1,53 @@
 # History — jetson_roi_integration
 
+## 2026-05-20 03:17 Asia/Seoul — 발표 D-2 (하루 미뤄짐) + jetson_bridge orphan 진단
+
+### 일정 변경
+
+발표가 **2026-05-21 09:00** 로 하루 미뤄짐. 시간 여유 생김 → 코드 fix 안 적용 가능 (사용자 컨펌 후).
+
+### swap_policy fix commit + push 상태
+
+- `95ead5e` — fix: swap_policy cache hit 시 os.environ 갱신 누락 (1줄)
+- `116e688` — docs: SHM 접속 timeout 진단 + swap_policy 누락 + plan/history 갱신
+- push 는 `lab.ssafy.com` https 인증 문제로 보류 (사용자 직접 push)
+
+### jetson_bridge orphan + retry spam 진단
+
+사용자가 `j2.sh ^C` 했는데 BE uvicorn 살아남아 `[bridge] 연결 실패: ('192.168.100.230', 9000), 5초 후 재시도` 메시지를 SSH 터미널에 영구 spam. 진단 + Codex 리뷰 (`agentId a7c1d3459561216df`) 결과:
+
+1. `[bridge]` 출처 = `be/app/core/jetson_bridge.py:run_bridge()`. FastAPI uvicorn lifespan startup 에서 launch 되는 background task. `while True:` + `await asyncio.sleep(5.0)` 영구 retry. **의도된 design** (네트워크 회복용) 단 **graceful shutdown bug** — CancelledError 처리 없음.
+2. **BE uvicorn (PID 10907) PPID = 1** = orphan reparented. run_master 죽으면서 init 에 reparent → BE 단독 살아남.
+3. `run_master.py:23-29` `subprocess.Popen()` 에 `start_new_session=True` 누락 → 자식이 run_master 와 같은 process group → `killpg(getpgid(p.pid), SIGTERM)` 이 run_master 자신도 SIGTERM. 일부 자식이 graceful shutdown 처리 못 하고 orphan.
+4. `be/app/api/ws.py:169-178` `setup(app)` 에서 `asyncio.create_task(jetson_bridge.run_bridge())` 호출 — **task handle 저장 안 함** (fire-and-forget). shutdown event 도 없음. uvicorn SIGTERM 받아도 bridge task 명시 cancel 안 함.
+5. SSH 터미널 retry spam 영구 보이는 이유 — `tee` 가 살아있고 orphan BE 가 pipe write end 잡고있어 EOF 못 받음. 경로: `BE stderr → pipe → tee → SSH tty`.
+
+### 운영 정리 (즉시 실행)
+
+```bash
+pkill -TERM -f 'uvicorn app\.main:app'
+sleep 2
+pkill -KILL -f 'uvicorn app\.main:app'
+```
+
+사용자 BE uvicorn (10907/10913) 정리 완료. 팀원이 03:11 에 새 j2.sh 띄움 (PID 19145, release worktree, pts/1) — 안 건드림.
+
+### 코드 fix 3-piece (발표 후 적용, 사용자 컨펌 대기)
+
+상세 diff = `embedded/docs/bug/server/001_jetson_bridge_orphan_be_retry_spam.md`.
+
+- **Fix 1** `run_master.py:23-29` — `start_new_session=(os.name != 'nt')` 추가. process group 분리.
+- **Fix 2** `be/app/api/ws.py:169` — bridge task handle 을 `app.state.jetson_bridge_task` 저장 + `@app.on_event("shutdown")` 에서 cancel + gather.
+- **Fix 3** `be/app/core/jetson_bridge.py:202-229` — `except asyncio.CancelledError: hb_task.cancel(); raise` 추가. mock simulation / heartbeat / watchdog task 도 동일 패턴 통일 권장.
+
+### 다음
+
+1. 사용자 컨펌 — 발표 D-2 시점에 위 fix 3건 적용할지 (시연 안전성 vs 추가 변경 risk).
+2. Codex 권고 trap 3건 (docs/bug/camera/004_*.md) 작성.
+3. swap_policy fix push (사용자 직접 push 또는 ssh URL/PAT 설정).
+
+---
+
 ## 2026-05-20 02:21 Asia/Seoul — SHM 접속 timeout 근본원인 해결 + Standalone F1 검증 PASS
 
 ### 근본원인 발견

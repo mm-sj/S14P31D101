@@ -9,8 +9,8 @@
 - **Worktrees**:
   - 통합/시연: ~/S14P31D101-212-test-jetson_demo-001-qa (Jetson 2호기)
   - release: ~/S14P31D101 (참고용, 팀원이 halfL 마이그레이션 일부 진행)
-- **Status**: 발표 D-1 (2026-05-20 09:00). release 머지 완료. **SHM 접속 timeout 근본원인 해결** (두 j2.sh 동시 가동 → 두 번째 daemon이 첫 SHM unlink). swap_policy os.environ 누락 fix 적용. Standalone PNG 5개 시각 검증 완료. monkey-patch 흐름은 실 run 시 자동 dump.
-- **Last update**: 2026-05-20 02:21 Asia/Seoul
+- **Status**: 발표 D-2 (2026-05-21 09:00, 하루 미뤄짐). release 머지 + swap_policy fix commit 완료 (95ead5e + 116e688). Standalone PNG 5개 검증 완료. 부가 bug 1건 진단 — j2.sh ^C 시 BE uvicorn orphan + jetson_bridge 무한 retry spam (docs/bug/server/001). 코드 fix 안 3-piece 확정, 발표 후 적용.
+- **Last update**: 2026-05-20 03:17 Asia/Seoul
 
 ## Goal
 
