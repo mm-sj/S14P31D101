@@ -21,11 +21,15 @@ class JabisClient:
     비전(YOLO)이나 음성(KWS) 모듈에서 이 클래스를 임포트하여
     동기적(일반 while 루프) 환경에서도 비동기적 웹소켓 통신을 사용할 수 있게 해주는 래퍼입니다.
     """
-    def __init__(self, uri=SERVER_URI):
+    def __init__(self, uri=SERVER_URI, on_mode_change=None):
         self.uri = uri
         self.loop = asyncio.new_event_loop()
         self.queue = asyncio.Queue()  # 비동기 통신 전용 우편함
         self.thread = threading.Thread(target=self._run_loop, daemon=True)
+        # on_mode_change(mode: str) — 2호기/BE 가 mode_change 를 broadcast 했을 때 콜백.
+        # 기본값(None)일 때는 로컬 mode.state.MODE_STATE 를 직접 갱신해 vision 프로세스의
+        # focus 가드(MODE_STATE.get() == "focus") 가 통과되도록 보장.
+        self._on_mode_change = on_mode_change
         
     def start(self):
         """무한 반복되는 카메라/음성 루프 밖에서 한 번만 호출하여 백그라운드 통신을 시작합니다."""
@@ -99,18 +103,28 @@ class JabisClient:
             async for message in websocket:
                 try:
                     data = json.loads(message)
-                    if data.get("type") == "heartbeat_ack":
+                    msg_type = data.get("type")
+                    if msg_type == "heartbeat_ack":
                         logger.debug("Received heartbeat ACK")
-                    elif data.get("type") == "mode_change":
-                        new_mode = data.get("data", {}).get("mode", "")
-                        if new_mode:
-                            try:
-                                from mode.state import MODE_STATE
-                                changed = MODE_STATE.set(new_mode, source="ws")
-                                if changed:
-                                    logger.info("모드 전환 수신 (WS): %s", new_mode)
-                            except Exception as e:
-                                logger.warning("mode_change 처리 실패: %s", e)
+                    elif msg_type == "mode_change":
+                        # 2호기 server.py 의 mode_change broadcast → 로컬 MODE_STATE 동기화.
+                        # vision_to_server.py 의 focus 가드 통과용. 콜백이 주입돼 있으면 그쪽 우선.
+                        mode = (data.get("data") or {}).get("mode")
+                        if mode:
+                            if self._on_mode_change is not None:
+                                try:
+                                    self._on_mode_change(mode)
+                                except Exception:
+                                    logger.exception("on_mode_change callback error")
+                            else:
+                                try:
+                                    from mode.state import MODE_STATE
+                                    MODE_STATE.set(mode, source="ws")
+                                    logger.info(f"MODE_STATE 동기화: {mode} (source=ws)")
+                                except ValueError as e:
+                                    logger.warning(f"mode_change 무시 (invalid): {e}")
+                                except Exception:
+                                    logger.exception("MODE_STATE set 실패")
                     else:
                         # 2호기 server.py 가 perception broadcast 를 모든 클라이언트에 echo —
                         # 1호기는 이 메시지를 소비하지 않으므로 DEBUG 로 낮춰 콘솔 도배 방지.
