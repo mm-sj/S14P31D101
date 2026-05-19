@@ -101,6 +101,16 @@ class JabisClient:
                     data = json.loads(message)
                     if data.get("type") == "heartbeat_ack":
                         logger.debug("Received heartbeat ACK")
+                    elif data.get("type") == "mode_change":
+                        new_mode = data.get("data", {}).get("mode", "")
+                        if new_mode:
+                            try:
+                                from mode.state import MODE_STATE
+                                changed = MODE_STATE.set(new_mode, source="ws")
+                                if changed:
+                                    logger.info("모드 전환 수신 (WS): %s", new_mode)
+                            except Exception as e:
+                                logger.warning("mode_change 처리 실패: %s", e)
                     else:
                         # 2호기 server.py 가 perception broadcast 를 모든 클라이언트에 echo —
                         # 1호기는 이 메시지를 소비하지 않으므로 DEBUG 로 낮춰 콘솔 도배 방지.
