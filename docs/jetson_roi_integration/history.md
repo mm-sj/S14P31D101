@@ -1,5 +1,50 @@
 # History — jetson_roi_integration
 
+## 2026-05-19 20:53 Asia/Seoul — Jetson 2호기 F2 실 환경 검증 완료 (PASS 2회 + RAISE 1회)
+
+- Jetson 2호기 (gunho@192.168.100.230) 에 시연 브랜치 워크트리 셋업: `git worktree add ../S14P31D101-212-test-jetson_demo-001-qa <branch>` (release 워크트리에서 호출). dwim 으로 origin tracking 자동 설정.
+- 워크트리 정리: 친구 j2.sh (release 위) + 사용자 j2.sh (시연 브랜치) 동시 가동 시 D456 점유 경쟁 → top 카메라 SHM 못 뜸. wrist L/R 만 18:10 timestamp 로 잠시 publish. 사용자 거 kill 후 진단.
+- archive SSH 가이드 갱신 commit (`5381e75`): 1호기 IP 226→250, 2호기 IP 227→230. 호기↔IP 매핑 뒤집힘 반영. user/path 도 갱신 (2호=gunho).
+- 메모리 추가: `reference_jetson_hosts.md` 신규 + MEMORY.md 한 줄. archive 가이드 갱신 후 outdated 노트 제거.
+
+### F2 검증 결과
+
+1. **F2 non-ROI PASS — 1차** (`bm_remove` profile, host.local.env 박기 전): 응답 `RuntimeError: EVAL_WRIST_RIGHT_DEVICE is required for ARM_SIDE=right|both`. `[roi_guard]` 메시지 **없음** = F2 통과 후 wrist device env 누락에서 fail. F2 PASS 첫 증거.
+2. **host.local.env symlink** 박음 (release → 시연 워크트리). gitignored host-specific file 이라 워크트리마다 별도 필요했던 거 (메모리 `feedback_lerobot_env_share.md` 의 노트북 패턴과 동일하게 jetson 도 정본 + symlink).
+3. **F2 non-ROI PASS — 2차** (`bm_remove` profile, host.local.env 박힌 후): 응답 `ConnectionError: [adapter:front→top] camera_daemon 연결 실패 (10.0s 초과)`. `[roi_guard]` 없음 = F2 두 번째 PASS. EVAL_WRIST 단계도 통과, ShmCameraAdapter 단계에서 camera_daemon 부재로 fail. 카메라 무관한 F2 단독 검증 측면 완료.
+4. **F2 RAISE 검증** (artificial mismatch profile `test_mismatch.env`): POLICY_REPO_ID=`org/test_halfL_act` + LEROBOT_CAM_MODE=`roi-half-right` (좌우 뒤집힘). 응답:
+   ```
+   RuntimeError: [roi_guard] ROI/model env mismatch: profile='test_mismatch'
+     model='org/test_halfL_act'; got LEROBOT_ROI_ENABLE='true',
+     LEROBOT_CAM_MODE='roi-half-right'; expected LEROBOT_ROI_ENABLE='true',
+     LEROBOT_CAM_MODE='roi-half-left' (user-left ROI model)
+   ```
+   사용자 친화 라벨 (`user-left ROI model`) + 정확한 expected 값 모두 출력. **좌우 뒤집힘 시나리오 차단 확인**. 사용자가 가장 두려워한 시나리오 ("열심히 크롭/리사이징해서 모델 만들어놨더니 카메라는 풀화면 다 보여줘서 모델 고장내면 안되는거니까") 의 F2 방어선 실 환경 동작.
+5. cleanup: 임시 `eval_test_mismatch.env` 삭제.
+
+### F2 종합 평가
+
+- guard 가 운영 정상 흐름 두 번 통과시킴 (false-positive X).
+- guard 가 mismatch 한 번 정확히 막음 (false-negative X).
+- F1 검증 (실 추론 흐름의 ROI crop 적용) 은 카메라 SHM 살려야 하므로 Step 6 다음 진행.
+
+### Step 6 진입 — 사용자 환경 협조 OK 확인
+
+- 친구가 jetson2 안 쓰는 시점 (사용자 단독). 깔끔히 환경 정리 + 시연 브랜치 j2.sh 단독 가동 가능.
+- 단 Jetson 의 production/eval_*.env 에는 **halfL/halfR/roi 모델 없음** (전부 masked_act). F1 검증 위해선:
+  - 사용자 학습한 halfL 모델 (`la1_halfL_ep30`, `lab1to4_halfL_ep20`) 의 eval env 를 Jetson production/ 에 추가 필요.
+  - 또는 노트북에서 만들어 push.
+- 사용자가 ssh 명령 복붙 부담 호소 → Jetson 에 Claude Code 직접 띄우는 안 검토 (8GB RAM 부담 / 노트북 메모리 hand-off / Codex CLI 노트북에만 있음 등 trade-off).
+
+### 다음 액션
+
+Step 6 세부:
+1. 환경 정리 (떠있는 process 진단)
+2. 시연 브랜치 j2.sh 단독 가동 → SHM 3개 확인
+3. halfL eval env 준비
+4. F1 검증 (run + `[roi_patch] ✓ active` 로그)
+5. raw vs ROI frame 시각화 (cv2.imwrite + scp)
+
 ## 2026-05-19 17:04 Asia/Seoul — F2 적용 완료 (ROI 모델 ↔ env mismatch fail-fast guard)
 
 - Codex (session 별도, gpt-5.5 xhigh, read-only) 으로 F2 design 위임. 출력 회수 후 페어 리뷰.

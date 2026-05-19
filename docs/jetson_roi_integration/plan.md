@@ -9,8 +9,8 @@
 - **Worktrees**:
   - origin sprint: /home/gunho/project/master_yolo
   - 통합/시연: /home/gunho/project/jetson_demo
-- **Status**: Phase 1 완료 — F1 (policy_daemon apply_roi_patch 호출) + F2 (ROI 모델↔env mismatch fail-fast guard) 적용 완료, unit test 11/11 통과. 다음 = Phase 2 (F3 IMAGENET_MEAN shared / F4 golden frame / F5 color_mode public attr) 또는 Jetson 실 검증
-- **Last update**: 2026-05-19 17:04 Asia/Seoul
+- **Status**: Phase 1 logic 완료 + Jetson 실 환경 **F2 검증 완료** (PASS 2회 + RAISE 1회). 다음 = **F1 검증 (카메라 SHM 살려야)** — 환경 정리 중 (Step 6/9).
+- **Last update**: 2026-05-19 20:53 Asia/Seoul
 
 ## Goal
 
@@ -41,13 +41,46 @@
 4. **[TODO]** Phase 3 (Nice-to-have) — F6 (apply_roi_patch debug log) + F7 (unknown CAM_MODE fail-fast) + F8 (bimanual right-front 대응).
 5. **[TODO]** Phase 4 — Jetson 5분 체크리스트 검증 + 통합 테스트 (record_with_safety + policy_daemon 양쪽).
 
-## Next action
+## Next action — Step 6 (F1 검증) 진입 단계
 
-Phase 1 진행 흐름 (Codex 페어 리뷰):
+### 진척도 (전체 9 단계)
 
-1. **F1 design**: `policy_daemon.py:455` (apply_frame_upload_patch 호출 직후) 에 `apply_roi_patch()` 호출 추가. import 는 `try/except ImportError`. Codex 1차 patch → 사용자/Claude 리뷰 → 적용.
-2. **F2 design**: profile env 로드 직후 (`_load_runtime_env` 반환값 검증) — POLICY_REPO_ID 의 모델 이름 토큰 (`halfL`/`halfR`/`roi`/`mask`) 과 `LEROBOT_CAM_MODE` 의 정합성 검사. mismatch 시 RuntimeError. Codex 1차 design → 모델 이름 컨벤션 확정 (현존 모델 목록 추출) → 적용.
-3. **검증**: Jetson 5분 체크리스트 로그 키워드 4종 (camera_daemon_patch / roi_patch ✓ active / adapter:front→top) 출력 확인 + S14P31D101-214 smoke test 산출물.
+```
+[1] 코드 작성 (F1+F2)                        ✅
+[2] 노트북 unit test (F2 11/11)              ✅
+[3] git push (5 commits + archive 1 commit)  ✅
+[4] Jetson 2호기 시연 브랜치 워크트리 셋업    ✅
+[5] Jetson F2 검증 (logic gate)              ✅ ← PASS 2회 + RAISE 1회 (2026-05-19 17~20:53)
+[6] Jetson F1 검증 (ROI crop 실 동작)        🟡 ← 카메라 SHM 살리는 단계 중
+[7] Phase 2 (F3/F4/F5 Important)             ⏳
+[8] Phase 3 (F6/F7/F8 Nice-to-have)          ⏳
+[9] 시연                                     ⏳
+```
+
+### Step 6 세부 흐름
+
+1. **환경 정리** — 친구 j2.sh 떠있으면 종료. 현재 친구 미사용 + 사용자 단독 사용 가능 상태. D456 stale lock 확인.
+2. **시연 브랜치 j2.sh 단독 가동** — `cd ~/S14P31D101-212-test-jetson_demo-001-qa && ./j2.sh`. camera_daemon 자동 띄워서 SHM 3개 publish.
+3. **SHM 3개 확인** — `ls /dev/shm/camera_top /dev/shm/camera_arm-left /dev/shm/camera_arm-right` 셋 다 보여야.
+4. **halfL eval env 준비** — 현재 production/ 에 halfL 모델의 eval env **없음** (전부 masked_act 계열). 사용자 학습한 halfL 모델의 eval_*.env 만들어야 (또는 노트북에서 push).
+5. **F1 검증 = run 명령** — `{"action":"run","profile":"<halfL_profile>","task_id":"verify"}` → 응답 + `/tmp/j2.log` 에 `[roi_patch] ✓ active cam_mode=roi-half-left` + `[adapter:front→top]` 로그 떠야.
+6. **시각화** — raw frame vs ROI 처리된 frame imwrite + scp 로 노트북 가져와 비교.
+7. **cleanup** — 시연 후 archive 또는 정리.
+
+### Jetson 환경 현재 상태 (Step 5 시점 확인)
+
+- **워크트리 (2호기)**: `~/S14P31D101-212-test-jetson_demo-001-qa` (시연 브랜치), `~/S14P31D101` (release).
+- **host.local.env**: 시연 브랜치 워크트리에 symlink 박힘 (`~/S14P31D101/embedded/config/lerobot/host.local.env` → 시연). `EVAL_WRIST_RIGHT_DEVICE` 등 host-specific 값 OK.
+- **policy_daemon**: 떠있음 (PID 21883/21889, socket `/tmp/policy_daemon.sock`). status = idle (`profile: null, ready: false`).
+- **camera_daemon**: 떠있지 않음 → SHM 3개 다 없음 → F1 검증 막혀있음.
+- **production eval_*.env 목록**: bm_remove, buds_remove, card_remove, kboard_create_bimanual, kboard_creat, wm_remove (전부 masked_act 계열).
+
+### 검증 진행 기준선 (메모리에서 plan.md 로 옮긴 핵심 룰)
+
+- **로봇팔 좌우 = 사용자 기준** (카메라 시점 거울상): 사용자 왼팔 = image right (x=320~560) + CW. 사용자 오른팔 = image left (x=80~320) + CCW. `apply_roi_patch.py:55-56, 72-75` 절대 변경 X.
+- **Jetson 2호기 = gunho@192.168.100.230**, `~/S14P31D101-...` 워크트리들. SHM 카메라/로봇팔 연결됨. archive 가이드는 2026-05-19 갱신 (`docs/archive/jetson_ssh_setup_guide.md`).
+- **destructive 명령은 사용자가 직접 실행** — rm -rf 같은 거 Claude 자동 X.
+- **VSCode 터미널 paste 80자 wrap** — 긴 명령은 변수로, heredoc 회피.
 
 시연 브랜치 정책: 정식 룰 (feature → part → master) 의 예외. master 기반 분기 + upstream 해제 상태. MR target 결정 (또는 cherry-pick 으로 fix 만 em 에 보낼지) 은 시연 후 결정.
 
