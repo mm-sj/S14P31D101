@@ -622,6 +622,7 @@ def apply_frame_upload_patch() -> None:
         return
 
     import time as _time
+    import cv2
 
     original_get_observation = SOFollower.get_observation
     last_upload: dict[str, float] = {}
@@ -631,12 +632,21 @@ def apply_frame_upload_patch() -> None:
         obs = original_get_observation(self)
         if isinstance(obs, dict):
             now = _time.monotonic()
+            cameras_dict = getattr(self, "cameras", None) or {}
             for lerobot_key, be_key in LEROBOT_TO_BE_CAMERA_ID.items():
                 frame = obs.get(lerobot_key)
                 if frame is None:
                     continue
                 if now - last_upload.get(be_key, 0.0) < upload_interval_s:
                     continue
+                # lerobot 의 color_mode 가 RGB 면 BE 업로드(cv2.imencode 는 BGR 가정)
+                # 직전에 swap. policy_daemon._idle_stream_loop 와 동일 패턴.
+                # cam_obj 못 찾으면 LeRobot 기본값 RGB 로 가정.
+                cam_obj = cameras_dict.get(lerobot_key)
+                raw_mode = getattr(cam_obj, "color_mode", None) if cam_obj else None
+                mode_val = getattr(raw_mode, "value", raw_mode)
+                if raw_mode is None or str(mode_val).strip().lower() == "rgb":
+                    frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
                 enqueue_frame(upload_q, be_key, frame)
                 last_upload[be_key] = now
         return obs
