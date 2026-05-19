@@ -10,7 +10,7 @@
   - origin sprint: /home/gunho/project/master_yolo
   - 통합/시연: /home/gunho/project/jetson_demo
 - **Status**: Phase 0 완료 — Phase 1 Critical fix (F1 policy_daemon apply_roi_patch) 작업 시작 단계, jetson_demo 브랜치에서 F1+F2 진행 + Jetson 5분 체크리스트 시연
-- **Last update**: 2026-05-19 (jetson_demo 시연 브랜치 생성)
+- **Last update**: 2026-05-19 15:18 Asia/Seoul
 
 ## Goal
 

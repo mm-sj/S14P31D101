@@ -1,6 +1,6 @@
 # History — jetson_roi_integration
 
-## 2026-05-19 (later) — 통합/시연 브랜치 셋업
+## 2026-05-19 15:18 Asia/Seoul — 통합/시연 브랜치 셋업
 
 - 사용자 결정: be/fe/em 모두 머지된 master 상태 위에서 통합 테스트 + 발표 시연을 한 브랜치로 진행. 정식 룰 (feature → part → master) 의 예외 — 단일 파트 변경분이 아니라 cross-part integration 검증이라 master 기반 분기가 맞는다는 판단.
 - Jira 재사용 (번다운 보호): 신규 ticket 만들지 않고 기존 자기 할당 ticket 두 개를 묶어 사용.
