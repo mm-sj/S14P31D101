@@ -65,28 +65,6 @@ function sphericalToCartesian(azDeg: number, elDeg: number, r: number): [number,
   return [r * cosEl * Math.sin(az), r * Math.sin(el), r * cosEl * Math.cos(az)];
 }
 
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-// ease-in-out cubic — 자연스러운 가감속
-const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-
-function lerpLight(a: LightConfig, b: LightConfig, t: number): LightConfig {
-  return {
-    ...a,
-    azimuthDeg: lerp(a.azimuthDeg, b.azimuthDeg, t),
-    elevationDeg: lerp(a.elevationDeg, b.elevationDeg, t),
-    radius: lerp(a.radius, b.radius, t),
-    intensity: lerp(a.intensity, b.intensity, t),
-  };
-}
-
-function lerpCamera(a: CameraState, b: CameraState, t: number): CameraState {
-  return {
-    azimuthDeg: lerp(a.azimuthDeg, b.azimuthDeg, t),
-    elevationDeg: lerp(a.elevationDeg, b.elevationDeg, t),
-    distance: lerp(a.distance, b.distance, t),
-    zoom: lerp(a.zoom, b.zoom, t),
-  };
-}
 
 // ─── 컷별 프리셋 (시작 → 끝 키프레임 한 쌍) ───────────
 const PRESETS: Record<CutPreset, CutSettings> = {
@@ -169,7 +147,11 @@ export default function CinematicPage() {
 
   // 재생 상태
   const [playing, setPlaying] = useState(false);
-  const [progress, setProgress] = useState(0); // 0~1 (현재 컷 내부 진행률)
+  const [progress, setProgress] = useState(0); // 0~1 (재생바 표시용, 루프하므로 소수부만 사용)
+  const [elapsed, setElapsed]   = useState(0); // 재생 시작부터 누적 경과 시간(초) — 조명 스윕에 사용
+
+  // 조명 스윕 속도(도/초) — 클수록 빠르게 지나감
+  const SWEEP_SPEED = 180; // 1초에 180° → 한 바퀴에 2초
 
   // 메탈릭 재질 컨트롤 (시네마틱 페이지에서만 로봇 표면을 오버라이드)
   const [metalEnabled, setMetalEnabled] = useState(true);
@@ -201,7 +183,7 @@ export default function CinematicPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [navigate, cut]);
 
-  // 재생 루프 — requestAnimationFrame
+  // 재생 루프 — elapsed 누적, progress는 재생바 표시용(0~1 루프)
   useEffect(() => {
     if (!playing) return;
     let raf = 0;
@@ -209,14 +191,8 @@ export default function CinematicPage() {
     const tick = (now: number) => {
       const dt = (now - last) / 1000;
       last = now;
-      setProgress((p) => {
-        const next = p + dt / CUT_DURATION;
-        if (next >= 1) {
-          setPlaying(false);
-          return 1;
-        }
-        return next;
-      });
+      setElapsed((e) => e + dt);
+      setProgress((p) => { const n = p + dt / CUT_DURATION; return n >= 1 ? n - 1 : n; });
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -225,18 +201,22 @@ export default function CinematicPage() {
 
   const current = settings[cut];
 
-  // 현재 보간된 조명/카메라 상태 (재생 중이거나 progress>0이면 보간, 아니면 시작 상태)
-  const t = easeInOut(progress);
+  // 재생 중: 각 조명의 azimuth를 elapsed * SWEEP_SPEED 로 한 방향으로 계속 흘림
+  // 정지 중: 키프레임 시작 상태 그대로
   const interpolatedLights = useMemo(
-    () => current.lights.map((l, i) => {
-      const end = current.lightsEnd[i];
-      return end ? lerpLight(l, end, t) : l;
+    () => current.lights.map((l) => {
+      if (!playing && elapsed === 0) return l;
+      const swept = { ...l, azimuthDeg: l.azimuthDeg + elapsed * SWEEP_SPEED };
+      return swept;
     }),
-    [current.lights, current.lightsEnd, t],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [current.lights, playing, elapsed],
   );
+
+  // 카메라 보간은 제거 (카메라 고정)
   const interpolatedCamera = useMemo(
-    () => lerpCamera(current.cameraStart, current.cameraEnd, t),
-    [current.cameraStart, current.cameraEnd, t],
+    () => current.cameraStart,
+    [current.cameraStart],
   );
 
   const updateLight = (idx: number, patch: Partial<LightConfig>, which: 'start' | 'end') => {
@@ -282,7 +262,7 @@ export default function CinematicPage() {
           {metalEnabled && <MetallicOverlay metalness={metalness} roughness={roughness} tint={tint} />}
         </group>
 
-        <CameraRig state={interpolatedCamera} userControl={!playing && progress === 0} />
+        <CameraRig state={interpolatedCamera} userControl={true} />
       </Canvas>
 
       {/* UI 전체 토글 버튼 — 항상 우하단에 표시, 패널 위에서만 커서 보임 */}
