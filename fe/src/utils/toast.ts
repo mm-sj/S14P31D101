@@ -8,10 +8,14 @@ type ToastType = 'success' | 'error' | 'info' | 'warning';
 
 interface ToastOptions {
   duration?: number;
+  id?: string;
 }
 
 const TOAST_DURATION = 4000;
 const CONTAINER_ID = 'jabis-toast-container';
+
+// 같은 id의 토스트가 화면에 있는 동안 중복 호출을 무시 (네트워크 에러 연타 등)
+const activeIds = new Set<string>();
 
 function getContainer(): HTMLDivElement {
   let container = document.getElementById(CONTAINER_ID) as HTMLDivElement | null;
@@ -50,6 +54,9 @@ const BG_COLORS: Record<ToastType, string> = {
 };
 
 function show(type: ToastType, message: string, options?: ToastOptions) {
+  const id = options?.id;
+  if (id && activeIds.has(id)) return;
+
   const container = getContainer();
   const duration = options?.duration ?? TOAST_DURATION;
 
@@ -72,9 +79,10 @@ function show(type: ToastType, message: string, options?: ToastOptions) {
     wordBreak: 'break-word',
   } satisfies Partial<CSSStyleDeclaration>);
   el.textContent = `${ICONS[type]}  ${message}`;
-  el.addEventListener('click', () => dismiss(el));
+  el.addEventListener('click', () => dismiss(el, id));
 
   container.appendChild(el);
+  if (id) activeIds.add(id);
 
   // 진입 애니메이션
   requestAnimationFrame(() => {
@@ -83,13 +91,16 @@ function show(type: ToastType, message: string, options?: ToastOptions) {
   });
 
   // 자동 퇴장
-  setTimeout(() => dismiss(el), duration);
+  setTimeout(() => dismiss(el, id), duration);
 }
 
-function dismiss(el: HTMLDivElement) {
+function dismiss(el: HTMLDivElement, id?: string) {
   el.style.opacity = '0';
   el.style.transform = 'translateY(-12px)';
-  setTimeout(() => el.remove(), 250);
+  setTimeout(() => {
+    el.remove();
+    if (id) activeIds.delete(id);
+  }, 250);
 }
 
 /** 토스트 API */
