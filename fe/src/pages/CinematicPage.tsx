@@ -151,7 +151,7 @@ export default function CinematicPage() {
   const [elapsed, setElapsed]   = useState(0); // 재생 시작부터 누적 경과 시간(초) — 조명 스윕에 사용
 
   // 조명 스윕 속도(도/초) — 클수록 빠르게 지나감
-  const SWEEP_SPEED = 180; // 1초에 180° → 한 바퀴에 2초
+  const SWEEP_SPEED = 60; // 1초에 360° → 한 바퀴에 1초
 
   // 메탈릭 재질 컨트롤 (시네마틱 페이지에서만 로봇 표면을 오버라이드)
   const [metalEnabled, setMetalEnabled] = useState(true);
@@ -201,14 +201,17 @@ export default function CinematicPage() {
 
   const current = settings[cut];
 
-  // 재생 중: 각 조명의 azimuth를 elapsed * SWEEP_SPEED 로 한 방향으로 계속 흘림
+  // 재생 중: 조명마다 균등 위상 오프셋(360/n * i)을 더해 서로 다른 방향에서 동시에 회전
   // 정지 중: 키프레임 시작 상태 그대로
   const interpolatedLights = useMemo(
-    () => current.lights.map((l) => {
-      if (!playing && elapsed === 0) return l;
-      const swept = { ...l, azimuthDeg: l.azimuthDeg + elapsed * SWEEP_SPEED };
-      return swept;
-    }),
+    () => {
+      const n = current.lights.length;
+      return current.lights.map((l, i) => {
+        if (!playing && elapsed === 0) return l;
+        const phase = (360 / n) * i;
+        return { ...l, azimuthDeg: l.azimuthDeg + phase + elapsed * SWEEP_SPEED };
+      });
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [current.lights, playing, elapsed],
   );
