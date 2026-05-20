@@ -158,7 +158,7 @@ def _handle_drowsy_tap(event: AlertEvent, be_url: str) -> None:
                 json={
                     "action": "tap",
                     "target": "none",
-                    "arm": "right",
+                    "arm": "left",
                     "params": {"description": event.message},
                 },
                 timeout=3.0,
