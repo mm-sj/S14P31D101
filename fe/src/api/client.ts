@@ -55,7 +55,9 @@ apiClient.interceptors.response.use(
 
     // 네트워크 에러 (서버 미응답)
     if (!error.response) {
-      toast.error('서버에 연결할 수 없습니다. 네트워크를 확인해주세요.');
+      toast.error('서버에 연결할 수 없습니다. 네트워크를 확인해주세요.', {
+        id: 'network-error',
+      });
       return Promise.reject(error);
     }
 
