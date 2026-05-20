@@ -162,21 +162,15 @@ class TriggerPolicy:
 
             if not self._drowsy_warned and self._drowsy_closed_sec >= DROWSY_WARN_SEC:
                 self._drowsy_warned = True
+                self._drowsy_closed_sec = 0.0       # 다음 사이클 위해 리셋
+                self._drowsy_last_fire_time = now    # cooldown 시작 (level 1 발화 후)
                 return AlertEvent(
                     level=1,
                     reason="drowsy",
                     message=_DROWSY_MESSAGES["warn"],
                 )
-
-            if self._drowsy_warned and self._drowsy_closed_sec >= DROWSY_WARN_SEC + DROWSY_FIRE_SEC:
-                self._drowsy_closed_sec = 0.0
-                self._drowsy_warned = False
-                self._drowsy_last_fire_time = now  # cooldown 시작
-                return AlertEvent(
-                    level=2,
-                    reason="drowsy",
-                    message=_DROWSY_MESSAGES["fire"],
-                )
+            # level 2 (책상 두드림 발화 + knock trigger) 비활성화 — knock 모델 정확도 부족.
+            # 시연 흐름: 눈 3초 감기 → "스트레칭" TTS 1회 → 5분 cooldown 후 재발화 가능.
         else:
             self._drowsy_closed_sec = 0.0
             self._drowsy_last_closed_time = None
