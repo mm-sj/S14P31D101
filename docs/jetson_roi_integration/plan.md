@@ -9,8 +9,8 @@
 - **Worktrees**:
   - 통합/시연: ~/S14P31D101-212-test-jetson_demo-001-qa (Jetson 2호기)
   - release: ~/S14P31D101 (참고용, 팀원이 halfL 마이그레이션 일부 진행)
-- **Status**: 발표 D-2. 3 모델 통합 테스트 준비 완료 — preload 6/6 success (kboard roi ep10 / wm_remove halfR ep15 / card_remove halfL ep45 / 나머지 3 masked). 5가지 fix 적용 (swap_policy os.environ + Codex 3-piece + env leak unset). 다음 = 사용자가 셋업 바꿔가며 3 task 순차 검증.
-- **Last update**: 2026-05-20 04:43 Asia/Seoul
+- **Status**: 발표 D-Day (2026-05-21 09:00). Phase 2 진입 — 사용자가 중대 변경 명시: card_w1 새 모델 + game 통합 (game_mode_bimanual) + knock 신규 task (focus 졸음 watchdog). production env 4건 변경/신규 + server.py MODE_STEPS["game"] 단일화 + focus knock 흐름 통합 필요. Codex 작업 우선순위 review 위임 중.
+- **Last update**: 2026-05-21 03:58 Asia/Seoul
 
 ## Goal
 

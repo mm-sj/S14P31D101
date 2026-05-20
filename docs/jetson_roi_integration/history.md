@@ -1,5 +1,77 @@
 # History — jetson_roi_integration
 
+## 2026-05-21 03:58 Asia/Seoul — Phase 2 (D-Day) 진입 — 6 task 모델 재정의 + game 단일화 + knock 신규
+
+발표 D-Day 새벽. 사용자가 어제 시연 결과 + ROI 검증 후 **중대 변경사항** 명시:
+
+### 모델 매핑 v3 (최종 시연용)
+
+| Profile | 모델 (사용자 명시) | 변경 종류 |
+|---|---|---|
+| wm_remove (영화) | `wm_remove_o1_halfR_act_b16_ep10` | 동일 |
+| **card_remove** (외출) | **`card_w1_no_halfL_fromEp45_b16_ep8_cs80_as40_lr1e5`** | 🆕 새 dataset (w1) + halfL 제거 + ep45 base fine-tune |
+| kboard_create_bimanual (영화) | `bkboard_m1_roi_merged_act_b16_ep10` | 동일 |
+| buds_remove (외출) | (미정 — 사용자 직접 박은 `buds_w1_halfL_fromEp35_b16_ep1_cs80_as40_lr1e5` 또는 메시지 `buds_left_lab1to4_halfL_act_b16_ep40`) | 🟡 확인 필요 |
+| bm_remove (게임 → game 통합 안에 잔존?) | `bm_remove_o1_halfR_act_b16_ep30` | 동일 |
+| kboard_creat (게임 → game 통합 안에 잔존?) | `kboard_creat_o1_halfL_act_b16_ep30` | 동일 |
+| **game_mode_bimanual** (🆕 게임 단일 task) | **`game_mode_bimanual_w1_roi_act_b16_ep10`** | 🆕 게임모드 1 task 로 통합 |
+| **knock** (focus 졸음 → 두드림) | **`knock_w1_halfL_act_b16_ep10`** | 🆕 신규 task — focus mode 의 졸음 watchdog → TTS 안내 → 3/10초 sustained → knock |
+
+### MODE_STEPS 변경 필요 (server.py:37)
+
+```python
+# 변경 전
+"game": [
+    ("split 키보드 가져다 놓기", "kboard_creat"),
+    ("검은 마우스 가져오기", "bm_remove"),
+],
+
+# 변경 후 (사용자 의도: game = 양팔 통합 1 task)
+"game": [
+    ("게임 세팅 통합", "game_mode_bimanual"),
+],
+```
+
+### focus 모드 + knock 신규 통합 흐름
+
+```
+focus mode 활성
+  → vision Posture detection (졸음 감지) — 이미 있음 (be/app/api/posture.py)
+  → 졸음 sustained N초 (사용자: 3s 또는 10s)
+  → TTS 안내 ("잠시 일어나세요" 같은 알림)
+  → 사용자가 깨지 않으면 추가 시간 sustained
+  → policy_daemon socket → knock task run (책상 두드림)
+```
+
+미해결 결정 사항:
+- 안내 문구 deadline: 3초 vs 10초 (사용자 명시 미정)
+- knock 단발 vs 반복
+- TTS 흐름은 1호기 edge-tts? 또는 LCD 알림?
+
+### Phase 2 작업 plan (D-Day)
+
+1. **production env 4건 갱신/신규** (Phase 2-A)
+   - `eval_card_remove.env`: POLICY_REPO_ID → `card_w1_no_halfL_fromEp45_b16_ep8`
+   - `eval_buds_remove.env`: 사용자 확정 후 변경
+   - `eval_game_mode_bimanual.env`: 🆕 신규 (ARM_SIDE=both, CAMERA_MODE=front_wrist_both 등)
+   - `eval_knock.env`: 🆕 신규 (ARM_SIDE=left, halfL → roi-half-left)
+2. **`host.local.env` 의 `POLICY_PROFILES_PRELOAD` 갱신** — game_mode_bimanual + knock 추가
+3. **`server.py:37` MODE_STEPS["game"] 단일화** — game = [(label, "game_mode_bimanual")]
+4. **focus mode knock 통합** (Phase 2-B, 가장 복잡)
+   - 졸음 sustained 감지 hook 추가
+   - TTS 안내 trigger
+   - 3/10초 timer
+   - policy_daemon socket call (knock profile)
+5. **HF download** — card_w1, game_mode_bimanual, knock (3 모델 cache miss)
+6. **daemon 재시작 + 6/7 preload 검증** (knock 까지면 7)
+7. **시연 검증** — 외출 (buds+card), 영화 (wm+kboard), 게임 (game_mode_bimanual 단일), 집중 (졸음→knock)
+
+### 다음 (Codex 위임)
+
+작업 우선순위 + 누락 짚어주기 위해 Codex review 위임 (read-only, ~10분 예상). 결과 후 진행.
+
+---
+
 ## 2026-05-20 05:05 Asia/Seoul — FE 모드 변경 → 자동 시퀀스 검증 ✓
 
 사용자가 FE dashboard 에서 **외출 (outing)** mode button 2회 누름. 자동 시퀀스 흐름 완전 검증:
