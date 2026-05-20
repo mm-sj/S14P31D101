@@ -61,8 +61,8 @@ _MESSAGES           = _cfg["messages"] or {
 }
 
 
-DROWSY_WARN_SEC = 10.0   # 눈 감김 지속 → 경고
-DROWSY_FIRE_SEC = 10.0   # 경고 후 추가 누적 → tap 트리거
+DROWSY_WARN_SEC = 3.0    # 눈 감김 지속 → 경고 (2026-05-21 D-Day: 10→3 단축)
+DROWSY_FIRE_SEC = 3.0    # 경고 후 추가 누적 → tap 트리거 (총 6초)
 _DROWSY_MESSAGES = {
     "warn": "졸리시면 잠깐 스트레칭 해보세요!",
     "fire": "졸음이 감지되었어요. 책상을 두드릴게요!",
