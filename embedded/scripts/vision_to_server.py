@@ -151,14 +151,14 @@ def _handle_drowsy_tap(event: AlertEvent, be_url: str) -> None:
     except Exception as e:
         logger.error("졸음 TTS 실패: %s", e)
 
-    if be_url:
+    if be_url and event.level >= 2:
         try:
             resp = requests.post(
                 f"{be_url}/api/robot/command",
                 json={
                     "action": "tap",
                     "target": "none",
-                    "arm": "right",
+                    "arm": "left",
                     "params": {"description": event.message},
                 },
                 timeout=3.0,
@@ -243,15 +243,8 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
                         logger.info("MediaPipe 활성화 (캘리브레이션 중...)")
                         if current_mode == "focus":
                             try:
-                                import asyncio, tempfile
-                                from pathlib import Path as _Path
-                                from tts.engine.engine import synthesize_to_file
-                                from tts.engine.player import play_file
-                                _msg = "자세 측정을 시작합니다. 잠시 바른 자세를 유지해 주세요."
-                                _tmp = _Path(tempfile.mktemp(suffix=".mp3"))
-                                asyncio.run(synthesize_to_file(_msg, _tmp))
-                                play_file(_tmp)
-                                _tmp.unlink(missing_ok=True)
+                                from tts.engine.player import speak
+                                speak("자세 측정을 시작합니다. 잠시 바른 자세를 유지해 주세요.")
                             except Exception as e:
                                 logger.warning("캘리브레이션 시작 TTS 실패: %s", e)
                     except Exception as e:
@@ -275,15 +268,8 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
                         try:
                             from mode.state import MODE_STATE
                             if MODE_STATE.get() == "focus":
-                                import asyncio, tempfile
-                                from pathlib import Path as _Path
-                                from tts.engine.engine import synthesize_to_file
-                                from tts.engine.player import play_file
-                                _msg = "자세 기준이 설정되었습니다. 자세 감지를 시작합니다."
-                                _tmp = _Path(tempfile.mktemp(suffix=".mp3"))
-                                asyncio.run(synthesize_to_file(_msg, _tmp))
-                                play_file(_tmp)
-                                _tmp.unlink(missing_ok=True)
+                                from tts.engine.player import speak
+                                speak("자세 기준이 설정되었습니다. 자세 감지를 시작합니다.")
                         except Exception as e:
                             logger.warning("캘리브레이션 완료 TTS 실패: %s", e)
                     with posture_lock:
@@ -301,7 +287,7 @@ def _start_posture_thread(posture_lock: threading.Lock, posture_store: list, be_
                         policy.reset()
                         event = None
                     if event:
-                        if event.reason == "drowsy" and event.level >= 2:
+                        if event.reason == "drowsy":
                             _handle_drowsy_tap(event, be_url)
                         else:
                             _handle_alert(event, be_url)
