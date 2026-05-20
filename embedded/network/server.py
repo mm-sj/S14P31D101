@@ -46,9 +46,10 @@ MODE_STEPS: dict[str, list[tuple[str, str]]] = {
         ("코딩키보드 밀기", "kboard_create_bimanual"),
     ],
     # ── 게임 모드 ───────────────────────────────────────────────
+    # 2026-05-21 D-Day: 양팔 통합 1 task 로 단일화 (이전 2-step 은 rollback safe net 으로
+    # kboard_creat / bm_remove eval env 유지 — preload 에서만 제외).
     "game": [
-        ("split 키보드 가져다 놓기", "kboard_creat"),
-        ("검은 마우스 가져오기", "bm_remove"),
+        ("게임 세팅 통합", "game_mode_bimanual"),
     ],
     # ── 집중 모드 ───────────────────────────────────────────────
     # ML 모델 안 씀 — 항목 미정의 = MODE_STEPS.get("focus", []) → [] → 즉시 complete
