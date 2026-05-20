@@ -1,0 +1,177 @@
+{
+  "buds_left_la1": {
+    "observation.images.front": {
+      "mp4": "ssafy-d101/buds_left_la1/videos/observation.images.front/chunk-000/file-008.mp4",
+      "shape": [
+        480,
+        640
+      ],
+      "det_hits": [
+        {
+          "class": "mouse",
+          "conf": 0.899
+        },
+        {
+          "class": "keyboard",
+          "conf": 0.701
+        },
+        {
+          "class": "tv",
+          "conf": 0.54
+        },
+        {
+          "class": "mouse",
+          "conf": 0.327
+        }
+      ],
+      "seg_hits": [
+        {
+          "class": "mouse",
+          "conf": 0.886
+        },
+        {
+          "class": "keyboard",
+          "conf": 0.824
+        },
+        {
+          "class": "mouse",
+          "conf": 0.59
+        },
+        {
+          "class": "mouse",
+          "conf": 0.29
+        }
+      ]
+    },
+    "observation.images.wrist_left": {
+      "mp4": "ssafy-d101/buds_left_la1/videos/observation.images.wrist_left/chunk-000/file-008.mp4",
+      "shape": [
+        480,
+        640
+      ],
+      "det_hits": [],
+      "seg_hits": [
+        {
+          "class": "toilet",
+          "conf": 0.471
+        }
+      ]
+    }
+  },
+  "card_left_fix_o1": {
+    "observation.images.front": {
+      "mp4": "ssafy-d101/card_left_fix_o1.bak.20260512/videos/observation.images.front/chunk-000/file-000.mp4",
+      "shape": [
+        480,
+        640
+      ],
+      "det_hits": [
+        {
+          "class": "laptop",
+          "conf": 0.479
+        },
+        {
+          "class": "backpack",
+          "conf": 0.305
+        }
+      ],
+      "seg_hits": [
+        {
+          "class": "laptop",
+          "conf": 0.564
+        }
+      ]
+    },
+    "observation.images.wrist_left": {
+      "mp4": "ssafy-d101/card_left_fix_o1.bak.20260512/videos/observation.images.wrist_left/chunk-000/file-000.mp4",
+      "shape": [
+        480,
+        640
+      ],
+      "det_hits": [
+        {
+          "class": "mouse",
+          "conf": 0.339
+        },
+        {
+          "class": "suitcase",
+          "conf": 0.271
+        }
+      ],
+      "seg_hits": [
+        {
+          "class": "mouse",
+          "conf": 0.682
+        }
+      ]
+    }
+  },
+  "kboard_bimanual_o1": {
+    "observation.images.left_front": {
+      "mp4": "ssafy-d101/kboard_create_bimanual_o1/videos/observation.images.left_front/chunk-000/file-008.mp4",
+      "shape": [
+        480,
+        640
+      ],
+      "det_hits": [
+        {
+          "class": "keyboard",
+          "conf": 0.767
+        },
+        {
+          "class": "cell phone",
+          "conf": 0.322
+        },
+        {
+          "class": "tv",
+          "conf": 0.295
+        }
+      ],
+      "seg_hits": [
+        {
+          "class": "keyboard",
+          "conf": 0.746
+        },
+        {
+          "class": "keyboard",
+          "conf": 0.662
+        },
+        {
+          "class": "mouse",
+          "conf": 0.531
+        },
+        {
+          "class": "chair",
+          "conf": 0.477
+        },
+        {
+          "class": "mouse",
+          "conf": 0.334
+        }
+      ]
+    },
+    "observation.images.left_wrist": {
+      "mp4": "ssafy-d101/kboard_create_bimanual_o1/videos/observation.images.left_wrist/chunk-000/file-008.mp4",
+      "shape": [
+        480,
+        640
+      ],
+      "det_hits": [],
+      "seg_hits": [
+        {
+          "class": "toilet",
+          "conf": 0.289
+        }
+      ]
+    },
+    "observation.images.right_wrist": {
+      "mp4": "ssafy-d101/kboard_create_bimanual_o1/videos/observation.images.right_wrist/chunk-000/file-008.mp4",
+      "shape": [
+        480,
+        640
+      ],
+      "det_hits": [],
+      "seg_hits": []
+    }
+  }
+}

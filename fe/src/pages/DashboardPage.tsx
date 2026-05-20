@@ -11,6 +11,7 @@ import { RobotTwin } from '@/components/dashboard/RobotTwin';
 import { DeskEnv } from '@/components/dashboard/DeskEnv';
 import { DetectionBoxes } from '@/components/dashboard/DetectionBoxes';
 import { CameraStream } from '@/components/dashboard/CameraStream';
+import { CameraStreamBbox } from '@/components/dashboard/CameraStreamBbox';
 import { PostureChart } from '@/components/dashboard/PostureChart';
 import { PosturePanel } from '@/components/dashboard/PosturePanel';
 import { FocusTimer } from '@/components/dashboard/FocusTimer';
@@ -56,7 +57,7 @@ export default function DashboardPage() {
   const setFocusSessionRunning = usePerceptionStore((s) => s.setFocusSessionRunning);
   const bboxIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [simRunning, setSimRunning] = useState(false);
-  const [devPanelVisible, setDevPanelVisible] = useState(true);
+  const [devPanelVisible, setDevPanelVisible] = useState(false);
   usePosturePolling();
 
   // F1 키로 DEV 패널 토글
@@ -131,7 +132,8 @@ export default function DashboardPage() {
           >
             <color attach="background" args={['#18181b']} />
             <ambientLight intensity={0.4} />
-            <directionalLight position={[0, 2, 2]} intensity={0.9} castShadow shadow-mapSize={[512, 512]} />
+            {/* castShadow 제거 — 매 프레임 shadow map 재계산 비용 절감 */}
+            <directionalLight position={[0, 2, 2]} intensity={0.9} />
             <directionalLight position={[0, 2, -2]} intensity={0.25} />
             <Environment preset="city" environmentIntensity={0.4} />
 
@@ -173,37 +175,37 @@ export default function DashboardPage() {
 
       {/* [DEV] 플로팅 테스트 패널 — F1 토글, Jetson 연결 후 제거 */}
       {devPanelVisible && (
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex flex-wrap justify-center items-center gap-x-2 gap-y-1.5 px-3 py-2 max-w-[calc(100vw-2rem)] bg-zinc-900/90 border border-zinc-700/60 rounded-2xl shadow-2xl backdrop-blur-sm pointer-events-auto">
-        <span className="text-[10px] text-zinc-600 font-mono uppercase tracking-widest select-none pr-1">DEV</span>
-        <button onClick={() => setSimRunning(!simRunning)} className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full font-semibold transition-colors ${simRunning ? 'bg-red-500 hover:bg-red-600 text-white animate-pulse' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}`}>
-          {simRunning ? <Square size={11} fill="currentColor" /> : <FlaskConical size={11} />}
-          {simRunning ? '시뮬 중지' : 'UI 가동'}
-        </button>
-        <div className="w-px h-4 bg-zinc-700" />
-        <button onClick={() => {
-          if (bboxIntervalRef.current) clearInterval(bboxIntervalRef.current);
-          setDetections([...MOCK_DETECTIONS]);
-          bboxIntervalRef.current = setInterval(() => setDetections([...MOCK_DETECTIONS]), 500);
-        }} className="text-xs px-2.5 py-1 bg-cyan-800 hover:bg-cyan-700 text-cyan-200 rounded-full transition-colors">bbox ON</button>
-        <button onClick={() => {
-          if (bboxIntervalRef.current) { clearInterval(bboxIntervalRef.current); bboxIntervalRef.current = null; }
-          setDetections([]);
-        }} className="text-xs px-2.5 py-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-300 rounded-full transition-colors">bbox OFF</button>
-        <div className="w-px h-4 bg-zinc-700" />
-        <button onClick={() => usePerceptionStore.setState({ postureHistory: generateMockPostureHistory() })} className="text-xs px-2.5 py-1 bg-purple-800 hover:bg-purple-700 text-purple-200 rounded-full transition-colors">자세 ON</button>
-        <button onClick={() => usePerceptionStore.setState({ postureHistory: [] })} className="text-xs px-2.5 py-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-300 rounded-full transition-colors">자세 OFF</button>
-        <div className="w-px h-4 bg-zinc-700" />
-        <button onClick={() => usePerceptionStore.setState({ drowsiness: { isDrowsy: true, earValue: 0.18, closedDuration: 2.4 } })} className="text-xs px-2.5 py-1 bg-red-900 hover:bg-red-800 text-red-200 rounded-full transition-colors">졸음 ON</button>
-        <button onClick={() => usePerceptionStore.setState({ drowsiness: { isDrowsy: false, earValue: 0.35, closedDuration: 0 } })} className="text-xs px-2.5 py-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-300 rounded-full transition-colors">졸음 OFF</button>
-        <div className="w-px h-4 bg-zinc-700" />
-        <button onClick={() => setFocusSessionRunning(!focusSessionRunning)} className={`text-xs px-2.5 py-1 rounded-full transition-colors ${focusSessionRunning ? 'bg-emerald-700 hover:bg-emerald-600 text-white' : 'bg-zinc-700 hover:bg-zinc-600 text-zinc-300'}`}>
-          {focusSessionRunning ? '세션 ⏸' : '세션 ▶'}
-        </button>
-        <div className="w-px h-4 bg-zinc-700" />
-        {(['idle', 'focus', 'movie', 'game', 'outing'] as const).map((m) => (
-          <button key={m} onClick={() => useRobotStore.setState({ mode: m })} className={`text-xs px-2.5 py-1 rounded-full transition-colors ${mode === m ? 'bg-zinc-500 text-white' : 'bg-zinc-700 hover:bg-zinc-600 text-zinc-300'}`}>{m}</button>
-        ))}
-      </div>
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex flex-wrap justify-center items-center gap-x-2 gap-y-1.5 px-3 py-2 max-w-[calc(100vw-2rem)] bg-zinc-900/90 border border-zinc-700/60 rounded-2xl shadow-2xl backdrop-blur-sm pointer-events-auto">
+          <span className="text-[10px] text-zinc-600 font-mono uppercase tracking-widest select-none pr-1">DEV</span>
+          <button onClick={() => setSimRunning(!simRunning)} className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full font-semibold transition-colors ${simRunning ? 'bg-red-500 hover:bg-red-600 text-white animate-pulse' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}`}>
+            {simRunning ? <Square size={11} fill="currentColor" /> : <FlaskConical size={11} />}
+            {simRunning ? '시뮬 중지' : 'UI 가동'}
+          </button>
+          <div className="w-px h-4 bg-zinc-700" />
+          <button onClick={() => {
+            if (bboxIntervalRef.current) clearInterval(bboxIntervalRef.current);
+            setDetections([...MOCK_DETECTIONS]);
+            bboxIntervalRef.current = setInterval(() => setDetections([...MOCK_DETECTIONS]), 500);
+          }} className="text-xs px-2.5 py-1 bg-cyan-800 hover:bg-cyan-700 text-cyan-200 rounded-full transition-colors">bbox ON</button>
+          <button onClick={() => {
+            if (bboxIntervalRef.current) { clearInterval(bboxIntervalRef.current); bboxIntervalRef.current = null; }
+            setDetections([]);
+          }} className="text-xs px-2.5 py-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-300 rounded-full transition-colors">bbox OFF</button>
+          <div className="w-px h-4 bg-zinc-700" />
+          <button onClick={() => usePerceptionStore.setState({ postureHistory: generateMockPostureHistory() })} className="text-xs px-2.5 py-1 bg-purple-800 hover:bg-purple-700 text-purple-200 rounded-full transition-colors">자세 ON</button>
+          <button onClick={() => usePerceptionStore.setState({ postureHistory: [] })} className="text-xs px-2.5 py-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-300 rounded-full transition-colors">자세 OFF</button>
+          <div className="w-px h-4 bg-zinc-700" />
+          <button onClick={() => usePerceptionStore.setState({ drowsiness: { isDrowsy: true, earValue: 0.18, closedDuration: 2.4 } })} className="text-xs px-2.5 py-1 bg-red-900 hover:bg-red-800 text-red-200 rounded-full transition-colors">졸음 ON</button>
+          <button onClick={() => usePerceptionStore.setState({ drowsiness: { isDrowsy: false, earValue: 0.35, closedDuration: 0 } })} className="text-xs px-2.5 py-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-300 rounded-full transition-colors">졸음 OFF</button>
+          <div className="w-px h-4 bg-zinc-700" />
+          <button onClick={() => setFocusSessionRunning(!focusSessionRunning)} className={`text-xs px-2.5 py-1 rounded-full transition-colors ${focusSessionRunning ? 'bg-emerald-700 hover:bg-emerald-600 text-white' : 'bg-zinc-700 hover:bg-zinc-600 text-zinc-300'}`}>
+            {focusSessionRunning ? '세션 ⏸' : '세션 ▶'}
+          </button>
+          <div className="w-px h-4 bg-zinc-700" />
+          {(['idle', 'focus', 'movie', 'game', 'outing'] as const).map((m) => (
+            <button key={m} onClick={() => useRobotStore.setState({ mode: m })} className={`text-xs px-2.5 py-1 rounded-full transition-colors ${mode === m ? 'bg-zinc-500 text-white' : 'bg-zinc-700 hover:bg-zinc-600 text-zinc-300'}`}>{m}</button>
+          ))}
+        </div>
       )}
 
       {/* ── Right: 모드별 패널 ── */}
@@ -252,7 +254,7 @@ export default function DashboardPage() {
               </div>
             </div>
             <div className="sc-panel flex-[7] min-h-0 grid grid-cols-2 grid-rows-2 gap-3" style={{ animationDelay: '65ms' }}>
-              <CameraStream src="/api/vision/stream/top" label="Top View (D456)" />
+              <CameraStreamBbox src="/api/vision/stream/top" label="Top View (D456)" />
               <CameraStream src="/api/vision/stream/front" label="Front (D405)" />
               <CameraStream src="/api/vision/stream/arm-left" label="Left Wrist" />
               <CameraStream src="/api/vision/stream/arm-right" label="Right Wrist" />
@@ -265,7 +267,7 @@ export default function DashboardPage() {
           /* ── 기본모드(idle): 카메라 + 텔레메트리 ── */
           <>
             <div className="sc-panel flex-[3] min-h-0 grid grid-cols-2 gap-3" style={{ animationDelay: '0ms' }}>
-              <CameraStream src="/api/vision/stream/top" label="Top View" />
+              <CameraStreamBbox src="/api/vision/stream/top" label="Top View" />
               <CameraStream src="/api/vision/stream/front" label="Front (D456)" />
             </div>
             <div className="sc-panel flex-[2] min-h-0 grid grid-cols-2 gap-3" style={{ animationDelay: '65ms' }}>

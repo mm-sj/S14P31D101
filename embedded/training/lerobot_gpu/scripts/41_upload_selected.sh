@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Upload selected-epoch checkpoints to HF (one repo per epoch) and generate
-# matching eval_*.env files. Strict epoch matching — aborts if any requested
-# epoch has no saved checkpoint.
+# a single eval_*.env (for the MAX of the requested epochs only). Strict epoch
+# matching — aborts if any requested epoch has no saved checkpoint.
+#
+# eval.env 정책: 한 호출당 1개만 생성 (요청한 epoch 중 최대값 기준).
+# 다른 epoch을 평가하려면 그 eval.env 안의 POLICY_REPO_ID만 손으로 바꿔서 재사용하세요.
+# 자동 생성을 끄려면 SKIP_EVAL_ENV=true 로 호출.
 #
 # Usage:
 #   41_upload_selected.sh <env-file> <ep1> [<ep2> ...]
@@ -146,7 +150,6 @@ for ep in "${EPOCHS[@]}"; do
   [[ -d "$src" ]] || die "pretrained_model dir 없음: $src" 1
 
   REPO=$(echo "$POLICY_REPO_ID" | sed -E "s/_ep[0-9]+_/_ep${ep}_/")
-  REPO_LOCAL=$(echo "$REPO" | sed 's|.*/||')
 
   echo
   echo "=== [ep $ep / step $step] → $REPO ==="
@@ -154,21 +157,26 @@ for ep in "${EPOCHS[@]}"; do
     --repo-type=model "${PRIVATE_FLAG[@]}" \
     --commit-message "$TRAIN_JOB_NAME ${ep}ep (step $step)"
   UPLOADED+=("$REPO")
-
-  # eval.env 생성 — 메모리에 담긴 TEMPLATE_CONTENT를 awk에 stdin으로 흘려보내야
-  # ep20 같은 같은-경로 덮어쓰기에 안전함.
-  if [[ -n "$TEMPLATE_CONTENT" ]]; then
-    EVAL_FILE="$CONFIG_DIR/eval_${REPO_LOCAL}.env"
-    awk -v repo="$REPO" -v eval_prefix="ssafy-d101/eval_${REPO_LOCAL}" -v ep="$ep" -v step="$step" '
-      /^POLICY_REPO_ID=/ { print "POLICY_REPO_ID=" repo; next }
-      /^EVAL_DATASET_PREFIX=/ { print "EVAL_DATASET_PREFIX=" eval_prefix; next }
-      !header_done && /^# .*policy inference 설정\./ { print "# " repo " (ep" ep "/step" step ") policy inference 설정."; header_done=1; next }
-      { print }
-    ' <<< "$TEMPLATE_CONTENT" > "$EVAL_FILE"
-    echo "  ✅ eval env: $EVAL_FILE"
-    EVAL_CREATED+=("$EVAL_FILE")
-  fi
 done
+
+# === eval.env 생성: 요청 epoch 중 max 1개만 (관리 단순화) ===
+# SKIP_EVAL_ENV=true 로 호출하면 끔.
+if [[ -n "$TEMPLATE_CONTENT" && "${SKIP_EVAL_ENV:-}" != "true" ]]; then
+  MAX_EP=$(printf '%s\n' "${EPOCHS[@]}" | sort -n | tail -1)
+  MAX_STEP="${EP_TO_STEP[$MAX_EP]}"
+  MAX_REPO=$(echo "$POLICY_REPO_ID" | sed -E "s/_ep[0-9]+_/_ep${MAX_EP}_/")
+  MAX_REPO_LOCAL=$(echo "$MAX_REPO" | sed 's|.*/||')
+  EVAL_FILE="$CONFIG_DIR/eval_${MAX_REPO_LOCAL}.env"
+  awk -v repo="$MAX_REPO" -v eval_prefix="ssafy-d101/eval_${MAX_REPO_LOCAL}" -v ep="$MAX_EP" -v step="$MAX_STEP" '
+    /^POLICY_REPO_ID=/ { print "POLICY_REPO_ID=" repo; next }
+    /^EVAL_DATASET_PREFIX=/ { print "EVAL_DATASET_PREFIX=" eval_prefix; next }
+    !header_done && /^# .*policy inference 설정\./ { print "# " repo " (ep" ep "/step" step ") policy inference 설정."; header_done=1; next }
+    { print }
+  ' <<< "$TEMPLATE_CONTENT" > "$EVAL_FILE"
+  echo
+  echo "  ✅ eval env (max ep $MAX_EP only): $EVAL_FILE"
+  EVAL_CREATED+=("$EVAL_FILE")
+fi
 
 # === 결과 요약 ===
 cat <<DONE

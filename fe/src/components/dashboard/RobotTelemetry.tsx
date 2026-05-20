@@ -81,7 +81,6 @@ export function RobotTelemetry() {
   const eStopped = useRobotStore((s) => s.eStopped);
   const wsConnected = useSystemStore((s) => s.websocketConnected);
 
-
   const modeConf = MODE_CONFIG[mode];
 
   // 운영 상태 결정
