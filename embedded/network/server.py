@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from gpu.arbiter import GpuArbiter
 from gpu.monitor import GpuMonitor
-from gpu.policy_runner import policy_preload_status, run_policy
+from gpu.policy_runner import policy_preload_status, resolve_policy, run_policy
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -261,17 +261,34 @@ app = FastAPI(title="Jabis Jetson 2 API", version="1.0.0", lifespan=lifespan)
 
 
 async def _execute_policy(task_id: str, action: str, target: str, arm: Optional[str]) -> None:
-    """command 수신 후 LeRobot policy를 백그라운드 실행하고 결과를 broadcast."""
-    # 실행 시작 알림
+    """command 수신 후 policy_daemon socket 으로 라우팅 (legacy bash flow 우회).
+
+    2026-05-21 D-Day: drowsy tap → action=tap 흐름이 32_run_policy.sh subprocess 로
+    빠지면 ROBOT_PORT/TELEOP_PORT 가 없어 rc=2 fail. mode 시퀀스와 동일하게 daemon
+    socket 으로 swap_policy(miss=cold load) 시키면 production 흐름 재사용 가능.
+    """
+    mapping = resolve_policy(action, target)
+    if mapping is None:
+        msg = f"No policy mapping for action={action}, target={target}"
+        logger.warning(msg)
+        await manager.broadcast(json.dumps({
+            "type": "task_status",
+            "data": {"task_id": task_id, "status": "failed", "action": action,
+                     "target": target, "message": msg},
+        }, ensure_ascii=False))
+        return
+
+    policy_name, _default_arm = mapping
+
     await manager.broadcast(json.dumps({
         "type": "task_status",
-        "data": {"task_id": task_id, "status": "executing", "action": action},
+        "data": {"task_id": task_id, "status": "executing", "action": action,
+                 "target": target, "policy_name": policy_name},
     }, ensure_ascii=False))
 
-    result = await run_policy(action=action, target=target, arm=arm, task_id=task_id)
+    success, reason = await _run_policy_step(policy_name, action, task_id)
+    status = "complete" if success else "failed"
 
-    # 완료/실패 알림
-    status = "complete" if result["success"] else "failed"
     await manager.broadcast(json.dumps({
         "type": "task_status",
         "data": {
@@ -279,8 +296,8 @@ async def _execute_policy(task_id: str, action: str, target: str, arm: Optional[
             "status": status,
             "action": action,
             "target": target,
-            "policy_name": result["policy_name"],
-            "message": result["message"],
+            "policy_name": policy_name,
+            "message": reason,
         },
     }, ensure_ascii=False))
 
