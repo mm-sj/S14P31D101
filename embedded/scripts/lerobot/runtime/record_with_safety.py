@@ -952,6 +952,56 @@ def apply_pil_load_truncated_images_patch() -> None:
     print("[pil_truncated] PIL.ImageFile.LOAD_TRUNCATED_IMAGES = True", flush=True)
 
 
+def apply_realsense_max_age_patch() -> None:
+    """RealSenseCamera.read_latest 의 stale-frame 임계를 늘려 timeout 회피.
+
+    LeRobot 의 RealSenseCamera.read_latest(max_age_ms: int = 500) 는 latest
+    frame 이 500ms 이상 묵으면 TimeoutError. bimanual (28_record_bimanual)
+    처럼 BiSOFollower.get_observation 이 left/right 직렬 처리해 main loop
+    step 시간이 길어지거나, CPU/USB 부하로 RealSense producer thread 의
+    frame 갱신이 일시 stall 하면 이 임계를 빠듯하게 초과해 record 가 죽는다.
+
+    LeRobot 호출자 (so_follower.get_observation 의 `cam.read_latest()`) 가
+    인자를 명시 안 하므로 default 만 늘리면 충분. monkey-patch 로 default 만
+    교체 — 저장되는 frame 자체는 동일, dataset 형식 무관, 학습/추론 호환성
+    영향 없음.
+
+    Controlled by REALSENSE_MAX_AGE_MS (default 2000). 0 또는 음수면 패치 안 함
+    (원본 500ms 유지).
+    """
+    raw = os.environ.get("REALSENSE_MAX_AGE_MS", "2000").strip()
+    try:
+        max_age_ms = int(raw)
+    except ValueError:
+        print(
+            f"[realsense_max_age][warn] 잘못된 REALSENSE_MAX_AGE_MS={raw!r}, 패치 안 함",
+            flush=True,
+        )
+        return
+    if max_age_ms <= 0:
+        return
+
+    try:
+        from lerobot.cameras.realsense.camera_realsense import RealSenseCamera
+    except Exception as exc:
+        print(
+            f"[realsense_max_age][warn] RealSenseCamera import 실패: {exc!r}",
+            flush=True,
+        )
+        return
+
+    original = RealSenseCamera.read_latest
+
+    def patched_read_latest(self, max_age_ms=max_age_ms):
+        return original(self, max_age_ms=max_age_ms)
+
+    RealSenseCamera.read_latest = patched_read_latest
+    print(
+        f"[realsense_max_age] RealSenseCamera.read_latest default → {max_age_ms}ms",
+        flush=True,
+    )
+
+
 if __name__ == "__main__":
     apply_calibration_auto_accept_patch()
     apply_keep_torque_on_disconnect_patch()
@@ -971,4 +1021,5 @@ if __name__ == "__main__":
         apply_roi_patch()
     except ImportError:
         pass
+    apply_realsense_max_age_patch()
     lerobot_record.main()
