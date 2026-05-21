@@ -43,6 +43,12 @@ set +a
 # shellcheck disable=SC1091
 source "$ROOT_DIR/scripts/lerobot/lib/common_env.sh"
 
+# prompt_history.sh: ask_text / ask_choice + validator + user-home 캐시 영속화
+export PROMPT_HISTORY_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/lerobot_prompt_history_23.env"
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/lib/prompt_history.sh"
+prompt_history_init
+
 [[ -n "$DATASET_REPO_ID_OVERRIDE" ]] && DATASET_REPO_ID="$DATASET_REPO_ID_OVERRIDE"
 [[ -n "$SINGLE_TASK_OVERRIDE" ]] && SINGLE_TASK="$SINGLE_TASK_OVERRIDE"
 [[ -n "$ARM_SIDE_OVERRIDE" ]] && ARM_SIDE="$ARM_SIDE_OVERRIDE"
@@ -243,14 +249,7 @@ DEFAULT_DATASET_REPO_ID="${SESSION_DATASET_REPO_ID:-${DATASET_REPO_ID:-}}"
 if [[ -z "$DEFAULT_DATASET_REPO_ID" ]]; then
   DEFAULT_DATASET_REPO_ID="${DATASET_PREFIX:-ssafy-d101/desk_clear_buds_keys_left_direct}_$(date +%Y%m%d_%H%M%S)"
 fi
-DATASET_REPO_ID="$(prompt_default "dataset repo id" "$DEFAULT_DATASET_REPO_ID")"
-require_value "dataset repo id" "$DATASET_REPO_ID"
-if [[ "$DATASET_REPO_ID" != */* ]]; then
-  echo "[error] dataset repo id 는 <author>/<name> 형식이어야 합니다 (HF Hub 호환)." >&2
-  echo "        입력값: $DATASET_REPO_ID" >&2
-  echo "        예: ssafy-d101/${DATASET_REPO_ID}" >&2
-  exit 2
-fi
+DATASET_REPO_ID="$(ask_text DATASET_REPO_ID "dataset repo id" "$DEFAULT_DATASET_REPO_ID" validate_repo_id)"
 
 # TODO: remove this pen->buds fallback after desk_clear_buds_left_v1 pilot/bulk
 # collection has moved out of the old pen record.env default.
@@ -258,18 +257,9 @@ DEFAULT_TASK="${SESSION_TASK:-${SINGLE_TASK:-desk_clear_buds_left_pick_place}}"
 if [[ "$DATASET_REPO_ID" == *"desk_clear_buds_left"* && "$DEFAULT_TASK" == "pick_and_place_pen" ]]; then
   DEFAULT_TASK="desk_clear_buds_left_pick_place"
 fi
-SINGLE_TASK="$(prompt_default "task label" "$DEFAULT_TASK")"
-require_value "task label" "$SINGLE_TASK"
+SINGLE_TASK="$(ask_text SINGLE_TASK "task label" "$DEFAULT_TASK")"
 
-ARM_SIDE="$(prompt_choice "arm side" "${SESSION_ARM_SIDE:-${ARM_SIDE:-left}}" left right)"
-case "$ARM_SIDE" in
-  left|right) ;;
-  *)
-    echo "[error] record session은 한 번에 한 팔만 지원합니다: $ARM_SIDE"
-    echo "        both는 state/action dim과 task 의미가 달라지는 별도 dataset으로 다뤄야 합니다."
-    exit 2
-    ;;
-esac
+ARM_SIDE="$(ask_choice ARM_SIDE "arm side" "${SESSION_ARM_SIDE:-${ARM_SIDE:-left}}" left right)"
 
 # CAMERA_MODE 자동 파생: ARM_SIDE=right → front_wrist_right (dataset 키도 wrist_right)
 # 사용자 record.env override 있으면 그 값을 존중 (auto 가 아닌 경우).
@@ -279,46 +269,30 @@ if [[ -z "${CAMERA_MODE:-}" || "${CAMERA_MODE,,}" == "auto" ]]; then
 fi
 
 if [[ "$ARM_SIDE" == "left" ]]; then
-  SESSION_ZONE="$(prompt_choice "zone" "${SESSION_ZONE:-left_safe_zone}" left_safe_zone left_extended_zone left_box_zone custom)"
+  SESSION_ZONE="$(ask_choice SESSION_ZONE "zone" "${SESSION_ZONE:-left_safe_zone}" left_safe_zone left_extended_zone left_box_zone custom)"
 else
-  SESSION_ZONE="$(prompt_choice "zone" "${SESSION_ZONE:-right_safe_zone}" right_safe_zone right_extended_zone right_box_zone custom)"
+  SESSION_ZONE="$(ask_choice SESSION_ZONE "zone" "${SESSION_ZONE:-right_safe_zone}" right_safe_zone right_extended_zone right_box_zone custom)"
 fi
 if [[ "$SESSION_ZONE" == "custom" ]]; then
-  SESSION_ZONE="$(prompt_default "custom zone name" "$(default_zone_for_side "$ARM_SIDE")")"
+  SESSION_ZONE="$(ask_text SESSION_ZONE_CUSTOM "custom zone name" "$(default_zone_for_side "$ARM_SIDE")")"
 fi
-require_value "zone" "$SESSION_ZONE"
 
-NUM_EPISODES="$(prompt_choice "episode 수" "${SESSION_NUM_EPISODES:-5}" 5 10 15 20 50 custom)"
+NUM_EPISODES="$(ask_choice NUM_EPISODES_CHOICE "episode 수" "${SESSION_NUM_EPISODES:-5}" 5 10 15 20 50 custom)"
 if [[ "$NUM_EPISODES" == "custom" ]]; then
-  NUM_EPISODES="$(prompt_default "custom episode 수" "5")"
-fi
-if ! [[ "$NUM_EPISODES" =~ ^[0-9]+$ ]] || (( NUM_EPISODES < 1 )); then
-  echo "[error] episode 수는 1 이상의 정수여야 합니다: $NUM_EPISODES"
-  exit 2
+  NUM_EPISODES="$(ask_text NUM_EPISODES_CUSTOM "custom episode 수" "5" validate_positive_int)"
 fi
 
-RECORD_SESSION_MODE="$(prompt_choice "record mode" "${RECORD_SESSION_MODE:-batch}" batch loop)"
-case "$RECORD_SESSION_MODE" in
-  loop|batch) ;;
-  *)
-    echo "[error] record mode는 loop 또는 batch여야 합니다: $RECORD_SESSION_MODE"
-    exit 2
-    ;;
-esac
+RECORD_SESSION_MODE="$(ask_choice RECORD_SESSION_MODE "record mode" "${RECORD_SESSION_MODE:-batch}" batch loop)"
 
 if [[ "$RECORD_SESSION_MODE" == "batch" ]]; then
-  RESET_TIME_S="$(prompt_default "episode 사이 정비 시간(기록 안 함, 0~10초 정수, 예: 3/5/8)" "${RESET_TIME_S:-5}")"
+  RESET_TIME_S="$(ask_text RESET_TIME_S "episode 사이 정비 시간(기록 안 함, 0~10초 정수, 예: 3/5/8)" "${RESET_TIME_S:-5}" validate_int_range_0_10)"
 else
-  RESET_TIME_S="$(prompt_default "episode 사이 정비 시간(0~10초 정수, 예: 5/8/10)" "${RESET_TIME_S:-8}")"
-fi
-if ! [[ "$RESET_TIME_S" =~ ^[0-9]+$ ]] || (( RESET_TIME_S < 0 || RESET_TIME_S > 10 )); then
-  echo "[error] RESET_TIME_S는 0~10 정수여야 합니다: $RESET_TIME_S"
-  exit 2
+  RESET_TIME_S="$(ask_text RESET_TIME_S "episode 사이 정비 시간(0~10초 정수, 예: 5/8/10)" "${RESET_TIME_S:-8}" validate_int_range_0_10)"
 fi
 
-OBJECT_START_PATTERN="$(prompt_choice "object start pattern" "${OBJECT_START_PATTERN:-5_grid}" 5_grid safe_random extended_random mixed custom)"
+OBJECT_START_PATTERN="$(ask_choice OBJECT_START_PATTERN "object start pattern" "${OBJECT_START_PATTERN:-5_grid}" 5_grid safe_random extended_random mixed custom)"
 if [[ "$OBJECT_START_PATTERN" == "custom" ]]; then
-  OBJECT_START_PATTERN="$(prompt_default "custom object start pattern" "5_grid")"
+  OBJECT_START_PATTERN="$(ask_text OBJECT_START_PATTERN_CUSTOM "custom object start pattern" "5_grid")"
 fi
 
 DEFAULT_SESSION_NAME="${SESSION_NAME:-}"
@@ -338,18 +312,45 @@ fi
 SESSION_NOTES="$(prompt_default "notes (optional)" "$DEFAULT_NOTES")"
 
 DATASET_DIR="$(resolve_dataset_dir)"
+DATASET_META="$DATASET_DIR/meta/info.json"
+
+# dataset 디렉토리는 있지만 meta/info.json 이 없음 = 이전 record 실패 흔적.
+# RESUME=true 로 가면 lerobot 이 Hub fallback 으로 가 404, RESUME=false 로 가도
+# dataset 생성 단계에서 실패한다. rest 전에 abort.
+if [[ -d "$DATASET_DIR" && ! -f "$DATASET_META" ]]; then
+  echo "[error] dataset 디렉토리는 존재하지만 meta/info.json 이 없습니다: $DATASET_DIR" >&2
+  echo "        이전 record 시도가 setup 단계에서 실패하면서 빈 디렉토리만 남긴 흔적입니다." >&2
+  echo "        아래 중 선택:" >&2
+  echo "        1) 빈 디렉토리 격리 →" >&2
+  echo "             mv \"$DATASET_DIR\" \"${DATASET_DIR}.empty-\$(date +%Y%m%d-%H%M%S)\"" >&2
+  echo "        2) 빈 디렉토리 제거 →" >&2
+  echo "             rmdir \"$DATASET_DIR\"" >&2
+  echo "        3) 새 dataset 으로 시작 → 다시 실행 후 DATASET_REPO_ID 에 새 이름 입력" >&2
+  exit 3
+fi
+
 DEFAULT_RESUME="false"
-if [[ -d "$DATASET_DIR" ]]; then
+if [[ -f "$DATASET_META" ]]; then
   DEFAULT_RESUME="true"
 fi
-RESUME="$(prompt_choice "기존 dataset에 이어붙일까요?" "${RESUME:-$DEFAULT_RESUME}" false true)"
-case "$RESUME" in
-  true|false) ;;
-  *)
-    echo "[error] RESUME은 true 또는 false여야 합니다: $RESUME"
-    exit 2
-    ;;
-esac
+RESUME="$(ask_choice RESUME "기존 dataset에 이어붙일까요?" "${RESUME:-$DEFAULT_RESUME}" false true)"
+
+# 가드: RESUME=true 인데 로컬 dataset 이 없음.
+# prompt_history.sh 가 이전 세션의 HIST_RESUME=true 를 default 로 살려두기 때문에
+# 새 DATASET_REPO_ID 로 시작하면서 RESUME 만 그대로 Enter 치면 이 분기로 빠진다.
+# lerobot-record 의 resume 분기는 LeRobotDataset(...) 을 호출하고, __init__ 이
+# self.root.mkdir(...) 으로 폴더부터 만든 뒤 Hub 로 가서 404 로 죽는다. 그 결과
+# 빈 폴더만 남아 다음 실행에서 가드 1 에 걸린다. rest 전에 abort.
+if [[ "$RESUME" == "true" && ! -f "$DATASET_META" ]]; then
+  echo "[error] RESUME=true 인데 dataset 이 로컬에 없습니다: $DATASET_DIR" >&2
+  echo "        이어붙일 대상이 없으므로 lerobot-record 가 Hub 로 가서 404 로 죽고," >&2
+  echo "        그 과정에서 빈 dataset 폴더만 남깁니다." >&2
+  echo "        prompt history(${PROMPT_HISTORY_FILE})에 저장된 이전 RESUME=true 가" >&2
+  echo "        default 로 살아남았을 가능성이 큽니다. 아래 중 선택:" >&2
+  echo "        1) 새 dataset 으로 시작 → 다시 실행 후 RESUME 에 false 선택" >&2
+  echo "        2) 기존 dataset 에 이어붙이고 싶다면 → DATASET_REPO_ID 를 정확한 이름으로 입력" >&2
+  exit 3
+fi
 
 export DATASET_REPO_ID
 export SINGLE_TASK

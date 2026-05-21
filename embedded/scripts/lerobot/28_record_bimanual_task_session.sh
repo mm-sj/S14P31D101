@@ -79,6 +79,13 @@ BIMANUAL_FOLLOWER_ID="${BIMANUAL_FOLLOWER_ID:-bimanual_follower}"
 BIMANUAL_LEADER_ID="${BIMANUAL_LEADER_ID:-bimanual_leader}"
 CALIBRATION_DIR="${HF_LEROBOT_CALIBRATION:-$ROOT_DIR/calibration/lerobot/shared}"
 
+# prompt_history.sh: ask_text / ask_choice + validator + user-home 캐시 영속화
+# 23 단일팔 history 와 분리 (single/bimanual dataset 형식이 달라 섞이면 안 됨).
+export PROMPT_HISTORY_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/lerobot_prompt_history_28.env"
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lerobot/lib/prompt_history.sh"
+prompt_history_init
+
 # trap: SIGINT/비정상 종료 시 사용자에게 양팔 안전 명령 안내.
 # BiSO disconnect 가 left/right sequential 이라 중간 실패 시 한쪽 motor 만 torque off 가능.
 # 자동 cleanup 은 위험 → 안내만 출력. 자동 안전 처리는 별도 (record_with_safety wrap 단계).
@@ -92,7 +99,36 @@ cleanup_on_exit() {
     echo "       ./scripts/lerobot/00_check_hw.sh              # 포트/카메라 enumeration 재검증" >&2
   fi
 }
+
+# Ctrl+C 핸들러: 자식 lerobot-record (+ rerun viewer) 까지 죽이고 종료.
+# 20_record_pen.sh 의 abort_now 패턴 차용. run_bimanual_record 가 자식을 백그라운드로
+# 띄우고 RUN_CMD_PID 에 저장하므로, INT/TERM 수신 시 그 PID 트리를 강제 종료한다.
+RUN_CMD_PID=""
+RUN_LOG_DIR=""
+
+abort_now() {
+  echo
+  echo "[abort] Ctrl+C 감지. lerobot-record 자식 프로세스를 종료합니다." >&2
+  if [[ -n "$RUN_CMD_PID" ]] && kill -0 "$RUN_CMD_PID" 2>/dev/null; then
+    # 자식 + 손자 (rerun viewer 등) 까지 잡기 위해 process group 으로 SIGTERM.
+    kill -TERM -"$RUN_CMD_PID" 2>/dev/null || kill -TERM "$RUN_CMD_PID" 2>/dev/null || true
+    # 짧게 정리 시간 주고, 그래도 살아있으면 SIGKILL.
+    sleep 1
+    if kill -0 "$RUN_CMD_PID" 2>/dev/null; then
+      kill -KILL -"$RUN_CMD_PID" 2>/dev/null || kill -KILL "$RUN_CMD_PID" 2>/dev/null || true
+    fi
+    wait "$RUN_CMD_PID" 2>/dev/null || true
+  fi
+  RUN_CMD_PID=""
+  if [[ -n "$RUN_LOG_DIR" && -d "$RUN_LOG_DIR" ]]; then
+    rm -rf "$RUN_LOG_DIR"
+  fi
+  RUN_LOG_DIR=""
+  exit 130
+}
+
 trap cleanup_on_exit EXIT
+trap abort_now INT TERM
 
 # ----------------------------------------------------------------------------
 # Helpers (23 카피 — 최소 셋)
@@ -263,6 +299,11 @@ goto_rest_one_side() {
   esac
 
   echo "[rest] $side mode=$mode (robot=$robot_id, teleop=$teleop_id)"
+  # HF_LEROBOT_CALIBRATION 은 lerobot constants 가 import 시점에 한 번 평가하므로
+  # shell 단에서 미리 export 해야 한다. goto_rest.py 의 os.environ.setdefault 는
+  # 이미 lerobot import 후라 무용. run_bimanual_record 의 export 는 prep 이후라
+  # 여기서 inline 으로 한 번 더 주입.
+  HF_LEROBOT_CALIBRATION="$CALIBRATION_DIR" \
   ROBOT_PORT="$robot_port" ROBOT_ID="$robot_id" \
   TELEOP_PORT="$teleop_port" TELEOP_ID="$teleop_id" \
     uv run python scripts/lerobot/calibration/internal/goto_rest.py \
@@ -330,10 +371,23 @@ run_bimanual_record() {
 
   echo "[record] lerobot-record 호출 (bimanual)"
   export HF_LEROBOT_CALIBRATION="$CALIBRATION_DIR"
+  # RealSense read_latest stale-frame 임계 (record_with_safety.apply_realsense_max_age_patch).
+  # bimanual get_observation 직렬 처리로 default 500ms 빠듯하게 초과하는 증상 회피.
+  export REALSENSE_MAX_AGE_MS="${REALSENSE_MAX_AGE_MS:-2000}"
+
+  # 누적 episode 표시 — RESUME 시 기존 dataset 의 total_episodes 를 시작 지점으로.
+  local existing_episodes=0
+  local meta_file="$DATASET_DIR/meta/info.json"
+  if [[ "$RESUME" == "true" && -f "$meta_file" ]]; then
+    existing_episodes="$(python3 -c "import json; print(json.load(open('$meta_file')).get('total_episodes', 0))" 2>/dev/null || echo 0)"
+  fi
+  echo "[record] 누적 시작점: ${existing_episodes} episode 저장됨 (이번 세션에서 ${NUM_EPISODES}개 추가 예정)"
 
   # MAX_RELATIVE_TARGET nested — record 중 target jump 가드 (단일팔 robot.env.example 와 동일 10 도).
+  # wrapper(lerobot_record_bimanual.py)가 apply_realsense_max_age_patch 만 박고 lerobot_record.main() 호출.
+  # CLI 인자는 lerobot-record 와 동일 — main 이 sys.argv 파싱.
   local cli=(
-    uv run lerobot-record
+    uv run python "$ROOT_DIR/scripts/lerobot/runtime/lerobot_record_bimanual.py"
     --robot.type=bi_so_follower
     --robot.id="$BIMANUAL_FOLLOWER_ID"
     --robot.left_arm_config.port="$ARM_LEFT_ROBOT_PORT"
@@ -364,7 +418,48 @@ run_bimanual_record() {
     cli+=(--dataset.root="$DATASET_ROOT")
   fi
 
-  "${cli[@]}"
+  # Episode 카운터 wrap (20번 패턴 차용) — "Recording episode N" 라인 가로채서
+  # session=k/NUM_EPISODES + total=existing+k 표시.
+  # RUN_LOG_DIR / RUN_CMD_PID 는 abort_now trap 이 접근하도록 전역 사용.
+  # setsid 로 자식을 새 process group 에 띄워 Ctrl+C 시 손자(rerun viewer 등) 까지 일괄 종료.
+  RUN_LOG_DIR="$(mktemp -d)"
+  local LOG_PIPE="$RUN_LOG_DIR/record.pipe"
+  mkfifo "$LOG_PIPE"
+  setsid "${cli[@]}" >"$LOG_PIPE" 2>&1 &
+  RUN_CMD_PID=$!
+
+  # 카운터는 lerobot 의 `Recording episode N` 라인에서 N 을 직접 파싱해 표시.
+  # ← 폐기 시 lerobot 은 dataset.num_episodes 변동 없이 같은 N 으로 재진입하므로
+  # 단순 +1 카운트(20번 패턴)는 ← 마다 부풀어 오른다. last_idx 비교로 idempotent.
+  local session_n=0 total_n last_idx=-1 idx
+  while IFS= read -r line; do
+    printf '%s\n' "$line"
+    if [[ "$line" =~ Recording\ episode\ ([0-9]+) ]]; then
+      idx="${BASH_REMATCH[1]}"
+      if [[ "$idx" != "$last_idx" ]]; then
+        # idx 는 0-based, lerobot 첫 진입 시 idx == existing_episodes.
+        session_n=$((idx - existing_episodes + 1))
+        total_n=$((idx + 1))
+        last_idx="$idx"
+        echo
+        echo "==================================="
+        echo "=== [session ${session_n}/${NUM_EPISODES}] 저장 시 dataset 누적: ${total_n} ==="
+        echo "==================================="
+      fi
+    elif [[ "$line" == *"Re-record episode"* ]]; then
+      echo
+      echo "==================================="
+      echo "=== ← 폐기 감지 — 같은 episode 다시 시도 (idx=${last_idx}) ==="
+      echo "==================================="
+    fi
+  done <"$LOG_PIPE"
+
+  wait "$RUN_CMD_PID"
+  local rc=$?
+  RUN_CMD_PID=""
+  rm -rf "$RUN_LOG_DIR"
+  RUN_LOG_DIR=""
+  return $rc
 }
 
 # ----------------------------------------------------------------------------
@@ -426,48 +521,69 @@ DEFAULT_DATASET_REPO_ID="${SESSION_DATASET_REPO_ID:-${DATASET_REPO_ID:-}}"
 if [[ -z "$DEFAULT_DATASET_REPO_ID" || "$DEFAULT_DATASET_REPO_ID" != *"_bimanual_"* ]]; then
   DEFAULT_DATASET_REPO_ID="ssafy-d101/phone_handoff_bimanual_o1_$(date +%Y%m%d_%H%M%S)"
 fi
-DATASET_REPO_ID="$(prompt_default "dataset repo id" "$DEFAULT_DATASET_REPO_ID")"
-require_value "dataset repo id" "$DATASET_REPO_ID"
-if [[ "$DATASET_REPO_ID" != */* ]]; then
-  echo "[error] dataset repo id 는 <author>/<name> 형식이어야 합니다 (HF Hub 호환)." >&2
-  exit 2
-fi
+DATASET_REPO_ID="$(ask_text DATASET_REPO_ID "dataset repo id" "$DEFAULT_DATASET_REPO_ID" validate_repo_id)"
 if [[ "$DATASET_REPO_ID" != *"_bimanual_"* && "$DATASET_REPO_ID" != *"_bimanual"* ]]; then
   echo "[warn] DATASET_REPO_ID 가 '*_bimanual_*' 패턴이 아닙니다 — 단일팔 dataset 과 혼동 위험." >&2
-  CONFIRM_NAME="$(prompt_choice "이대로 진행할까요?" "no" no yes)"
+  CONFIRM_NAME="$(ask_choice DATASET_REPO_ID_CONFIRM "이대로 진행할까요?" "no" no yes)"
   [[ "$CONFIRM_NAME" == "yes" ]] || exit 2
 fi
 
 DEFAULT_TASK="${SESSION_TASK:-${SINGLE_TASK:-phone_handoff_bimanual}}"
-SINGLE_TASK="$(prompt_default "task label" "$DEFAULT_TASK")"
-require_value "task label" "$SINGLE_TASK"
+SINGLE_TASK="$(ask_text SINGLE_TASK "task label" "$DEFAULT_TASK")"
 
-NUM_EPISODES="$(prompt_choice "episode 수" "${SESSION_NUM_EPISODES:-1}" 1 5 10 15 20 custom)"
+NUM_EPISODES="$(ask_choice NUM_EPISODES_CHOICE "episode 수" "${SESSION_NUM_EPISODES:-1}" 1 5 10 15 20 custom)"
 if [[ "$NUM_EPISODES" == "custom" ]]; then
-  NUM_EPISODES="$(prompt_default "custom episodes" "1")"
-fi
-if ! [[ "$NUM_EPISODES" =~ ^[0-9]+$ ]] || (( NUM_EPISODES < 1 )); then
-  echo "[error] NUM_EPISODES 는 양수여야 합니다: $NUM_EPISODES" >&2
-  exit 2
+  NUM_EPISODES="$(ask_text NUM_EPISODES_CUSTOM "custom episodes" "1" validate_positive_int)"
 fi
 
-RECORD_SESSION_MODE="$(prompt_choice "record mode" "${RECORD_SESSION_MODE:-batch}" batch loop)"
+RECORD_SESSION_MODE="$(ask_choice RECORD_SESSION_MODE "record mode" "${RECORD_SESSION_MODE:-batch}" batch loop)"
 
 DEFAULT_RESET="${RESET_TIME_S:-0}"
-RESET_TIME_S="$(prompt_default "episode 사이 정비 시간(s, 정수 0~10)" "$DEFAULT_RESET")"
-if ! [[ "$RESET_TIME_S" =~ ^[0-9]+$ ]] || (( RESET_TIME_S < 0 || RESET_TIME_S > 10 )); then
-  echo "[error] RESET_TIME_S 는 0~10 정수여야 합니다: $RESET_TIME_S" >&2
-  exit 2
-fi
+RESET_TIME_S="$(ask_text RESET_TIME_S "episode 사이 정비 시간(s, 정수 0~10)" "$DEFAULT_RESET" validate_int_range_0_10)"
 
 DATASET_DIR="$(resolve_dataset_dir)"
-DEFAULT_RESUME="false"
-[[ -d "$DATASET_DIR" ]] && DEFAULT_RESUME="true"
-RESUME="$(prompt_choice "기존 dataset 에 이어붙일까요?" "$DEFAULT_RESUME" false true)"
+DATASET_META="$DATASET_DIR/meta/info.json"
 
-# 가드: 기존 dataset 디렉토리 + RESUME=false 면 rest 전 abort (lerobot create 가 실패 → 로봇만 움직이고 깨짐).
-if [[ -d "$DATASET_DIR" && "$RESUME" != "true" ]]; then
-  echo "[error] dataset 디렉토리가 이미 존재합니다: $DATASET_DIR" >&2
+# 가드 1: dataset 디렉토리는 있지만 meta/info.json 이 없음 = 이전 record 실패 흔적.
+# RESUME=true 면 lerobot 이 Hub fallback 으로 가 404, RESUME=false 면 dataset 생성에서 실패.
+# rest 전에 abort 해서 모터를 불필요하게 움직이지 않게 한다.
+if [[ -d "$DATASET_DIR" && ! -f "$DATASET_META" ]]; then
+  echo "[error] dataset 디렉토리는 존재하지만 meta/info.json 이 없습니다: $DATASET_DIR" >&2
+  echo "        이전 record 시도가 setup 단계에서 실패하면서 빈 디렉토리만 남긴 흔적입니다." >&2
+  echo "        RESUME=true 로 가도 lerobot-record 가 Hub 로 가서 404 로 죽고," >&2
+  echo "        RESUME=false 로 가도 dataset 생성 단계에서 실패합니다. 아래 중 선택:" >&2
+  echo "        1) 빈 디렉토리 격리 →" >&2
+  echo "             mv \"$DATASET_DIR\" \"${DATASET_DIR}.empty-\$(date +%Y%m%d-%H%M%S)\"" >&2
+  echo "        2) 빈 디렉토리 제거 →" >&2
+  echo "             rmdir \"$DATASET_DIR\"" >&2
+  echo "        3) 새 dataset 으로 시작 → 다시 실행 후 DATASET_REPO_ID 에 새 이름 입력" >&2
+  exit 3
+fi
+
+DEFAULT_RESUME="false"
+[[ -f "$DATASET_META" ]] && DEFAULT_RESUME="true"
+RESUME="$(ask_choice RESUME "기존 dataset 에 이어붙일까요?" "$DEFAULT_RESUME" false true)"
+
+# 가드 1.5: RESUME=true 인데 로컬 dataset 이 없음.
+# prompt_history.sh 가 이전 세션의 HIST_RESUME=true 를 default 로 살려두기 때문에
+# 새 DATASET_REPO_ID 로 시작하면서 RESUME 만 그대로 Enter 치면 이 분기로 빠진다.
+# lerobot-record 의 resume 분기는 LeRobotDataset(...) 을 호출하고, __init__ 이
+# self.root.mkdir(...) 으로 폴더부터 만든 뒤 Hub 로 가서 404 로 죽는다. 그 결과
+# 빈 폴더만 남아 다음 실행에서 가드 1 에 걸린다. rest 전에 abort.
+if [[ "$RESUME" == "true" && ! -f "$DATASET_META" ]]; then
+  echo "[error] RESUME=true 인데 dataset 이 로컬에 없습니다: $DATASET_DIR" >&2
+  echo "        이어붙일 대상이 없으므로 lerobot-record 가 Hub 로 가서 404 로 죽고," >&2
+  echo "        그 과정에서 빈 dataset 폴더만 남깁니다." >&2
+  echo "        prompt history(${PROMPT_HISTORY_FILE})에 저장된 이전 RESUME=true 가" >&2
+  echo "        default 로 살아남았을 가능성이 큽니다. 아래 중 선택:" >&2
+  echo "        1) 새 dataset 으로 시작 → 다시 실행 후 RESUME 에 false 선택" >&2
+  echo "        2) 기존 dataset 에 이어붙이고 싶다면 → DATASET_REPO_ID 를 정확한 이름으로 입력" >&2
+  exit 3
+fi
+
+# 가드 2: 정상 dataset(meta/info.json 존재) + RESUME=false 면 rest 전 abort.
+if [[ -f "$DATASET_META" && "$RESUME" != "true" ]]; then
+  echo "[error] dataset 이 이미 존재합니다: $DATASET_DIR" >&2
   echo "        RESUME=false 인 채 record 시작하면 lerobot-record 가 dataset 생성 단계에서 실패합니다." >&2
   echo "        rest 동작 후에 깨지므로 모터를 불필요하게 움직이게 됩니다. 아래 중 선택:" >&2
   echo "        1) 같은 dataset 에 이어 붙이려면 → 다시 실행 후 RESUME=true 선택" >&2
