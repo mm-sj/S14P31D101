@@ -32,6 +32,7 @@ from record_with_safety import (
     apply_goal_sync_on_enable_torque_patch,
     apply_keep_torque_on_disconnect_patch,
     apply_pil_load_truncated_images_patch,
+    apply_realsense_max_age_patch,
     apply_record_timing_patch,
     apply_rerecord_video_png_cleanup_patch,
     apply_startup_stale_png_cleanup_patch,
@@ -53,4 +54,5 @@ if __name__ == "__main__":
     # S14P31D101-368: ROI dataset 학습 모델 추론 시 카메라 frame 에 동일 처리 적용.
     # env LEROBOT_ROI_ENABLE 안 켜져 있으면 no-op. 33_run_policy_roi.sh 가 set.
     apply_roi_patch()
+    apply_realsense_max_age_patch()
     lerobot_record.main()
