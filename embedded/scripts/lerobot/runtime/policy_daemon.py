@@ -29,6 +29,9 @@ SOCKET_PATH = Path(os.environ.get("POLICY_DAEMON_SOCKET", "/tmp/policy_daemon.so
 ESTOP_FILE = Path("/tmp/.estop")
 ROOT_DIR = Path(__file__).resolve().parents[3]  # embedded/
 LEGACY_ESTOP_FILE = ROOT_DIR.parent / ".estop"
+# 사용자 트리거(웹 버튼 / LCD 터치) 전용. watchdog 의 swap pressure 오발 차단을 위해
+# server.py 의 e_stop 커맨드 핸들러만 이 파일을 생성/삭제하고 daemon 은 이 파일만 검사.
+USER_ESTOP_FILE = Path("/tmp/.estop_user")
 RUNTIME_DIR = Path(__file__).resolve().parent
 
 # lerobot/utils/constants.py가 HF_LEROBOT_CALIBRATION을 import time에 읽고 frozen.
@@ -91,9 +94,10 @@ def _env_flag(name: str, default: bool) -> bool:
 
 
 def _estop_seen() -> bool:
-    # 시연용 임시 — watchdog 의 .estop 자동 생성을 daemon 이 무시
-    # return ESTOP_FILE.exists() or LEGACY_ESTOP_FILE.exists()
-    return False
+    # 사용자가 명시적으로 누른 e-stop 만 인식 (웹 버튼 / LCD 터치 → server.py 커맨드 핸들러).
+    # watchdog 자동 생성 ESTOP_FILE / LEGACY_ESTOP_FILE 은 swap pressure / 모드 전환 freeze
+    # 등으로 의도치 않게 발동되는 사례가 빈번해 daemon 단에서 무시.
+    return USER_ESTOP_FILE.exists()
 
 
 def _resolve_profile(profile: str) -> Path:

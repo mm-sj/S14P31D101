@@ -216,6 +216,10 @@ class ConnectionManager:
 
 manager = ConnectionManager()
 ESTOP_FILE = Path(__file__).parent.parent.parent / ".estop"
+# 사용자 트리거(웹 버튼 / LCD 터치) 전용 e-stop 플래그.
+# policy_daemon 의 _estop_seen() 은 이 파일만 검사 → watchdog 자동 생성 ESTOP_FILE 의
+# swap pressure / 모드 전환 freeze 오발이 daemon 까지 전파되지 않음.
+USER_ESTOP_FILE = Path("/tmp/.estop_user")
 
 async def watchdog_loop():
     """백그라운드에서 1초마다 실행되는 생명 감시견(Watchdog) 로직"""
@@ -369,21 +373,21 @@ async def websocket_endpoint(websocket: WebSocket):
                 elif msg_type == "e_stop":
                     reason = json_data.get("data", {}).get("reason", "Unknown voice trigger")
                     logger.critical(f"🚨 [E-STOP 수신됨] 이유: {reason} 🚨")
-                    
-                    # 파일 기반 페일세이프 발동
-                    ESTOP_FILE.touch()
-                    logger.warning(f"Failsafe file created by command: {ESTOP_FILE}")
-                    
+
+                    # 사용자 트리거 전용 플래그 생성 (daemon 이 이 파일만 검사)
+                    USER_ESTOP_FILE.touch()
+                    logger.warning(f"User e-stop file created by command: {USER_ESTOP_FILE}")
+
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": "Successfully broadcasted E-STOP"}
                 elif msg_type == "e_stop_resume":
                     logger.info("E-Stop 해제 수신 → 전체 broadcast")
-                    
-                    # 파일 기반 페일세이프 해제
-                    if ESTOP_FILE.exists():
-                        ESTOP_FILE.unlink()
-                        logger.warning(f"Failsafe file removed: {ESTOP_FILE}")
-                        
+
+                    # 사용자 트리거 플래그 해제 → daemon 의 다음 inference cycle 재개
+                    if USER_ESTOP_FILE.exists():
+                        USER_ESTOP_FILE.unlink()
+                        logger.warning(f"User e-stop file removed: {USER_ESTOP_FILE}")
+
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": "Successfully broadcasted e_stop_resume"}
                 elif msg_type == "perception":
