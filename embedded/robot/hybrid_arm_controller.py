@@ -792,11 +792,13 @@ def _scan_pick_pixel_via_click(image_bgr) -> Optional[tuple[int, int]]:
             print("  먼저 그리퍼 위치를 클릭하세요")
 
 
-def _scan_get_robot_pos_from_camera(use_click: bool = True) -> Optional[dict[str, float]]:
+def _scan_get_robot_pos_from_camera(use_click: bool = True,
+                                    side: Optional[str] = None) -> Optional[dict[str, float]]:
     """탑캠 스냅샷 → 사용자가 픽셀 지정 → depth + 캘리브레이션 → robot_pos.
 
     use_click=True: cv2 윈도우에서 클릭 (기본)
     use_click=False: 터미널에 "px py" 키보드 입력 (구식 fallback)
+    side: 'left' or 'right' — side별 캘리브 파일 사용. None이면 옛 공용 파일.
     """
     import json as _json
     try:
@@ -804,7 +806,7 @@ def _scan_get_robot_pos_from_camera(use_click: bool = True) -> Optional[dict[str
         import numpy as np
         import pyrealsense2 as rs
         from vision.network_camera_client import NetworkCameraClient, NetworkDepthClient
-        from robot.calibration import CameraRobotCalibration, DEFAULT_CALIB_PATH
+        from robot.calibration import CameraRobotCalibration
     except ImportError as e:
         print(f"  [스킵] 카메라 모듈 없음: {e}")
         return None
@@ -861,69 +863,101 @@ def _scan_get_robot_pos_from_camera(use_click: bool = True) -> Optional[dict[str
     intr.coeffs = [0] * 5
     cam_xyz = rs.rs2_deproject_pixel_to_point(intr, [float(px), float(py)], z)
 
-    cal = CameraRobotCalibration.load(DEFAULT_CALIB_PATH)
+    cal = CameraRobotCalibration.load(side=side)
     robot_xyz = cal.transform(list(cam_xyz))
     print(f"  cam: ({cam_xyz[0]:.3f}, {cam_xyz[1]:.3f}, {cam_xyz[2]:.3f})")
-    print(f"  robot: x={robot_xyz[0]:.3f}  y={robot_xyz[1]:.3f}  z={robot_xyz[2]:.3f}")
+    print(f"  robot[{side or 'shared'}]: x={robot_xyz[0]:.3f}  y={robot_xyz[1]:.3f}  z={robot_xyz[2]:.3f}")
     return {"x": float(robot_xyz[0]), "y": float(robot_xyz[1]), "z": float(robot_xyz[2])}
 
 
-def _cli_scan(side: str, use_fk: bool = False, click_mode: bool = True) -> None:
+def _cli_scan(side: str, click_mode: bool = True) -> None:
     """대화형 그리드 수집 모드.
 
-    use_fk=True       : FK로 robot_pos 자동 계산 (정확도 낮음, 좌표계 불일치 위험)
-    click_mode=True   : 탑캠 스냅샷 → cv2 윈도우 클릭으로 픽셀 지정 (기본, 정확)
-    click_mode=False  : 키보드로 'px py' 입력 (fallback)
+    click_mode=True   : 탑캠 스냅샷 → cv2 윈도우 클릭으로 픽셀 지정 (X11 GUI 필요)
+    click_mode=False  : 키보드로 'px py' 입력 + 외부 image viewer 자동 띄움 (SSH 친화)
     레이블 빈칸이면 scan_N 자동 부여. q + Enter 로 종료.
+
+    FK 자동 수집 모드는 좌표계 불일치 (캘리브 Kabsch 좌표계 ≠ FK 좌표계) 로
+    런타임 IDW가 어긋나기 때문에 제거됨.
     """
-    from robot.calibration import fk_end_effector
+    import subprocess
+    import os as _os
 
     grid = ApproachPoseGrid.load(side)
-    if use_fk:
-        mode_str = "FK 자동"
-    else:
-        mode_str = "카메라 + 클릭" if click_mode else "카메라 + 키보드"
+    mode_str = "카메라 + 클릭" if click_mode else "카메라 + 키보드"
     print(f"\n[scan] {side} 팔 그리드 수집 모드 ({mode_str}) — 현재 {grid.num_points}개")
     print("  1) 팔을 원하는 위치에 놓기")
-    if use_fk:
-        print("  2) Enter → FK로 robot_pos 자동 계산 후 저장")
-    elif click_mode:
+    if click_mode:
         print("  2) Enter → 탑캠 스냅샷 + cv2 윈도우 뜸 (좌클릭=픽셀, 휠=줌, Enter=확정)")
     else:
         print("  2) Enter → 탑캠 스냅샷 저장됨 (/tmp/scan_preview.png)")
-        print("  3) 이미지 보고 팔끝 픽셀 입력 (px py)")
+        print("  3) 이미지 자동 뷰어에서 그리퍼 위치 마우스 갖다 대고 픽셀 확인")
+        print("  4) 터미널에 'px py' 입력 (예: 480 250)")
     print("  q + Enter → 종료\n")
 
-    n = 1
-    while True:
-        inp = input(f"[{grid.num_points + 1}번째] 레이블 (빈칸=scan_{n}, q=종료): ").strip()
-        if inp.lower() == "q":
-            break
-        label = inp if inp else f"scan_{n}"
+    # 키보드 모드: 자동으로 display 뷰어 백그라운드 띄움 (DISPLAY=:0)
+    viewer_proc = None
+    if not click_mode:
+        # 첫 더미 이미지 생성 (display가 빈 파일 못 열어서)
+        preview = Path("/tmp/scan_preview.png")
+        if not preview.exists():
+            try:
+                import numpy as _np
+                import cv2 as _cv2
+                _cv2.imwrite(str(preview), _np.zeros((480, 640, 3), dtype=_np.uint8))
+            except Exception:
+                pass
 
-        print("  현재 자세 읽는 중...")
+        env = _os.environ.copy()
+        env.setdefault("DISPLAY", ":0")
         try:
-            pose = _capture_current_pose(side)
-        except Exception as e:
-            print(f"  [오류] {e}")
-            continue
+            viewer_proc = subprocess.Popen(
+                ["display", "-update", "1", str(preview)],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            print(f"  [auto] ImageMagick display 뷰어 시작 (PID={viewer_proc.pid}, "
+                  f"DISPLAY={env.get('DISPLAY')}, 1초마다 자동 갱신)")
+        except FileNotFoundError:
+            print("  [warn] 'display' 명령 없음. 설치: sudo apt install imagemagick")
+            print("        수동으로 뷰어 띄우려면: DISPLAY=:0 display -update 1 /tmp/scan_preview.png &")
+            viewer_proc = None
 
-        print(f"  관절: { {k: round(v,1) for k,v in pose.items()} }")
+    n = 1
+    try:
+        while True:
+            inp = input(f"[{grid.num_points + 1}번째] 레이블 (빈칸=scan_{n}, q=종료): ").strip()
+            if inp.lower() == "q":
+                break
+            label = inp if inp else f"scan_{n}"
 
-        if use_fk:
-            fk = fk_end_effector(pose)
-            rpos = {"x": round(fk[0], 4), "y": round(fk[1], 4), "z": round(fk[2], 4)}
-            print(f"  FK robot_pos: x={rpos['x']:+.4f}  y={rpos['y']:+.4f}  z={rpos['z']:+.4f}")
-        else:
-            rpos = _scan_get_robot_pos_from_camera(use_click=click_mode)
+            print("  현재 자세 읽는 중...")
+            try:
+                pose = _capture_current_pose(side)
+            except Exception as e:
+                print(f"  [오류] {e}")
+                continue
+
+            print(f"  관절: { {k: round(v,1) for k,v in pose.items()} }")
+
+            rpos = _scan_get_robot_pos_from_camera(use_click=click_mode, side=side)
             if rpos is None:
                 print("  robot_pos 취득 실패 — 이 포인트 스킵")
                 continue
 
-        grid.add_point(robot_pos=rpos, pose=pose, label=label)
-        grid.save()
-        print(f"  → '{label}' 저장 ✅  (총 {grid.num_points}개)\n")
-        n += 1
+            grid.add_point(robot_pos=rpos, pose=pose, label=label)
+            grid.save()
+            print(f"  → '{label}' 저장 ✅  (총 {grid.num_points}개)\n")
+            n += 1
+    finally:
+        if viewer_proc is not None:
+            try:
+                viewer_proc.terminate()
+                viewer_proc.wait(timeout=2.0)
+                print(f"  [auto] display 뷰어 종료 (PID={viewer_proc.pid})")
+            except Exception:
+                pass
 
     print(f"\n최종 그리드: {grid.num_points}개")
     grid.print_table()
@@ -954,8 +988,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Phase 1 팔 접근 자세 그리드 관리")
     parser.add_argument("--side", choices=["left", "right"], required=True)
     parser.add_argument("--record",      action="store_true", help="현재 자세를 그리드에 기록")
-    parser.add_argument("--scan",        action="store_true", help="대화형 수집 모드 (팔 이동 후 Enter)")
-    parser.add_argument("--fk",          action="store_true", help="--scan 시 카메라 대신 FK로 robot_pos 자동 계산")
+    parser.add_argument("--scan",        action="store_true", help="대화형 수집 모드 (팔 이동 후 Enter, cv2 클릭으로 픽셀 지정)")
     parser.add_argument("--type-pixel",  action="store_true", help="--scan 클릭 모드 끄고 키보드로 'px py' 입력 (fallback)")
     parser.add_argument("--release",     action="store_true", help="토크 해제 (팔 자유 이동)")
     parser.add_argument("--list",        action="store_true", help="그리드 목록 출력")
@@ -977,7 +1010,7 @@ if __name__ == "__main__":
     if args.release:
         _cli_release_torque(args.side)
     elif args.scan:
-        _cli_scan(args.side, use_fk=args.fk, click_mode=not args.type_pixel)
+        _cli_scan(args.side, click_mode=not args.type_pixel)
     elif args.record:
         _cli_record(args.side, args.label, args.pos)
     elif args.list:

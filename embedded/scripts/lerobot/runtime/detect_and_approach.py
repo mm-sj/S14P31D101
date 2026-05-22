@@ -32,7 +32,7 @@ import cv2
 import numpy as np
 
 from vision.network_camera_client import NetworkCameraClient, NetworkDepthClient
-from robot.calibration import CameraRobotCalibration, DEFAULT_CALIB_PATH
+from robot.calibration import CameraRobotCalibration
 from robot.hybrid_arm_controller import ApproachPoseGrid, _execute_goto
 
 
@@ -251,7 +251,7 @@ def main():
 
     log.info(f"\n=== 캘리브레이션 변환 ===")
     try:
-        cal = CameraRobotCalibration.load(DEFAULT_CALIB_PATH)
+        cal = CameraRobotCalibration.load(side=args.side)
     except Exception as e:
         log.error(f"[오류] 캘리브레이션 로드 실패: {e}")
         sys.exit(1)

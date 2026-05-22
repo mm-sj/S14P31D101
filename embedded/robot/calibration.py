@@ -33,7 +33,22 @@ import numpy as np
 logger = logging.getLogger("robot.calibration")
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
-DEFAULT_CALIB_PATH = ROOT_DIR / "calibration" / "camera_robot.json"
+CALIB_DIR = ROOT_DIR / "calibration"
+
+
+def calib_path(side: str | None = None) -> Path:
+    """side별 캘리브레이션 파일 경로.
+
+    양팔은 각자 다른 베이스 프레임이라 캘리브 파일을 분리해야 한다.
+    side=None 또는 'legacy'는 옛 공용 파일 (camera_robot.json) — backward compat.
+    """
+    if side in ("left", "right"):
+        return CALIB_DIR / f"camera_robot_{side}.json"
+    return CALIB_DIR / "camera_robot.json"
+
+
+# 옛 코드 호환용: side='left' 기본 (현재 운영 표준)
+DEFAULT_CALIB_PATH = calib_path("left")
 
 MOTOR_NAMES = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
 
@@ -177,13 +192,29 @@ class CameraRobotCalibration:
         logger.info("캘리브레이션 저장: %s", path)
 
     @classmethod
-    def load(cls, path: str | Path = DEFAULT_CALIB_PATH) -> "CameraRobotCalibration":
+    def load(cls, path: str | Path | None = None, side: str | None = None) -> "CameraRobotCalibration":
+        """캘리브레이션 로드.
+
+        path 우선; path=None 이면 side 사용 (side='left'/'right' 별 파일).
+        둘 다 None 이면 옛 공용 파일 (camera_robot.json) — backward compat.
+        """
+        if path is None:
+            path = calib_path(side)
         path = Path(path)
         if not path.exists():
-            raise FileNotFoundError(
-                f"캘리브레이션 파일 없음: {path}\n"
-                "먼저 `python -m robot.calibration --collect` 를 실행하세요."
-            )
+            # side별 파일 없으면 옛 공용 파일 fallback (1회 마이그레이션 안내)
+            legacy = CALIB_DIR / "camera_robot.json"
+            if side and legacy.exists():
+                logger.warning(
+                    "side별 파일 %s 없음 → 공용 파일 fallback: %s "
+                    "(side별로 재캘리브 권고)", path, legacy
+                )
+                path = legacy
+            else:
+                raise FileNotFoundError(
+                    f"캘리브레이션 파일 없음: {path}\n"
+                    "먼저 `python -m robot.calibration --collect` 를 실행하세요."
+                )
         data = json.loads(path.read_text())
         cal = cls()
         cal._cam_pts = data.get("cam_pts", [])
@@ -958,29 +989,34 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=str, default="aruco_markers.png",
                         help="--gen-markers 출력 PNG 경로 (기본 aruco_markers.png)")
     parser.add_argument("--serial", default=None, help="D456 시리얼 (--snapshot 전용, 현재 무시)")
-    parser.add_argument("--path", default=str(DEFAULT_CALIB_PATH),
-                        help=f"캘리브레이션 파일 경로 (기본: {DEFAULT_CALIB_PATH})")
+    parser.add_argument("--path", default=None,
+                        help="캘리브레이션 파일 경로 (미지정 시 --side로 자동: camera_robot_{side}.json)")
     args = parser.parse_args()
 
-    calib_path = Path(args.path)
+    # 캘리브 경로 결정: --path 명시 우선, 아니면 --side 기반
+    if args.path:
+        cli_calib_path = Path(args.path)
+    else:
+        cli_calib_path = calib_path(args.side)
+    print(f"[calib] path={cli_calib_path}  side={args.side or '(공용)'}")
 
     if args.collect and args.from_aruco:
         auto_side = args.side if args.auto_fk else None
         if args.auto_fk and not args.side:
             parser.error("--auto-fk 사용 시 --side left 또는 --side right 필요")
-        _cli_collect_from_aruco(calib_path, auto_fk_side=auto_side)
+        _cli_collect_from_aruco(cli_calib_path, auto_fk_side=auto_side)
     elif args.collect:
-        _cli_collect(calib_path)
+        _cli_collect(cli_calib_path)
     elif args.verify:
-        _cli_verify(calib_path)
+        _cli_verify(cli_calib_path)
     elif args.test:
-        _cli_test(calib_path, args.test)
+        _cli_test(cli_calib_path, args.test)
     elif args.snapshot:
         _cli_snapshot(args.serial)
     elif args.probe:
         _cli_probe(args.probe[0], args.probe[1])
     elif args.probe_roi:
-        _cli_probe_roi(int(args.probe_roi[0]), int(args.probe_roi[1]), args.probe_roi[2], calib_path)
+        _cli_probe_roi(int(args.probe_roi[0]), int(args.probe_roi[1]), args.probe_roi[2], cli_calib_path)
     elif args.gen_markers:
         _cli_gen_markers(args.gen_markers, args.dict, args.marker_px,
                          args.start_id, args.cols, args.output)

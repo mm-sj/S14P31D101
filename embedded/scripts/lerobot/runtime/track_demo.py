@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT_DIR))
 
 import numpy as np
 
-from robot.calibration import CameraRobotCalibration, DEFAULT_CALIB_PATH
+from robot.calibration import CameraRobotCalibration
 from robot.hybrid_arm_controller import ApproachPoseGrid, _execute_goto
 from scripts.lerobot.runtime.detect_and_approach import (
     _grab_frames,
@@ -68,7 +68,7 @@ def main():
     print(f"{'='*60}\n")
 
     try:
-        cal = CameraRobotCalibration.load(DEFAULT_CALIB_PATH)
+        cal = CameraRobotCalibration.load(side=args.side)
     except Exception as e:
         print(f"[FATAL] 캘리브레이션 로드 실패: {e}")
         sys.exit(1)
