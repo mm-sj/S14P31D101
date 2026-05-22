@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from app.api.reason import router as reason_router
 from app.api.e_stop import router as e_stop_router
 from app.api.objects import router as objects_router
@@ -14,6 +15,14 @@ from app.core.config import is_mock_mode
 from app.core.database import create_db
 
 app = FastAPI()
+
+# Vercel FE → Jetson BE 크로스 도메인 허용
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 app.include_router(reason_router)
 app.include_router(e_stop_router)
