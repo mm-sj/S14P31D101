@@ -11,7 +11,6 @@ const POLL_INTERVAL = 3_000; // 3초
  */
 export function usePosturePolling() {
   const mode       = useRobotStore((s) => s.mode);
-  const isRunning  = usePerceptionStore((s) => s.focusSessionRunning);
   const appendHistory          = usePerceptionStore((s) => s.appendPostureHistory);
   const clearHistory           = usePerceptionStore((s) => s.clearPostureHistory);
   const setFocusSessionRunning = usePerceptionStore((s) => s.setFocusSessionRunning);
