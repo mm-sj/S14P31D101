@@ -74,6 +74,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--pose", required=True, help="저장된 follower pose json 경로")
     parser.add_argument("--duration-s", type=float, default=None)
+    parser.add_argument("--via", default=None, help="경유 자세 json (홈 경유용). --pose 이전에 먼저 이동")
+    parser.add_argument("--via-duration-s", type=float, default=None, help="경유 자세 이동 시간(초)")
     parser.add_argument("--hold", action="store_true", help="이동 후 torque on 상태로 프로세스를 유지")
     parser.add_argument("--hold-refresh-s", type=float, default=1.0)
     parser.add_argument(
@@ -95,7 +97,7 @@ def main() -> int:
         return 2
 
     data = json.loads(pose_path.read_text())
-    target = {k: float(v) for k, v in data["pose"].items()}
+    target = {f"{k}.pos": float(v) for k, v in data["pose"].items()}
     move_duration_s = float(args.duration_s if args.duration_s is not None else data.get("move_duration_s", 3.0))
     max_start_delta = float(os.environ.get("AUX_CAMERA_MAX_START_DELTA_DEG", "0") or 0)
 
@@ -117,6 +119,24 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001
         _print_motor_comm_hint(exc, robot_port, robot_id)
         return 3
+    def _move_segment(from_pose: dict, to_pose: dict, duration: float, label: str) -> int:
+        """from_pose → to_pose 보간 이동. 실패 시 오류 코드 반환, 성공 시 0."""
+        try:
+            follower.bus.sync_write("Goal_Position", _strip_suffix(from_pose))
+        except Exception as exc:
+            _print_motor_comm_hint(exc, robot_port, robot_id)
+            return 3
+        time.sleep(0.1)
+        steps = max(20, int(duration * 30))
+        print(f"[goto_follower_pose] {label} ({duration:.1f}s)")
+        for i in range(1, steps + 1):
+            t = _smoothstep(i / steps)
+            goal = _lerp(from_pose, to_pose, t)
+            follower.bus.sync_write("Goal_Position", _strip_suffix(goal))
+            time.sleep(duration / steps)
+        print(f"[goto_follower_pose] {label} 완료")
+        return 0
+
     try:
         start = _motor_only(follower.get_observation())
         if max_start_delta > 0:
@@ -128,20 +148,27 @@ def main() -> int:
                 )
                 return 3
 
-        try:
-            follower.bus.sync_write("Goal_Position", _strip_suffix(start))
-        except Exception as exc:  # noqa: BLE001
-            _print_motor_comm_hint(exc, robot_port, robot_id)
-            return 3
-        time.sleep(0.2)
+        cur = start
 
-        steps = max(30, int(move_duration_s * 30))
-        print(f"[goto_follower_pose] 이동 시작 ({move_duration_s:.1f}s)")
-        for i in range(1, steps + 1):
-            t = _smoothstep(i / steps)
-            goal = _lerp(start, target, t)
-            follower.bus.sync_write("Goal_Position", _strip_suffix(goal))
-            time.sleep(move_duration_s / steps)
+        # ── 경유 자세 (via_home) ──────────────────────────────────────
+        if args.via:
+            via_path = Path(args.via)
+            if not via_path.is_file():
+                print(f"[goto_follower_pose] via json 없음: {via_path}", file=sys.stderr)
+                return 2
+            via_data = json.loads(via_path.read_text())
+            via_target = {f"{k}.pos": float(v) for k, v in via_data["pose"].items()}
+            via_dur = float(args.via_duration_s if args.via_duration_s is not None
+                           else via_data.get("move_duration_s", 2.0))
+            rc = _move_segment(cur, via_target, via_dur, "경유 자세 이동")
+            if rc != 0:
+                return rc
+            cur = via_target  # 경유 자세가 다음 구간의 시작
+
+        # ── 목표 자세 ─────────────────────────────────────────────────
+        rc = _move_segment(cur, target, move_duration_s, "목표 자세 이동")
+        if rc != 0:
+            return rc
         print("[goto_follower_pose] 이동 완료")
 
         if args.hold:

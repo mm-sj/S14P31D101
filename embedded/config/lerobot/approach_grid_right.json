@@ -1,0 +1,209 @@
+{
+  "side": "right",
+  "points": [
+    {
+      "label": "marker_8",
+      "robot_pos": {
+        "x": 0.1811,
+        "y": -0.0082,
+        "z": 0.0481
+      },
+      "pose": {
+        "shoulder_pan": -2.593,
+        "shoulder_lift": -23.56,
+        "elbow_flex": 41.011,
+        "wrist_flex": 85.275,
+        "wrist_roll": 24.659,
+        "gripper": -74.374
+      },
+      "move_duration_s": 2.5
+    },
+    {
+      "label": "marker_10",
+      "robot_pos": {
+        "x": 0.1555,
+        "y": 0.1037,
+        "z": 0.1534
+      },
+      "pose": {
+        "shoulder_pan": 33.714,
+        "shoulder_lift": 63.385,
+        "elbow_flex": -56.044,
+        "wrist_flex": 44.396,
+        "wrist_roll": 30.374,
+        "gripper": -74.374
+      },
+      "move_duration_s": 2.5
+    },
+    {
+      "label": "marker_11",
+      "robot_pos": {
+        "x": 0.1653,
+        "y": 0.0456,
+        "z": 0.1637
+      },
+      "pose": {
+        "shoulder_pan": 15.429,
+        "shoulder_lift": 77.89,
+        "elbow_flex": -62.198,
+        "wrist_flex": 18.725,
+        "wrist_roll": 30.022,
+        "gripper": -74.374
+      },
+      "move_duration_s": 2.5
+    },
+    {
+      "label": "marker_12",
+      "robot_pos": {
+        "x": 0.1464,
+        "y": 0.1301,
+        "z": 0.1147
+      },
+      "pose": {
+        "shoulder_pan": 41.626,
+        "shoulder_lift": 18.813,
+        "elbow_flex": -6.989,
+        "wrist_flex": 82.374,
+        "wrist_roll": 20.352,
+        "gripper": -74.374
+      },
+      "move_duration_s": 2.5
+    },
+    {
+      "label": "marker_8",
+      "robot_pos": {
+        "x": 0.1712,
+        "y": 0.0647,
+        "z": 0.0318
+      },
+      "pose": {
+        "shoulder_pan": 20.703,
+        "shoulder_lift": -31.912,
+        "elbow_flex": 47.165,
+        "wrist_flex": 80.176,
+        "wrist_roll": 32.132,
+        "gripper": -74.374
+      },
+      "move_duration_s": 2.5
+    },
+    {
+      "label": "marker_9",
+      "robot_pos": {
+        "x": 0.1464,
+        "y": -0.1207,
+        "z": 0.033
+      },
+      "pose": {
+        "shoulder_pan": -39.516,
+        "shoulder_lift": -31.912,
+        "elbow_flex": 47.516,
+        "wrist_flex": 73.143,
+        "wrist_roll": 32.484,
+        "gripper": -74.374
+      },
+      "move_duration_s": 2.5
+    },
+    {
+      "label": "marker_10",
+      "robot_pos": {
+        "x": 0.1654,
+        "y": 0.1064,
+        "z": 0.1494
+      },
+      "pose": {
+        "shoulder_pan": 32.747,
+        "shoulder_lift": 53.538,
+        "elbow_flex": -45.231,
+        "wrist_flex": 49.495,
+        "wrist_roll": 31.868,
+        "gripper": -74.374
+      },
+      "move_duration_s": 2.5
+    },
+    {
+      "label": "marker_11",
+      "robot_pos": {
+        "x": 0.1681,
+        "y": 0.0472,
+        "z": 0.1707
+      },
+      "pose": {
+        "shoulder_pan": 15.692,
+        "shoulder_lift": 74.725,
+        "elbow_flex": -53.407,
+        "wrist_flex": 11.604,
+        "wrist_roll": 31.78,
+        "gripper": -74.374
+      },
+      "move_duration_s": 2.5
+    },
+    {
+      "label": "marker_12",
+      "robot_pos": {
+        "x": 0.0917,
+        "y": 0.1567,
+        "z": 0.1289
+      },
+      "pose": {
+        "shoulder_pan": 59.648,
+        "shoulder_lift": 40.879,
+        "elbow_flex": -40.396,
+        "wrist_flex": 90.549,
+        "wrist_roll": 31.956,
+        "gripper": -74.374
+      },
+      "move_duration_s": 2.5
+    },
+    {
+      "label": "marker_13",
+      "robot_pos": {
+        "x": 0.0033,
+        "y": 0.1777,
+        "z": 0.1268
+      },
+      "pose": {
+        "shoulder_pan": 88.923,
+        "shoulder_lift": 37.451,
+        "elbow_flex": -35.121,
+        "wrist_flex": 96.088,
+        "wrist_roll": 32.396,
+        "gripper": -74.374
+      },
+      "move_duration_s": 2.5
+    },
+    {
+      "label": "marker_14",
+      "robot_pos": {
+        "x": 0.1925,
+        "y": -0.0043,
+        "z": 0.1306
+      },
+      "pose": {
+        "shoulder_pan": -1.275,
+        "shoulder_lift": 38.769,
+        "elbow_flex": -35.473,
+        "wrist_flex": 79.385,
+        "wrist_roll": 32.044,
+        "gripper": -74.374
+      },
+      "move_duration_s": 2.5
+    },
+    {
+      "label": "marker_15",
+      "robot_pos": {
+        "x": 0.1751,
+        "y": -0.0863,
+        "z": 0.1354
+      },
+      "pose": {
+        "shoulder_pan": -26.242,
+        "shoulder_lift": 40.791,
+        "elbow_flex": -35.912,
+        "wrist_flex": 72.703,
+        "wrist_roll": 32.484,
+        "gripper": -74.374
+      },
+      "move_duration_s": 2.5
+    }
+  ]
+}
