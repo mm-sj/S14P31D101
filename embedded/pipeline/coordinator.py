@@ -269,6 +269,7 @@ class Coordinator:
         if result.action == "mode_switch" and result.mode:
             payload["target"] = result.mode
             payload["params"]["destination"] = result.mode
+            payload["target"] = result.mode
 
         try:
             resp = httpx.post(url, json=payload, timeout=5.0)
