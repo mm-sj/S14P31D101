@@ -266,9 +266,10 @@ export function useJabisWebSocket() {
     // 이미 연결된 상태면 무시
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
 
-    // WebSocket URL (Vite 프록시가 /ws를 백엔드로 전달)
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
+    // 프로덕션(Vercel)은 VITE_WS_URL로 직접 연결, 개발은 Vite 프록시(/ws) 사용
+    const wsUrl = import.meta.env.VITE_WS_URL
+      ? `${import.meta.env.VITE_WS_URL}/ws`
+      : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`;
 
     if (import.meta.env.DEV) {
       console.log('[WS] 연결 시도...', wsUrl);

@@ -12,7 +12,7 @@ import { toast } from '@/utils/toast';
 // ─── Axios 인스턴스 ──────────────────────────
 
 export const apiClient = axios.create({
-  baseURL: '',
+  baseURL: import.meta.env.VITE_API_URL ?? '',
   timeout: 10_000,
   headers: {
     'Content-Type': 'application/json',
