@@ -224,64 +224,6 @@ async def post_action_confirm(payload: ActionConfirmPayload, session: Session = 
     return {"code": 0, "message": "Action confirmed and sent", "data": None}
 
 
-# ===== 긴급 정지 / 복귀 =====
-
-@router.post("/e-stop")
-async def e_stop():
-    import logging
-    logger = logging.getLogger("app.api.robot")
-    logger.critical("🚨 [API] 웹으로부터 E-STOP 명령 수신! 🚨")
-    
-    # 1. 상태 매니저 업데이트
-    state_manager.update_state({"e_stopped": True, "mode": "idle"})
-    
-    # 2. 2호기 로봇 서버로 긴급 정지 명령 전송 (server.py의 "e_stop" 타입과 일치)
-    await jetson_bridge.send_message({
-        "type": "e_stop",
-        "data": {"e_stopped": True}
-    })
-    
-    # 3. FE 시스템 로그에 상세 출력
-    await broadcast(json.dumps({
-        "type": "log",
-        "data": {"level": "critical", "message": "🚨 [긴급 정지 발동] 사유: 웹 UI 긴급정지 버튼 클릭"}
-    }, ensure_ascii=False))
-    
-    return {
-        "code": 0,
-        "message": "e_stop executed",
-        "data": None
-    }
-
-
-@router.post("/e-stop/resume")
-async def e_stop_resume():
-    import logging
-    logger = logging.getLogger("app.api.robot")
-    logger.info("🔓 [API] 웹으로부터 Resume(해제) 명령 수신!")
-    
-    # 1. 상태 매니저 업데이트
-    state_manager.update_state({"e_stopped": False})
-    
-    # 2. 2호기 로봇 서버로 정지 해제 명령 전송 (server.py의 "e_stop_resume" 타입과 일치)
-    await jetson_bridge.send_message({
-        "type": "e_stop_resume",
-        "data": {"e_stopped": False}
-    })
-    
-    # 3. FE 시스템 로그에 상세 출력
-    await broadcast(json.dumps({
-        "type": "log",
-        "data": {"level": "info", "message": "🟢 [긴급 정지 해제] 로봇 상태 복귀 완료"}
-    }, ensure_ascii=False))
-    
-    return {
-        "code": 0,
-        "message": "e_stop resumed",
-        "data": None
-    }
-
-
 # ===== 액션 승인/취소 =====
 
 class ActionConfirm(BaseModel):

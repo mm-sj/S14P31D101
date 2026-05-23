@@ -132,7 +132,9 @@ export function useJabisWebSocket() {
           }
 
           // E-Stop 상태 변경
-          // ⚠ Jetson 이 직접 보내는 e_stop 만 도달. BE REST 호출 시엔 미브로드캐스트.
+          // 두 경로 모두 도달:
+          //  1) BE REST(/api/e-stop) → dashboard.broadcast_estop({eStopped})
+          //  2) LCD 터치 → 2호기 server.py broadcast → BE jetson_bridge _relay → FE
           case 'e_stop': {
             const d = msg.data as EStopData | null;
             if (typeof d?.eStopped === 'boolean') {
