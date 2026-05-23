@@ -34,8 +34,8 @@ export function EStopButton() {
   const [isLoading, setIsLoading] = useState(false);
 
   // ── 버튼 클릭 핸들러 ──
-  // 백엔드가 e_stop 상태를 WS 로 브로드캐스트하지 않으므로 낙관적 업데이트.
-  // 실패 시 이전 상태로 롤백.
+  // BE 는 응답 후 WS 로도 e_stop 을 broadcast 하지만, 사용자 체감 지연을 줄이려고
+  // 옵티미스틱 업데이트 — 실패 시 이전 상태로 롤백, 성공 시 WS broadcast 가 같은 값으로 no-op.
   const handleClick = useCallback(async () => {
     if (isLoading) return; // 이미 처리 중이면 무시
 
