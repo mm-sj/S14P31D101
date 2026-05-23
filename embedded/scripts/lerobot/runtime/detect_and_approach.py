@@ -202,6 +202,60 @@ def _detect_object(color: np.ndarray, depth: np.ndarray, intr: dict,
     return cam_xyz, (cx, cy)
 
 
+def _detect_all_objects(color: np.ndarray, depth: np.ndarray, intr: dict,
+                        class_id, conf: float = 0.3,
+                        model_name: str = "yolov8n.pt"):
+    """YOLO로 class_id 물체 전부 감지 → [(cam_xyz, pixel), ...] 반환."""
+    from ultralytics import YOLO
+
+    if model_name not in _YOLO_MODEL_CACHE:
+        _YOLO_MODEL_CACHE[model_name] = YOLO(model_name)
+    model = _YOLO_MODEL_CACHE[model_name]
+
+    target_ids = set([class_id]) if isinstance(class_id, int) else set(class_id)
+    results = model(color, conf=conf, verbose=False)
+
+    save_debug = getattr(_detect_all_objects, "_save_debug", False)
+    vis = color.copy() if save_debug else None
+
+    detections: list[tuple[list[float], tuple[int, int]]] = []
+    if not results or results[0].boxes is None:
+        if save_debug:
+            cv2.imwrite("/tmp/detect_result.png", color)
+        return detections
+
+    for box in results[0].boxes:
+        cls = int(box.cls[0])
+        c = float(box.conf[0])
+        if cls not in target_ids:
+            if save_debug:
+                x1, y1, x2, y2 = map(int, box.xyxy[0])
+                cv2.rectangle(vis, (x1, y1), (x2, y2), (180, 180, 180), 1)
+                cv2.putText(vis, f"{model.names[cls]} {c:.2f}", (x1, y1-6),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.4, (180, 180, 180), 1)
+            continue
+
+        x1, y1, x2, y2 = map(int, box.xyxy[0])
+        cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+        cam_xyz = _deproject(intr, cx, cy, depth)
+        if cam_xyz is None:
+            continue
+
+        detections.append((list(cam_xyz), (cx, cy)))
+        if save_debug:
+            cv2.rectangle(vis, (x1, y1), (x2, y2), (0, 255, 0), 2)
+            cv2.circle(vis, (cx, cy), 6, (0, 0, 255), -1)
+            cv2.putText(vis, f"mouse {c:.2f}", (x1, y1-6),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+
+    if save_debug:
+        cv2.putText(vis, f"{len(detections)} mice", (10, 25),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+        cv2.imwrite("/tmp/detect_result.png", vis)
+
+    return detections
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--side", choices=["left", "right"], required=True)

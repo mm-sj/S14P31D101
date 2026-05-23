@@ -16,7 +16,11 @@
         "wrist_roll": 10.681,
         "gripper": -62.418
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.459962,
+        -0.306179
+      ]
     },
     {
       "label": "scan_2",
@@ -33,7 +37,11 @@
         "wrist_roll": 10.681,
         "gripper": -62.418
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.370726,
+        -0.141581
+      ]
     },
     {
       "label": "scan_3",
@@ -50,7 +58,11 @@
         "wrist_roll": 0.923,
         "gripper": -62.681
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.443811,
+        -0.059464
+      ]
     },
     {
       "label": "scan_4",
@@ -67,7 +79,11 @@
         "wrist_roll": 0.835,
         "gripper": -62.681
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.385088,
+        -0.153951
+      ]
     },
     {
       "label": "scan_5",
@@ -84,7 +100,11 @@
         "wrist_roll": 1.011,
         "gripper": -62.681
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.612272,
+        -0.294821
+      ]
     },
     {
       "label": "scan_6",
@@ -101,7 +121,11 @@
         "wrist_roll": 0.923,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.536326,
+        -0.296874
+      ]
     },
     {
       "label": "scan_7",
@@ -118,7 +142,11 @@
         "wrist_roll": 0.835,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.411027,
+        -0.289347
+      ]
     },
     {
       "label": "scan_8",
@@ -135,7 +163,11 @@
         "wrist_roll": 0.484,
         "gripper": -62.681
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.311124,
+        -0.295005
+      ]
     },
     {
       "label": "scan_9",
@@ -152,7 +184,11 @@
         "wrist_roll": 0.484,
         "gripper": -62.681
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.172538,
+        -0.292068
+      ]
     },
     {
       "label": "scan_10",
@@ -169,7 +205,11 @@
         "wrist_roll": 0.923,
         "gripper": -62.681
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.118429,
+        -0.286318
+      ]
     },
     {
       "label": "scan_11",
@@ -186,7 +226,11 @@
         "wrist_roll": 0.923,
         "gripper": -62.681
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.100445,
+        -0.202249
+      ]
     },
     {
       "label": "scan_12",
@@ -203,7 +247,11 @@
         "wrist_roll": 0.923,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.181804,
+        -0.203267
+      ]
     },
     {
       "label": "scan_13",
@@ -220,7 +268,11 @@
         "wrist_roll": 0.923,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.268293,
+        -0.207804
+      ]
     },
     {
       "label": "scan_14",
@@ -237,7 +289,11 @@
         "wrist_roll": 0.835,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.34216,
+        -0.210831
+      ]
     },
     {
       "label": "scan_15",
@@ -254,7 +310,11 @@
         "wrist_roll": 0.571,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.401409,
+        -0.218494
+      ]
     },
     {
       "label": "scan_16",
@@ -271,7 +331,11 @@
         "wrist_roll": 0.923,
         "gripper": -62.681
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.460802,
+        -0.22004
+      ]
     },
     {
       "label": "scan_17",
@@ -288,7 +352,11 @@
         "wrist_roll": 0.923,
         "gripper": -62.681
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.382022,
+        -0.126058
+      ]
     },
     {
       "label": "scan_18",
@@ -305,7 +373,11 @@
         "wrist_roll": 0.923,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.35565,
+        -0.05022
+      ]
     },
     {
       "label": "scan_19",
@@ -322,7 +394,11 @@
         "wrist_roll": 0.747,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.265853,
+        -0.031319
+      ]
     },
     {
       "label": "scan_20",
@@ -339,7 +415,11 @@
         "wrist_roll": 0.835,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.177252,
+        0.106429
+      ]
     },
     {
       "label": "scan_21",
@@ -356,7 +436,11 @@
         "wrist_roll": 1.011,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.23719,
+        0.05354
+      ]
     },
     {
       "label": "scan_22",
@@ -373,7 +457,11 @@
         "wrist_roll": 9.275,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.382787,
+        -0.014293
+      ]
     },
     {
       "label": "scan_23",
@@ -390,7 +478,11 @@
         "wrist_roll": 9.363,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.470198,
+        -0.037142
+      ]
     },
     {
       "label": "scan_24",
@@ -407,7 +499,11 @@
         "wrist_roll": 9.363,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.53686,
+        -0.020487
+      ]
     },
     {
       "label": "scan_25",
@@ -424,7 +520,11 @@
         "wrist_roll": 9.451,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.606782,
+        0.002473
+      ]
     },
     {
       "label": "scan_26",
@@ -441,7 +541,11 @@
         "wrist_roll": 9.802,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.602931,
+        0.06699
+      ]
     },
     {
       "label": "scan_27",
@@ -458,7 +562,11 @@
         "wrist_roll": 9.538,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.50301,
+        0.069337
+      ]
     },
     {
       "label": "scan_28",
@@ -475,7 +583,11 @@
         "wrist_roll": 9.626,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.429639,
+        0.050773
+      ]
     },
     {
       "label": "scan_29",
@@ -492,7 +604,11 @@
         "wrist_roll": 20.176,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.351699,
+        0.023664
+      ]
     },
     {
       "label": "scan_30",
@@ -509,7 +625,11 @@
         "wrist_roll": 19.912,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.309349,
+        0.057732
+      ]
     },
     {
       "label": "scan_31",
@@ -526,7 +646,11 @@
         "wrist_roll": 20.088,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.234836,
+        0.100199
+      ]
     },
     {
       "label": "scan_32",
@@ -543,7 +667,11 @@
         "wrist_roll": 19.648,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.266617,
+        0.142663
+      ]
     },
     {
       "label": "scan_33",
@@ -560,7 +688,11 @@
         "wrist_roll": 19.736,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.345548,
+        0.095469
+      ]
     },
     {
       "label": "scan_34",
@@ -577,7 +709,11 @@
         "wrist_roll": 19.56,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.19245,
+        0.153392
+      ]
     },
     {
       "label": "scan_35",
@@ -594,7 +730,11 @@
         "wrist_roll": 19.56,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.133309,
+        0.051482
+      ]
     },
     {
       "label": "scan_36",
@@ -611,7 +751,11 @@
         "wrist_roll": 4.703,
         "gripper": -62.681
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.181732,
+        -0.042067
+      ]
     },
     {
       "label": "scan_37",
@@ -628,7 +772,11 @@
         "wrist_roll": 5.055,
         "gripper": -62.681
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.098656,
+        -0.031343
+      ]
     },
     {
       "label": "scan_38",
@@ -645,7 +793,11 @@
         "wrist_roll": 5.055,
         "gripper": -62.681
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.111911,
+        -0.294221
+      ]
     },
     {
       "label": "scan_39",
@@ -662,7 +814,11 @@
         "wrist_roll": 5.143,
         "gripper": -62.769
       },
-      "move_duration_s": 2.5
+      "move_duration_s": 2.5,
+      "cam_xy": [
+        0.434823,
+        0.160369
+      ]
     }
   ]
 }

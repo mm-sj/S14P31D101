@@ -121,12 +121,16 @@ class ApproachPoseGrid:
         label: str = "",
         move_duration_s: float = DEFAULT_MOVE_DURATION_S,
     ) -> None:
-        self._points.append({
+        entry: dict = {
             "label": label,
-            "robot_pos": {k: round(float(v), 4) for k, v in robot_pos.items()},
+            "robot_pos": {k: round(float(v), 4) for k, v in robot_pos.items()
+                          if k != "_cam_xy"},
             "pose": {k: round(float(v), 3) for k, v in pose.items()},
             "move_duration_s": move_duration_s,
-        })
+        }
+        if "_cam_xy" in robot_pos:
+            entry["cam_xy"] = robot_pos["_cam_xy"]
+        self._points.append(entry)
 
     def find_nearest(self, robot_pos: dict[str, float]) -> dict | None:
         """XY 평면 유클리드 거리 기준 가장 가까운 접근 자세 반환."""
@@ -154,19 +158,24 @@ class ApproachPoseGrid:
         if not self._points:
             return None
 
-        # cam_xy 공간 탐색: R^T @ (robot - t) 로 그리드 포인트를 cam 공간으로 역변환
-        if cam_xy is not None and calib_R_t is not None:
+        # cam_xy 공간 탐색: 저장된 cam_xy 우선, 없으면 R^T @ (robot - t) 역변환
+        if cam_xy is not None:
             import numpy as _np
-            R, t_vec = calib_R_t
-            R = _np.asarray(R)
-            t_vec = _np.asarray(t_vec)
             qx, qy = cam_xy
             scored = []
             for p in self._points:
-                rv = _np.array([p["robot_pos"]["x"], p["robot_pos"]["y"], p["robot_pos"]["z"]])
-                cam = R.T @ (rv - t_vec)
-                dx = cam[0] - qx
-                dy = cam[1] - qy
+                if "cam_xy" in p:
+                    # 저장된 cam_xy 직접 사용 (캘리브 독립적)
+                    cx, cy = p["cam_xy"]
+                elif calib_R_t is not None:
+                    R, t_vec = calib_R_t
+                    rv = _np.array([p["robot_pos"]["x"], p["robot_pos"]["y"], p["robot_pos"]["z"]])
+                    cam = _np.asarray(R).T @ (rv - _np.asarray(t_vec))
+                    cx, cy = float(cam[0]), float(cam[1])
+                else:
+                    continue
+                dx = cx - qx
+                dy = cy - qy
                 d = (dx*dx + dy*dy) ** 0.5
                 scored.append((d, p))
         else:
@@ -835,24 +844,44 @@ def _scan_get_robot_pos_from_camera(use_click: bool = True,
 
     PREVIEW = Path("/tmp/scan_preview.png")
 
-    print("  탑캠 스냅샷 취득 중...")
-    color_client = NetworkCameraClient("top", host="localhost", port=8001)
-    color_client.start()
-    color = color_client.read_new(timeout_s=5.0)
-    color_client.stop()
+    def _take_snapshot():
+        """스냅샷 + 오버레이 갱신. (color, depth_frame, intr_rs) 반환."""
+        print("  탑캠 스냅샷 취득 중...")
+        cc = NetworkCameraClient("top", host="localhost", port=8001)
+        cc.start(); _color = cc.read_new(timeout_s=5.0); cc.stop()
+        dc = NetworkDepthClient("top", host="localhost", port=8001)
+        dc.start(); _depth = dc.read_new_depth(timeout_s=5.0); _intr = dc.rs_intrinsics; dc.stop()
+        if _color is None or _depth is None or _intr is None:
+            print("  [오류] 카메라 프레임 취득 실패")
+            return None, None, None
+        cv2.imwrite(str(PREVIEW), _color)
+        try:
+            _cal = CameraRobotCalibration.load(side=side)
+            _Ro = np.array(_cal._R); _to = np.array(_cal._t)
+            _grid = ApproachPoseGrid.load(side)
+            _ov = _color.copy()
+            for _p in _grid._points:
+                _rv = np.array([_p["robot_pos"]["x"], _p["robot_pos"]["y"], _p["robot_pos"]["z"]])
+                _cm = _Ro.T @ (_rv - _to)
+                if _cm[2] > 0:
+                    _px2 = int(_cm[0] * _intr.fx / _cm[2] + _intr.ppx)
+                    _py2 = int(_cm[1] * _intr.fy / _cm[2] + _intr.ppy)
+                    cv2.circle(_ov, (_px2, _py2), 5, (0, 0, 255), -1)
+                    cv2.circle(_ov, (_px2, _py2), 6, (255, 255, 255), 1)
+                    _num = _p.get("label", "").replace("scan_", "")
+                    cv2.putText(_ov, _num, (_px2+7, _py2-4),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 255), 1)
+            cv2.imwrite("/tmp/scan_preview_overlay.png", _ov)
+            print(f"  → 오버레이 갱신 ({_grid.num_points}개 포인트)")
+        except Exception:
+            pass
+        print(f"  → {PREVIEW} 저장")
+        return _color, _depth, _intr
 
-    depth_client = NetworkDepthClient("top", host="localhost", port=8001)
-    depth_client.start()
-    depth_frame = depth_client.read_new_depth(timeout_s=5.0)
-    intr_rs = depth_client.rs_intrinsics
-    depth_client.stop()
-
-    if color is None or depth_frame is None or intr_rs is None:
-        print("  [오류] 카메라 프레임 취득 실패")
+    # 스냅샷 루프: Enter=재촬영, s=스킵, px py=확정
+    color, depth_frame, intr_rs = _take_snapshot()
+    if color is None:
         return None
-
-    cv2.imwrite(str(PREVIEW), color)
-    print(f"  → {PREVIEW} 저장")
 
     if use_click:
         px_py = _scan_pick_pixel_via_click(color)
@@ -861,14 +890,30 @@ def _scan_get_robot_pos_from_camera(use_click: bool = True,
             return None
         px, py = px_py
     else:
-        try:
-            raw = input("  팔끝 픽셀 좌표 (px py, 스킵=Enter): ").strip()
-            if not raw:
+        while True:
+            raw = input("  픽셀 좌표 (px py / Enter=재촬영 / s=스킵): ").strip()
+            if raw.lower() == "s":
                 return None
-            px, py = map(int, raw.split())
-        except ValueError:
-            print("  [스킵] 잘못된 입력")
-            return None
+            if not raw:
+                color, depth_frame, intr_rs = _take_snapshot()
+                if color is None:
+                    return None
+                continue
+            try:
+                px, py = map(int, raw.split())
+                # 입력 위치를 사진에 표시해서 확인
+                check = color.copy()
+                cv2.drawMarker(check, (px, py), (0, 255, 0), cv2.MARKER_CROSS, 20, 2)
+                cv2.putText(check, f"({px},{py})", (px+12, py-8),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+                cv2.imwrite("/tmp/scan_preview_check.png", check)
+                print(f"  → /tmp/scan_preview_check.png 에 위치 표시 (확인하세요)")
+                confirm = input("  맞으면 Enter, 다시 입력=r: ").strip().lower()
+                if confirm == "r":
+                    continue
+                break
+            except ValueError:
+                print("  [오류] 숫자 2개 입력 (예: 320 240)")
 
     depth_arr = depth_frame._data
     # 엣지 픽셀 depth 누락 대비: 반경을 넓혀가며 탐색
@@ -897,7 +942,10 @@ def _scan_get_robot_pos_from_camera(use_click: bool = True,
     robot_xyz = cal.transform(list(cam_xyz))
     print(f"  cam: ({cam_xyz[0]:.3f}, {cam_xyz[1]:.3f}, {cam_xyz[2]:.3f})")
     print(f"  robot[{side or 'shared'}]: x={robot_xyz[0]:.3f}  y={robot_xyz[1]:.3f}  z={robot_xyz[2]:.3f}")
-    return {"x": float(robot_xyz[0]), "y": float(robot_xyz[1]), "z": float(robot_xyz[2])}
+    return {
+        "x": float(robot_xyz[0]), "y": float(robot_xyz[1]), "z": float(robot_xyz[2]),
+        "_cam_xy": [round(float(cam_xyz[0]), 6), round(float(cam_xyz[1]), 6)],
+    }
 
 
 def _cli_scan(side: str, click_mode: bool = True) -> None:
