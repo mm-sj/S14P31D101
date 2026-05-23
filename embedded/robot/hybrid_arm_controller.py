@@ -144,22 +144,39 @@ class ApproachPoseGrid:
         )
         return best
 
-    def interpolate_pose(self, robot_pos: dict[str, float], k: int = 4) -> dict | None:
+    def interpolate_pose(self, robot_pos: dict[str, float], k: int = 4,
+                         cam_xy: tuple[float, float] | None = None,
+                         calib_R_t: tuple | None = None) -> dict | None:
         """가까운 k개 포인트를 거리 역수로 가중평균한 보간 자세 반환.
 
-        그리드 포인트 사이 위치를 더 자연스럽게 커버한다.
+        cam_xy + calib_R_t 제공 시 cam 공간에서 탐색 (depth 왜곡 회피).
         """
         if not self._points:
             return None
-        tx, ty = robot_pos["x"], robot_pos["y"]
 
-        # 거리 계산
-        scored = []
-        for p in self._points:
-            dx = p["robot_pos"]["x"] - tx
-            dy = p["robot_pos"]["y"] - ty
-            d = (dx*dx + dy*dy) ** 0.5
-            scored.append((d, p))
+        # cam_xy 공간 탐색: R^T @ (robot - t) 로 그리드 포인트를 cam 공간으로 역변환
+        if cam_xy is not None and calib_R_t is not None:
+            import numpy as _np
+            R, t_vec = calib_R_t
+            R = _np.asarray(R)
+            t_vec = _np.asarray(t_vec)
+            qx, qy = cam_xy
+            scored = []
+            for p in self._points:
+                rv = _np.array([p["robot_pos"]["x"], p["robot_pos"]["y"], p["robot_pos"]["z"]])
+                cam = R.T @ (rv - t_vec)
+                dx = cam[0] - qx
+                dy = cam[1] - qy
+                d = (dx*dx + dy*dy) ** 0.5
+                scored.append((d, p))
+        else:
+            tx, ty = robot_pos["x"], robot_pos["y"]
+            scored = []
+            for p in self._points:
+                dx = p["robot_pos"]["x"] - tx
+                dy = p["robot_pos"]["y"] - ty
+                d = (dx*dx + dy*dy) ** 0.5
+                scored.append((d, p))
         scored.sort(key=lambda x: x[0])
 
         # 정확히 일치하면 그대로 반환
@@ -291,10 +308,15 @@ class ArmController:
             robot_pos["x"], robot_pos["y"], robot_pos["z"],
         )
 
-        # 가장 가까운 접근 자세
-        point = self._grid.find_nearest(robot_pos)
+        # cam_xy 공간 IDW 보간 (depth 왜곡 회피)
+        import numpy as _np
+        calib_R_t = (_np.asarray(self._calib._R), _np.asarray(self._calib._t))
+        cam_xy = (position_3d["x"], position_3d["y"])
+        point = self._grid.interpolate_pose(
+            robot_pos, k=4, cam_xy=cam_xy, calib_R_t=calib_R_t,
+        )
         if point is None:
-            msg = "가장 가까운 접근 자세를 찾지 못함"
+            msg = "접근 자세 보간 실패"
             return {"success": False, "label": "", "dist_m": 0.0, "message": msg}
 
         dist = float(((robot_pos["x"] - point["robot_pos"]["x"]) ** 2
@@ -849,12 +871,20 @@ def _scan_get_robot_pos_from_camera(use_click: bool = True,
             return None
 
     depth_arr = depth_frame._data
-    patch = depth_arr[max(0, py-2):py+3, max(0, px-2):px+3].astype(float)
-    valid = patch[patch > 0]
-    if len(valid) == 0:
-        print(f"  [오류] 픽셀({px},{py}) depth 없음")
-        return None
-    z = float(valid.mean()) * depth_frame._scale
+    # 엣지 픽셀 depth 누락 대비: 반경을 넓혀가며 탐색
+    z = None
+    for r in (2, 7, 15):
+        patch = depth_arr[max(0, py-r):py+r+1, max(0, px-r):px+r+1].astype(float)
+        valid = patch[patch > 0]
+        if len(valid) > 0:
+            z = float(valid.mean()) * depth_frame._scale
+            if r > 2:
+                print(f"  (depth: 반경 {r}px 패치로 탐색)")
+            break
+    if z is None:
+        # 탑카메라 고정 높이 fallback (테이블까지 ~0.82m)
+        z = 0.82
+        print(f"  (depth 탐색 실패 → 고정 z={z}m 사용)")
 
     intr = rs.intrinsics()
     intr.fx, intr.fy = intr_rs.fx, intr_rs.fy
@@ -924,7 +954,7 @@ def _cli_scan(side: str, click_mode: bool = True) -> None:
             print("        수동으로 뷰어 띄우려면: DISPLAY=:0 display -update 1 /tmp/scan_preview.png &")
             viewer_proc = None
 
-    n = 1
+    n = grid.num_points + 1  # 기존 포인트 수 이어서 번호 부여
     try:
         while True:
             inp = input(f"[{grid.num_points + 1}번째] 레이블 (빈칸=scan_{n}, q=종료): ").strip()

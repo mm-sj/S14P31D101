@@ -239,7 +239,7 @@ class CameraRobotCalibration:
 # SO-ARM101 DH 파라미터 기반 (근사값 — 정확한 값은 URDF에서 가져올 것)
 # ------------------------------------------------------------------
 
-def fk_end_effector(joint_deg: dict[str, float]) -> np.ndarray:
+def fk_end_effector(joint_deg: dict[str, float], side: str = "left") -> np.ndarray:
     """SO-ARM101 풀 FK: joint 각도(도) → 엔드이펙터 위치 (로봇 베이스 프레임, 미터).
 
     shoulder_pan / shoulder_lift / elbow_flex / wrist_flex 4개 관절 사용.
@@ -699,7 +699,7 @@ def _read_fk_from_arm(side: str) -> Optional[list]:
                 deg = -deg
             pose[name] = deg
 
-        fk = fk_end_effector(pose)
+        fk = fk_end_effector(pose, side=side)
         return [round(float(v), 4) for v in fk]
     except Exception as e:
         print(f"  [FK 읽기 실패] {e}")

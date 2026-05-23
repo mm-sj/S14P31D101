@@ -267,7 +267,12 @@ def main():
         sys.exit(1)
 
     pos_dict = {"x": robot_xyz[0], "y": robot_xyz[1], "z": robot_xyz[2]}
-    nearest = grid.interpolate_pose(pos_dict, k=4)
+    calib_R_t = (np.asarray(cal._R), np.asarray(cal._t))
+    nearest = grid.interpolate_pose(
+        pos_dict, k=4,
+        cam_xy=(cam_xyz[0], cam_xyz[1]),
+        calib_R_t=calib_R_t,
+    )
     rp = nearest["robot_pos"]
     dist = float(np.linalg.norm(
         np.array([rp["x"], rp["y"]]) - np.array([robot_xyz[0], robot_xyz[1]])

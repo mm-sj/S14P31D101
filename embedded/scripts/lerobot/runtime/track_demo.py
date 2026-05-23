@@ -78,7 +78,8 @@ def main():
         print(f"[FATAL] 그리드 비어있음 (side={args.side})")
         sys.exit(1)
 
-    print(f"  캘리브레이션 OK / 그리드 {grid.num_points}개 OK\n")
+    calib_R_t = (np.asarray(cal._R), np.asarray(cal._t))
+    print(f"  캘리브레이션 OK / 그리드 {grid.num_points}개 OK  [cam_xy 모드]\n")
 
     t_start = time.time()
     cycle = 0
@@ -149,9 +150,13 @@ def main():
                     _sleep_until_next_cycle(cycle_start)
                     continue
 
-            # 4) 그리드 보간
+            # 4) 그리드 보간 (cam_xy 공간 — depth 왜곡 회피)
             pos_dict = {"x": robot_xyz[0], "y": robot_xyz[1], "z": robot_xyz[2]}
-            nearest = grid.interpolate_pose(pos_dict, k=4)
+            nearest = grid.interpolate_pose(
+                pos_dict, k=4,
+                cam_xy=(cam_xyz[0], cam_xyz[1]),
+                calib_R_t=calib_R_t,
+            )
             rp = nearest["robot_pos"]
             dist_mm = float(np.hypot(rp["x"] - robot_xyz[0],
                                      rp["y"] - robot_xyz[1])) * 1000
