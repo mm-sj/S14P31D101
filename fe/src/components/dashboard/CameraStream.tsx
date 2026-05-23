@@ -4,6 +4,8 @@
 // 프론트는 <img>에 src만 꽂아두면 끝.
 // ──────────────────────────────────────────────
 
+import { mediaUrl } from '@/lib/utils';
+
 interface CameraStreamProps {
   /** /api/vision/stream/top 등 백엔드 스트림 경로 */
   src: string;
@@ -15,7 +17,7 @@ export function CameraStream({ src, label }: CameraStreamProps) {
   return (
     <div className="relative h-full bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden flex items-center justify-center">
       <img
-        src={src}
+        src={mediaUrl(src)}
         alt={label}
         className="w-full h-full object-cover"
       />
