@@ -453,6 +453,9 @@ def _install_safety_patches() -> None:
     # camera_daemon SHM 어댑터로 카메라 클래스 swap — frame_upload 패치보다 먼저.
     apply_camera_daemon_patch()
     apply_frame_upload_patch()
+    # ROI crop+resize — LEROBOT_ROI_ENABLE=true 일 때만 활성 (no-op otherwise).
+    from apply_roi_patch import apply_roi_patch
+    apply_roi_patch()
 
 
 class PolicyRuntime:
@@ -1210,6 +1213,149 @@ class DaemonState:
                 pass
 
 
+def _run_phase1(
+    side: str,
+    class_id: int = 64,
+    conf: float = 0.25,
+    lift_offset: float = 15.0,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Run Phase 1: top-camera YOLO detection -> calibrated approach pose."""
+    if side not in {"left", "right", "both"}:
+        return {"status": "error", "msg": f"unsupported side: {side!r}"}
+
+    import gc
+    import numpy as np
+    from ultralytics import YOLO
+
+    import detect_and_approach
+    from robot.calibration import CameraRobotCalibration
+    from robot.hybrid_arm_controller import ApproachPoseGrid, _execute_goto
+
+    model_name = "yolov8n.pt"
+    model = None
+
+    def _pose_for_response(point: dict) -> dict[str, float]:
+        pose = {k: float(v) for k, v in point["pose"].items()}
+        if lift_offset != 0.0 and "shoulder_lift" in pose:
+            pose["shoulder_lift"] = round(pose["shoulder_lift"] - lift_offset, 3)
+        return pose
+
+    def _run_one(target_side: str, cam_xyz, pixel) -> dict[str, Any]:
+        try:
+            cal = CameraRobotCalibration.load(side=target_side)
+            robot_xyz = cal.transform(list(cam_xyz))
+            grid = ApproachPoseGrid.load(target_side)
+            if grid.num_points == 0:
+                return {
+                    "status": "error",
+                    "msg": f"approach grid is empty (side={target_side})",
+                }
+
+            pos_dict = {
+                "x": float(robot_xyz[0]),
+                "y": float(robot_xyz[1]),
+                "z": float(robot_xyz[2]),
+            }
+            calib_R_t = (np.asarray(cal._R), np.asarray(cal._t))
+            point = grid.interpolate_pose(
+                pos_dict,
+                k=4,
+                cam_xy=(float(cam_xyz[0]), float(cam_xyz[1])),
+                calib_R_t=calib_R_t,
+            )
+            if point is None:
+                return {
+                    "status": "error",
+                    "msg": f"approach pose interpolation failed (side={target_side})",
+                }
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "msg": f"{type(exc).__name__}: {exc}"}
+
+        if not dry_run:
+            try:
+                _execute_goto(
+                    target_side,
+                    point,
+                    duration_override=None,
+                    lift_offset_deg=lift_offset,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return {"status": "error", "msg": f"{type(exc).__name__}: {exc}"}
+
+        return {
+            "status": "done",
+            "side": target_side,
+            "pixel": [int(pixel[0]), int(pixel[1])],
+            "cam_xyz": [float(v) for v in cam_xyz],
+            "pose": _pose_for_response(point),
+        }
+
+    try:
+        model = YOLO(model_name)
+        detect_and_approach._YOLO_MODEL_CACHE[model_name] = model
+
+        frames = detect_and_approach._grab_frames()
+        if frames is None:
+            return {"status": "error", "msg": "failed to grab top camera frames"}
+        color, depth, intr = frames
+
+        if side == "both":
+            detections = detect_and_approach._detect_all_objects(
+                color,
+                depth,
+                intr,
+                class_id,
+                conf=conf,
+                model_name=model_name,
+            )
+            if not detections:
+                return {"status": "not_found", "msg": "target object not found"}
+
+            results = []
+            for cam_xyz, pixel in detections:
+                cam_x = float(cam_xyz[0])
+                if cam_x > 0:
+                    target_side = "left"
+                elif cam_x < 0:
+                    target_side = "right"
+                else:
+                    continue
+                result = _run_one(target_side, cam_xyz, pixel)
+                results.append(result)
+
+            if not results:
+                return {"status": "not_found", "msg": "no target object with non-zero cam_x"}
+            errors = [r.get("msg", "phase1 failed") for r in results if r.get("status") == "error"]
+            if errors:
+                return {
+                    "status": "error",
+                    "side": "both",
+                    "msg": "; ".join(errors),
+                    "results": results,
+                }
+            return {"status": "done", "side": "both", "results": results}
+
+        cam_xyz, pixel = detect_and_approach._detect_object(
+            color,
+            depth,
+            intr,
+            class_id,
+            conf=conf,
+            model_name=model_name,
+            roi=None,
+        )
+        if cam_xyz is None or pixel is None:
+            return {"status": "not_found", "msg": "target object not found"}
+        return _run_one(side, cam_xyz, pixel)
+    finally:
+        if model is not None:
+            if detect_and_approach._YOLO_MODEL_CACHE.get(model_name) is model:
+                detect_and_approach._YOLO_MODEL_CACHE.pop(model_name, None)
+            del model
+        gc.collect()
+
+
 async def _handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, state: DaemonState) -> None:
     response: dict[str, Any]
     try:
@@ -1260,6 +1406,23 @@ async def _handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWri
                 response = {"status": "error", "msg": "profile required"}
             else:
                 response = await state.swap_policy(profile)
+
+        elif action == "phase1":
+            raw_dry_run = request.get("dry_run", False)
+            if isinstance(raw_dry_run, str):
+                dry_run = raw_dry_run.strip().lower() in {"1", "true", "yes", "y", "on"}
+            else:
+                dry_run = bool(raw_dry_run)
+
+            async with state._run_lock:
+                response = await asyncio.to_thread(
+                    _run_phase1,
+                    str(request.get("side", "left")),
+                    int(request.get("class_id", 64)),
+                    float(request.get("conf", 0.25)),
+                    float(request.get("lift_offset", 15.0)),
+                    dry_run,
+                )
 
         elif action == "status":
             if state.runtime is None:
