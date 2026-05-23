@@ -18,10 +18,14 @@ async def send_command(message: dict) -> bool:
 
 
 async def send_estop(reason: str = "Web UI Button") -> bool:
-    """긴급 정지 명령 — 2호기가 받으면 즉시 동작 중단."""
+    """긴급 정지 명령 — 2호기가 받으면 즉시 동작 중단.
+
+    FE useJabisWebSocket 이 data.eStopped(camelCase) 로 게이팅하고
+    server.py broadcast 가 raw relay 되므로 sender 에서 camelCase 로 박아둠.
+    """
     return await jetson_bridge.send_message({
         "type": "e_stop",
-        "data": {"e_stopped": True, "reason": reason},
+        "data": {"eStopped": True, "reason": reason},
     })
 
 
@@ -29,5 +33,5 @@ async def send_estop_resume() -> bool:
     """긴급 정지 해제."""
     return await jetson_bridge.send_message({
         "type": "e_stop_resume",
-        "data": {"e_stopped": False},
+        "data": {"eStopped": False},
     })
