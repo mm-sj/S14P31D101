@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { usePerceptionStore } from '@/stores/usePerceptionStore';
+import { mediaUrl } from '@/lib/utils';
 
 interface CameraStreamBboxProps {
   src: string;
@@ -53,7 +54,7 @@ export function CameraStreamBbox({ src, label }: CameraStreamBboxProps) {
     <div className="relative bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden flex items-center justify-center">
       <img
         ref={imgRef}
-        src={src}
+        src={mediaUrl(src)}
         alt={label}
         className="w-full h-full object-cover"
       />
