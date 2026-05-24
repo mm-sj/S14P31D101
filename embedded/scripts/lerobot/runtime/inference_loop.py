@@ -341,6 +341,8 @@ def run_inference(
                 obs = robot.get_observation()
                 break
             except Exception as exc:
+                if estop_check():
+                    return {"status": "estop"}
                 if _retry == 4:
                     raise
                 logger.warning("get_observation retry %d/5: %s", _retry + 1, exc)

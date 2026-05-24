@@ -185,6 +185,8 @@ fi
 
 # === E-STOP file (em 워크트리 root, network/server.py 와 동일 경로) ===
 ESTOP_FILE="$ROOT_DIR/../.estop"
+# 사용자 트리거(웹 버튼 / LCD 터치) 전용 — server.py 가 생성/삭제
+USER_ESTOP_FILE="/tmp/.estop_user"
 
 # E-STOP 검출 헬퍼.
 # 진입 시점 stale 거부와 preflight/camera/prep 사이 race guard 양쪽에서 사용.
@@ -197,10 +199,15 @@ ESTOP_FILE="$ROOT_DIR/../.estop"
 check_estop_or_exit() {
   local stage="$1"
   local code="${2:-3}"
-  if [[ -f "$ESTOP_FILE" ]]; then
-    echo "[estop] E-STOP 파일 감지: $ESTOP_FILE" >&2
-    echo "[estop] $stage 단계 차단. 하드웨어 / 모터 상태를 확인한 뒤 제거:" >&2
-    echo "          rm \"$ESTOP_FILE\"" >&2
+  if [[ -f "$ESTOP_FILE" ]] || [[ -f "$USER_ESTOP_FILE" ]]; then
+    if [[ -f "$ESTOP_FILE" ]]; then
+      echo "[estop] E-STOP 파일 감지: $ESTOP_FILE" >&2
+      echo "[estop] $stage 단계 차단. 하드웨어 / 모터 상태를 확인한 뒤 제거:" >&2
+      echo "          rm \"$ESTOP_FILE\"" >&2
+    else
+      echo "[estop] 사용자 E-STOP 파일 감지: $USER_ESTOP_FILE" >&2
+      echo "[estop] $stage 단계 차단. E-STOP 해제 후 재시도하세요." >&2
+    fi
     exit "$code"
   fi
 }
@@ -916,11 +923,16 @@ for ((i=1; i<=NUM_EPISODES; i++)); do
   fi
 
   # ESTOP file watch — 별도 polling 으로 분리.
+  # 워치독(.estop) 과 사용자 트리거(.estop_user) 모두 감시.
   estop_seen=false
   while kill -0 "$CMD_PID" 2>/dev/null; do
-    if [[ -f "$ESTOP_FILE" ]]; then
+    if [[ -f "$ESTOP_FILE" ]] || [[ -f "$USER_ESTOP_FILE" ]]; then
       echo
-      echo "[estop] E-STOP 파일 감지: $ESTOP_FILE"
+      if [[ -f "$USER_ESTOP_FILE" ]]; then
+        echo "[estop] 사용자 E-STOP 파일 감지: $USER_ESTOP_FILE"
+      else
+        echo "[estop] E-STOP 파일 감지: $ESTOP_FILE"
+      fi
       echo "[estop] final_park 를 건너뛰고 정책 프로세스를 즉시 종료합니다."
       FINAL_PARK_DONE=true
       estop_seen=true
