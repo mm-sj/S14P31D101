@@ -604,9 +604,9 @@ def _execute_goto(side: str, point: dict, duration_override: Optional[float] = N
     lift_offset_deg: shoulder_lift에 더할 각도 (+= 올라감). 바닥 긁힘 방지용.
     via_home: True이면 목표 자세로 이동하기 전에 홈 포즈를 경유한다 (기본 ON).
               config/lerobot/home_pose_{side}.json 가 없으면 자동 스킵.
-              장애물 회피 필요 없을 때는 --no-via-home 으로 비활성화 가능.
+    arm_daemon이 실행 중이면 소켓 경로 사용 (~0.1s), 없으면 subprocess fallback (~10s).
     """
-    import sys
+    from robot import arm_daemon as _daemon_mod
 
     label = point.get("label", "?")
     target_pose = dict(point["pose"])
@@ -618,12 +618,18 @@ def _execute_goto(side: str, point: dict, duration_override: Optional[float] = N
 
     print(f"\n목표 자세: '{label}'  (이동 시간 {dur}s)")
 
-    # 현재 관절 읽기
+    # ── 현재 관절 읽기 (데몬 우선 — 포트 충돌 방지) ──────────────────
+    _daemon_up = _daemon_mod.is_running(side)
     print("현재 관절 읽는 중...")
     try:
-        current_pose = _capture_current_pose(side)
+        if _daemon_up:
+            resp = _daemon_mod.send_cmd(side, {"op": "read"}, timeout=5.0)
+            if resp.get("status") != "ok":
+                raise RuntimeError(f"daemon read 실패: {resp}")
+            current_pose = {k: float(v) for k, v in resp["pose"].items()}
+        else:
+            current_pose = _capture_current_pose(side)
     except Exception as e:
-        # sys.exit 사용 금지: 호출자(데모 루프 등)가 정리할 수 있도록 예외로 전파
         raise RuntimeError(f"현재 관절 읽기 실패 (side={side}): {e}") from e
 
     if not _safety_check(current_pose, target_pose,
@@ -632,7 +638,51 @@ def _execute_goto(side: str, point: dict, duration_override: Optional[float] = N
         print("취소.")
         return
 
-    # ── 홈 경유 여부 결정 ─────────────────────────────────────────────
+    # ── 데몬 경로 (빠른 경로) ─────────────────────────────────────────
+    if _daemon_up:
+        print(f"  [데몬] /tmp/arm_daemon_{side}.sock 사용")
+        if via_home:
+            home_pose = _load_home_pose(side)
+            if home_pose is not None:
+                current_lift = current_pose.get("shoulder_lift", 0.0)
+                current_elbow = current_pose.get("elbow_flex", 0.0)
+                skip = (current_lift < HOME_SKIP_LIFT_THRESHOLD_DEG
+                        and abs(current_elbow) < HOME_SKIP_ELBOW_THRESHOLD_DEG)
+                if skip:
+                    print(
+                        f"[via_home] 스킵 — shoulder_lift={current_lift:.1f}°"
+                        f" elbow_flex={current_elbow:.1f}° (모두 임계값 미만)"
+                    )
+                else:
+                    print(
+                        f"[via_home] 홈 경유 ({HOME_POSE_MOVE_DURATION_S}s)..."
+                    )
+                    r = _daemon_mod.send_cmd(
+                        side,
+                        {"op": "goto", "pose": home_pose, "duration_s": HOME_POSE_MOVE_DURATION_S},
+                        timeout=HOME_POSE_MOVE_DURATION_S + 10.0,
+                    )
+                    if r.get("status") != "ok":
+                        print(f"  → 홈 이동 실패: {r}")
+                        return
+            else:
+                print(f"[via_home] home_pose_{side}.json 없음, 경유 스킵")
+
+        print(f"이동 중 ({dur}s)...")
+        r = _daemon_mod.send_cmd(
+            side,
+            {"op": "goto", "pose": target_pose, "duration_s": dur},
+            timeout=dur + 10.0,
+        )
+        if r.get("status") == "ok":
+            print("  → 이동 완료 ✅ (토크 유지)")
+        else:
+            print(f"  → 실패: {r}")
+        return
+
+    # ── subprocess 경로 (데몬 없을 때 fallback) ───────────────────────
+    print("  [fallback] 데몬 미실행 — subprocess 사용 (약 10s 오버헤드)")
+
     via_json_path: Optional[str] = None
     if via_home:
         home_pose = _load_home_pose(side)
@@ -651,7 +701,6 @@ def _execute_goto(side: str, point: dict, duration_override: Optional[float] = N
                     f"[via_home] 홈 경유 — shoulder_lift={current_lift:.1f}°"
                     f" elbow_flex={current_elbow:.1f}°"
                 )
-                # 홈 포즈를 임시 파일로 저장해 --via 옵션으로 전달
                 home_tmp = tempfile.NamedTemporaryFile(
                     mode="w", suffix=".json", delete=False, dir="/tmp"
                 )
@@ -662,7 +711,6 @@ def _execute_goto(side: str, point: dict, duration_override: Optional[float] = N
         else:
             print(f"[via_home] home_pose_{side}.json 없음, 경유 스킵")
 
-    # ── 단일 subprocess로 이동 (경유 포함) ───────────────────────────
     async def _run():
         port, robot_id = _get_robot_port_id(side)
         python_bin = str(ROOT_DIR / ".venv" / "bin" / "python")
@@ -747,6 +795,29 @@ def _cli_release_torque(side: str) -> None:
     bus.disable_torque()
     bus.disconnect()
     print(f"[{side}] 토크 해제 완료. 팔을 자유롭게 움직일 수 있습니다.")
+
+
+def _cli_enable_torque(side: str) -> None:
+    """현재 위치 그대로 토크 활성화 — 팔을 현재 자세로 고정."""
+    from lerobot.motors import Motor, MotorNormMode
+    from lerobot.motors.feetech import FeetechMotorsBus
+
+    port, _ = _get_robot_port_id(side)
+    bus = FeetechMotorsBus(
+        port=port,
+        motors={
+            "shoulder_pan":  Motor(1, "sts3215", MotorNormMode.DEGREES),
+            "shoulder_lift": Motor(2, "sts3215", MotorNormMode.DEGREES),
+            "elbow_flex":    Motor(3, "sts3215", MotorNormMode.DEGREES),
+            "wrist_flex":    Motor(4, "sts3215", MotorNormMode.DEGREES),
+            "wrist_roll":    Motor(5, "sts3215", MotorNormMode.DEGREES),
+            "gripper":       Motor(6, "sts3215", MotorNormMode.DEGREES),
+        },
+    )
+    bus.connect()
+    bus.enable_torque()
+    bus.disconnect(disable_torque=False)
+    print(f"[{side}] 토크 활성화 완료. 팔이 현재 자세로 고정됩니다.")
 
 
 def _scan_pick_pixel_via_click(image_bgr) -> Optional[tuple[int, int]]:
@@ -1068,7 +1139,9 @@ if __name__ == "__main__":
     parser.add_argument("--record",      action="store_true", help="현재 자세를 그리드에 기록")
     parser.add_argument("--scan",        action="store_true", help="대화형 수집 모드 (팔 이동 후 Enter, cv2 클릭으로 픽셀 지정)")
     parser.add_argument("--type-pixel",  action="store_true", help="--scan 클릭 모드 끄고 키보드로 'px py' 입력 (fallback)")
-    parser.add_argument("--release",     action="store_true", help="토크 해제 (팔 자유 이동)")
+    parser.add_argument("--release",        action="store_true", help="토크 해제 (팔 자유 이동)")
+    parser.add_argument("--enable-torque",  action="store_true", help="현재 자세 그대로 토크 활성화 (팔 고정)")
+    parser.add_argument("--home",           action="store_true", help="홈 포즈로 이동 (home_pose_{side}.json)")
     parser.add_argument("--list",        action="store_true", help="그리드 목록 출력")
     parser.add_argument("--test",        action="store_true", help="그리드 자세 순회 이동 테스트")
     parser.add_argument("--goto",        metavar="LABEL",     help="지정 레이블 자세로 이동 (안전 체크 포함)")
@@ -1087,6 +1160,17 @@ if __name__ == "__main__":
 
     if args.release:
         _cli_release_torque(args.side)
+    elif args.enable_torque:
+        _cli_enable_torque(args.side)
+    elif args.home:
+        home_pose = _load_home_pose(args.side)
+        if home_pose is None:
+            print(f"[오류] home_pose_{args.side}.json 없음")
+            sys.exit(1)
+        dummy = {"label": f"home_{args.side}", "pose": home_pose,
+                 "robot_pos": {"x": 0, "y": 0, "z": 0}, "move_duration_s": 3.0}
+        _execute_goto(args.side, dummy, duration_override=args.duration,
+                      lift_offset_deg=0.0, via_home=False)
     elif args.scan:
         _cli_scan(args.side, click_mode=not args.type_pixel)
     elif args.record:

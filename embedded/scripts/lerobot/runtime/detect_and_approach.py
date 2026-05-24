@@ -271,6 +271,8 @@ def main():
                         help="감지 결과 이미지를 /tmp/detect_result.png 에 저장")
     parser.add_argument("--log", action="store_true",
                         help=f"실행 결과를 {LOG_PATH} / .json 에 저장 (기본 OFF)")
+    parser.add_argument("--duration", type=float, default=None,
+                        help="이동 시간 (초, 기본: 그리드 저장값 사용)")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.DEBUG, format="%(asctime)s %(message)s",
@@ -285,20 +287,27 @@ def main():
         "args": vars(args),
     }
 
+    t_total = time.perf_counter()
+
     log.info("=== 탑캠 프레임 취득 ===")
+    t0 = time.perf_counter()
     frames = _grab_frames()
+    t_grab = time.perf_counter() - t0
     if frames is None:
         log.error("[오류] 프레임 취득 실패")
         sys.exit(1)
     color, depth, intr = frames
-    log.info(f"  color: {color.shape}  depth: {depth.shape}")
+    log.info(f"  color: {color.shape}  depth: {depth.shape}  [{t_grab*1000:.0f}ms]")
 
     log.info(f"\n=== YOLO 감지 (class={args.class_id}) ===")
     _detect_object._save_debug = args.save_debug
+    t0 = time.perf_counter()
     cam_xyz, pixel = _detect_object(color, depth, intr, args.class_id, args.conf)
+    t_yolo = time.perf_counter() - t0
     if cam_xyz is None:
         log.error("[실패] 물체를 감지하지 못했습니다.")
         sys.exit(1)
+    log.info(f"  [YOLO {t_yolo*1000:.0f}ms]")
 
     run_info["pixel"] = pixel
     run_info["cam_xyz"] = list(cam_xyz)
@@ -310,9 +319,11 @@ def main():
         log.error(f"[오류] 캘리브레이션 로드 실패: {e}")
         sys.exit(1)
 
+    t0 = time.perf_counter()
     robot_xyz = cal.transform(list(cam_xyz))
+    t_calib = time.perf_counter() - t0
     run_info["robot_xyz"] = list(robot_xyz)
-    log.info(f"  로봇 프레임: x={robot_xyz[0]:.4f}  y={robot_xyz[1]:.4f}  z={robot_xyz[2]:.4f}")
+    log.info(f"  로봇 프레임: x={robot_xyz[0]:.4f}  y={robot_xyz[1]:.4f}  z={robot_xyz[2]:.4f}  [{t_calib*1000:.2f}ms]")
 
     log.info(f"\n=== 접근 포즈 탐색 ===")
     grid = ApproachPoseGrid.load(args.side)
@@ -322,11 +333,13 @@ def main():
 
     pos_dict = {"x": robot_xyz[0], "y": robot_xyz[1], "z": robot_xyz[2]}
     calib_R_t = (np.asarray(cal._R), np.asarray(cal._t))
+    t0 = time.perf_counter()
     nearest = grid.interpolate_pose(
         pos_dict, k=4,
         cam_xy=(cam_xyz[0], cam_xyz[1]),
         calib_R_t=calib_R_t,
     )
+    t_grid = time.perf_counter() - t0
     rp = nearest["robot_pos"]
     dist = float(np.linalg.norm(
         np.array([rp["x"], rp["y"]]) - np.array([robot_xyz[0], robot_xyz[1]])
@@ -335,8 +348,16 @@ def main():
     run_info["interp_pos"] = rp
     run_info["interp_pose"] = nearest["pose"]
     run_info["xy_dist_mm"] = round(dist * 1000, 1)
-    log.info(f"  → '{nearest['label']}'  interp_pos=({rp['x']:.3f},{rp['y']:.3f})  XY거리={dist*1000:.0f}mm")
+    log.info(f"  → '{nearest['label']}'  interp_pos=({rp['x']:.3f},{rp['y']:.3f})  XY거리={dist*1000:.0f}mm  [{t_grid*1000:.1f}ms]")
     log.info(f"  보간 자세: {nearest['pose']}")
+
+    t_pipeline = time.perf_counter() - t_total
+    log.info(f"\n=== 타이밍 요약 ===")
+    log.info(f"  프레임 취득:     {t_grab*1000:.0f}ms")
+    log.info(f"  YOLO 추론:       {t_yolo*1000:.0f}ms")
+    log.info(f"  캘리브레이션:    {t_calib*1000:.2f}ms")
+    log.info(f"  그리드 탐색:     {t_grid*1000:.1f}ms")
+    log.info(f"  합계 (명령 전):  {t_pipeline*1000:.0f}ms")
 
     # 그리드 범위 밖 경고 (가장 가까운 점이 150mm 이상 떨어져 있으면 정확도 보장 불가)
     GRID_MAX_DIST_MM = 150.0
@@ -365,9 +386,20 @@ def main():
         return
 
     log.info(f"\n=== 팔 이동 (lift-offset={args.lift_offset}°) ===")
+    t0 = time.perf_counter()
     _execute_goto(args.side, nearest,
-                  duration_override=None,
-                  lift_offset_deg=args.lift_offset)
+                  duration_override=args.duration,
+                  lift_offset_deg=args.lift_offset,
+                  via_home=False)
+    t_move = time.perf_counter() - t0
+    t_total_all = time.perf_counter() - t_total
+    log.info(f"\n=== 전체 타이밍 ===")
+    log.info(f"  프레임 취득:     {t_grab*1000:.0f}ms")
+    log.info(f"  YOLO 추론:       {t_yolo*1000:.0f}ms")
+    log.info(f"  캘리브레이션:    {t_calib*1000:.2f}ms")
+    log.info(f"  그리드 탐색:     {t_grid*1000:.1f}ms")
+    log.info(f"  팔 이동:         {t_move*1000:.0f}ms")
+    log.info(f"  총합:            {t_total_all*1000:.0f}ms")
 
 
 if __name__ == "__main__":
