@@ -75,7 +75,7 @@ logger = logging.getLogger("policy_daemon")
 
 
 class EstopError(RuntimeError):
-    """Raised when /tmp/.estop is observed during policy execution."""
+    """Raised when /tmp/.estop_user is observed during policy execution."""
 
 
 class RestPoseError(RuntimeError):
@@ -1034,7 +1034,6 @@ class PolicyRuntime:
                 logger.exception("Post-run rest pose 중 예상 외 예외 — done 유지")
             return {"status": "done", "dataset_repo_id": repo_id}
         except EstopError:
-            events["exit_early"] = True
             return {"status": "estop"}
         except Exception as exc:  # noqa: BLE001
             # 실패 시 로봇 상태 미지 — 자동 rest 이동 안 함 (운영자 수동 개입 필요)
