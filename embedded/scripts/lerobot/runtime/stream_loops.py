@@ -211,6 +211,8 @@ async def _perception_stream_loop(state: DaemonState) -> None:
 
     type=="perception" 메시지가 오면 state.latest_perception 갱신.
     _joint_stream_loop 과 동일 WS 재연결 패턴.
+    heartbeat 를 5초마다 전송해 server.py watchdog(20초) 이 이 연결을
+    끊고 .estop 파일을 생성하는 것을 방지한다.
     """
     import websockets
     from websockets.exceptions import ConnectionClosed
@@ -221,14 +223,30 @@ async def _perception_stream_loop(state: DaemonState) -> None:
         try:
             async with websockets.connect(ws_uri) as ws:
                 logger.info("Perception stream connected to %s", ws_uri)
+                last_hb_time = 0.0
                 while True:
+                    # heartbeat 전송 — _joint_stream_loop 과 동일 패턴
+                    now = asyncio.get_event_loop().time()
+                    if now - last_hb_time >= 5.0:
+                        try:
+                            await ws.send(json.dumps({"type": "heartbeat"}, ensure_ascii=False))
+                        except ConnectionClosed as e:
+                            logger.warning("Perception stream closed during heartbeat, reconnecting: %s", e)
+                            break
+                        except Exception:
+                            pass
+                        last_hb_time = now
+
                     try:
-                        raw = await ws.recv()
+                        # recv 에 timeout 을 걸어 heartbeat 전송 기회를 확보
+                        raw = await asyncio.wait_for(ws.recv(), timeout=4.0)
                         msg = json.loads(raw)
                         if msg.get("type") == "perception":
                             objects = msg.get("objects") or []
                             state.latest_perception = objects
                             state.perception_history.append(list(objects))
+                    except asyncio.TimeoutError:
+                        continue  # timeout → heartbeat 체크로 복귀
                     except ConnectionClosed as e:
                         logger.warning("Perception stream closed, reconnecting: %s", e)
                         break

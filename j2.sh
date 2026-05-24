@@ -29,6 +29,11 @@ export TASK_DEBUG_CSV=/tmp/task_motors.csv
 
 export POLICY_DAEMON
 
+# 시연용 ACT 정책 사전 캐시 — daemon 부팅 시 cold load 완료 후 socket 오픈.
+# 미설정 시 첫 mode_switch 때 cold load(~16s) 발생. 아래 목록은 MODE_STEPS 전체 프로필.
+# (kboard_create_bimanual 은 POLICY_DAEMON_PROFILE 기본값으로 이미 포함)
+export POLICY_PROFILES_PRELOAD="${POLICY_PROFILES_PRELOAD:-buds_remove,card_remove,wm_remove,game_mode_bimanual}"
+
 # S14P31D101-363: 모든 자식 stdout/stderr 를 /tmp/j2.log 로 tee → 진단용.
 # - PYTHONUNBUFFERED=1: Python 출력 buffering 끔 (실시간 tee).
 # - `: > "$LOG"`: 매 실행마다 truncate (이전 잔재 헷갈림 방지).
