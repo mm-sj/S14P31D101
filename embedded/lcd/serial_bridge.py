@@ -21,7 +21,9 @@ import serial
 logger = logging.getLogger("lcd.serial_bridge")
 
 DEFAULT_PORT = "/dev/ttyUSB0"
-DEFAULT_BAUD = 115200
+# 펌웨어 jabis.h.ino v3.4.2 의 Serial.begin(921600) 과 일치시켜야 한다.
+# 115200 으로 잡으면 모든 바이트가 garbage 로 디코드되어 touch_event 가 전혀 파싱되지 않는다.
+DEFAULT_BAUD = 921600
 RECONNECT_DELAY = 2.0
 
 
