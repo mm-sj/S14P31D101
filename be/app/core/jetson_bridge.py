@@ -161,22 +161,24 @@ async def run_bridge():
                         # 음성/LCD 터치 등으로 발생한 긴급 정지를 감지하여 알림 + LCD 갱신
                         elif msg_type == "e_stop":
                             reason = msg.get("data", {}).get("reason", "알 수 없는 원인")
-                            # 웹 UI에서 누른 것은 API에서 이미 알림을 보냈으므로 중복 전송 방지
-                            if reason != "Web UI Button":
-                                state_manager.update_state({"e_stopped": True, "mode": "idle"})
-                                noti = {"type": "notification", "message": f"🚨 [음성 감지] 긴급 정지 발동! ({reason}) 🚨"}
-                                await _relay(json.dumps(noti))
-                                # FE 시스템 로그에 상세 출력
-                                await broadcast_to_fe({
-                                    "type": "log",
-                                    "data": {"level": "critical", "message": f"🚨 [긴급 정지 발동] 사유: {reason}"}
-                                })
-                                # 1호기 LCD 갱신 — 웹 UI 경로와 동일하게 디바이스 채널로 push
-                                try:
-                                    from app.core.outbound import jetson_one
-                                    await jetson_one.show_estop(reason=reason)
-                                except Exception:
-                                    logger.exception("[bridge] jetson_one.show_estop 실패")
+                            # 웹 UI에서 누른 것은 API에서 이미 알림과 e_stop broadcast를 보냈으므로
+                            # 2호기 echo를 FE에 relay하면 중복이 됨 → continue로 skip
+                            if reason == "Web UI Button":
+                                continue
+                            state_manager.update_state({"e_stopped": True, "mode": "idle"})
+                            noti = {"type": "notification", "message": f"🚨 [긴급 정지 발동] ({reason}) 🚨"}
+                            await _relay(json.dumps(noti))
+                            # FE 시스템 로그에 상세 출력
+                            await broadcast_to_fe({
+                                "type": "log",
+                                "data": {"level": "critical", "message": f"🚨 [긴급 정지 발동] 사유: {reason}"}
+                            })
+                            # 1호기 LCD 갱신 — 웹 UI 경로와 동일하게 디바이스 채널로 push
+                            try:
+                                from app.core.outbound import jetson_one
+                                await jetson_one.show_estop(reason=reason)
+                            except Exception:
+                                logger.exception("[bridge] jetson_one.show_estop 실패")
 
                         # E-Stop 해제도 동일하게 처리 (1호기 LCD 정상 화면 복귀)
                         elif msg_type == "e_stop_resume":
@@ -186,6 +188,13 @@ async def run_bridge():
                                 "type": "log",
                                 "data": {"level": "info", "message": "🟢 [긴급 정지 해제] 로봇 상태 복귀 완료"}
                             })
+                            # FE eStopped 상태 동기화 — FE는 e_stop_resume 타입을 처리하지 않으므로
+                            # e_stop(eStopped=false) 포맷으로 명시 전달
+                            try:
+                                from app.core.outbound import dashboard
+                                await dashboard.broadcast_estop(False)
+                            except Exception:
+                                logger.exception("[bridge] dashboard.broadcast_estop(False) 실패")
                             try:
                                 from app.core.outbound import jetson_one
                                 await jetson_one.hide_estop()
