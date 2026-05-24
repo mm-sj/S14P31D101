@@ -228,6 +228,7 @@ async def _perception_stream_loop(state: DaemonState) -> None:
                         if msg.get("type") == "perception":
                             objects = msg.get("objects") or []
                             state.latest_perception = objects
+                            state.perception_history.append(list(objects))
                     except ConnectionClosed as e:
                         logger.warning("Perception stream closed, reconnecting: %s", e)
                         break

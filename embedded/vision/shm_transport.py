@@ -208,6 +208,18 @@ class SharedMemoryReader:
         )
 
         self._last_seen_id = 0
+
+        # reader는 SHM 소유자가 아니므로 resource_tracker 등록 해제.
+        # Python SharedMemory는 create=False 시에도 resource_tracker에 등록해
+        # 프로세스 종료 시 shm_unlink()를 호출한다 — writer(camera_daemon)가 살아있어도.
+        # 해제하지 않으면 reader 프로세스 재시작마다 /dev/shm/camera_* 이름이 삭제된다.
+        # 참고: https://bugs.python.org/issue39959
+        try:
+            from multiprocessing import resource_tracker as _rt
+            _rt.unregister(self._shm._name, "shared_memory")
+        except Exception:
+            pass
+
         logger.info(
             "[%s] SHM reader 연결 (%dx%d×%d, name=%s)",
             camera_id, width, height, channels, name,

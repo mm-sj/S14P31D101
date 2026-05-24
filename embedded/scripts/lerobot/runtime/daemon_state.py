@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import logging
 import time
 
@@ -33,6 +34,8 @@ class DaemonState:
         self.is_inferring: bool = False
         # 1호기 top_yolo_runner → server.py perception broadcast 캐시
         self.latest_perception: list[dict] | None = None
+        # 안정 감지 판단용 — 최근 10개 perception 스냅샷 (deque)
+        self.perception_history: collections.deque = collections.deque(maxlen=10)
 
     async def get_runtime(self, profile: str) -> PolicyRuntime:
         """boot 또는 robot 자체를 새로 빌드해야 하는 경우 (cold start)."""

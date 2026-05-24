@@ -382,7 +382,7 @@ class PolicyRuntime:
 
         logger.info("Follower rest pose 이동 완료 (sides=%s)", list(targets.keys()))
 
-    def run(self, task_id: str = "daemon", on_observation=None) -> dict[str, str]:
+    def run(self, task_id: str = "daemon", on_observation=None, skip_initial_rest_check: bool = False) -> dict[str, str]:
         if _estop_seen():
             return {"status": "estop"}
 
@@ -394,21 +394,19 @@ class PolicyRuntime:
 
         self._arm_estop_guard()
         # 정책 시작 직전 active arm 이 rest pose 인지 검증 (read-only).
-        # task 시작 자세 보장은 "이전 task 의 post-run rest 이동" 이 책임.
-        # 첫 task 진입 직전엔 운영자가 follower_rest.py 로 정렬 (j2.sh 정지 상태).
-        # mismatch 면 RestPoseError → status='error' 반환 → ACT 가 임의 자세에서
-        # 시작해 큰 delta 누적으로 폭주하는 사고 (S14P31D101-363) 차단.
-        try:
-            self._check_at_follower_rest()
-        except RestPoseError as exc:
-            logger.warning("Pre-run rest pose 미정렬 감지 → rest pose 로 자동 정렬 시도 (이유: %s)", exc)
+        # phase1_auto처럼 의도적으로 비-rest 자세에서 시작하는 경우 skip_initial_rest_check=True.
+        if not skip_initial_rest_check:
             try:
-                self._goto_follower_rest(duration_s=4.0)
                 self._check_at_follower_rest()
-                logger.info("자동 rest pose 정렬 및 검증 성공")
-            except Exception as auto_exc:
-                logger.error("자동 rest pose 정렬 실패 — inference 진입 거부: %s", auto_exc)
-                return {"status": "error", "msg": f"rest_pose_failed: {auto_exc}"}
+            except RestPoseError as exc:
+                logger.warning("Pre-run rest pose 미정렬 감지 → rest pose 로 자동 정렬 시도 (이유: %s)", exc)
+                try:
+                    self._goto_follower_rest(duration_s=4.0)
+                    self._check_at_follower_rest()
+                    logger.info("자동 rest pose 정렬 및 검증 성공")
+                except Exception as auto_exc:
+                    logger.error("자동 rest pose 정렬 실패 — inference 진입 거부: %s", auto_exc)
+                    return {"status": "error", "msg": f"rest_pose_failed: {auto_exc}"}
 
         # ACT task 종료 자세 (done pose) 로드 — inference_loop 에 전달.
         # idle (rest) 자세와 다른 별도 JSON. capture: follower_rest.py --kind done

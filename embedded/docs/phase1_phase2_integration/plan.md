@@ -1,52 +1,52 @@
 # Phase 1 + Phase 2 통합 구현
 
 - **Jira**: S14P31D101-376 (관련)
-- **Branch**: challenge
+- **Branch**: S14P31D101-376-phase1-phase2-integration
 - **Worktree**: /home/gunho/S14P31D101/embedded
-- **Status**: Step 1 PASS — policy_daemon에 phase1 액션 통합 구현 시작
-- **Last update**: 2026-05-24 06:25 Asia/Seoul
+- **Status**: HOLD — 전시회 전 데이터 재수집 우선. 현재까지 구현 전부 커밋 보존.
+- **Last update**: 2026-05-24 19:05 Asia/Seoul
 
 ## Goal
 
-YOLO 기반 거친 접근(Phase 1) + ACT 정밀 조작(Phase 2) 를 하나의 파이프라인으로 연결.
+YOLO 기반 거친 접근(Phase 1) + ACT 정밀 조작(Phase 2)을 하나의 파이프라인으로 연결.
 성공 기준: 탑캠이 물체를 감지하면 팔이 자동 접근하고, 접근 완료 후 ACT가 정밀 조작까지 수행.
 
 ## Locked decisions
 
-- YOLO는 policy_daemon 프로세스 내부에서 실행 — PyTorch 중복 로드 차단 (+624MB → +45MB)
-- YOLO는 원본 이미지(640×480)에서 실행, ACT는 ROI 변환 이미지로 추론 — 두 좌표계 독립
-- ROI 변환은 apply_roi_patch()가 robot.get_observation() monkey-patch로 처리 (2026-05-24 추가)
-- 순차 실행: Phase 1 중 YOLO 로드 → Phase 1 완료 후 del model → Phase 2 ACT 추론
-- policy_daemon은 항상 bi_so_follower 빌드, ARM_SIDE env로 단팔/양팔 분기
+- YOLO는 1호기 top_yolo_runner 이용 — policy_daemon에서 직접 YOLO 로드 X
+- perception 데이터는 server.py WS(port 9000) 구독으로 수신 (_perception_stream_loop)
+- 팔 이동은 bus.sync_write smoothstep 직접 사용 (서브프로세스 포트 충돌 회피)
+- policy_daemon은 6개 모듈로 분리 (커밋 d9e9b42)
+- position_3d null 시: bbox center + 고정 깊이(0.55m)로 cam_xy 추정
+- phase1_auto: 마우스 안정 감지 → wm_remove, 키보드 → kboard_create_bimanual 자동 라우팅
+- skip_initial_rest_check=True: phase1_auto → ACT 진입 시 rest pose 우회
+- ACT inference FPS: Jetson에서 실제 5~6Hz (30Hz 목표 미달) — GPU + 카메라 파이프라인 병목
+- 조기 종료 임계값: TASK_STABLE_THRESHOLD=8.0°, TASK_MAX_TIME_S=90s (host.local.env)
 
-## Open questions
+## HOLD 이유
 
-- Phase 1 완료 조건: _execute_goto 이동 완료 = done으로 처리할지, 아니면 실제 관절 위치 확인할지
-- 양팔 동시 Phase 1: 왼팔 감지 완료 / 오른팔 감지 완료 시점이 다를 때 Phase 2 트리거 타이밍
-- LEROBOT_ROI_ENABLE 환경변수 — phase1 액션 실행 시 자동으로 설정할지 caller 책임으로 둘지
+전시회 대응을 위해 jetson2_master(시연 환경)로 복귀하고 데이터를 더 깔끔하게 재수집하기로 팀 결정.
+이 브랜치의 모든 변경사항은 커밋/push로 보존. 전시회 후 재개 예정.
 
-## Phases
+## 완료된 구현
 
-1. **[DONE]** ROI 변환 준비 — apply_roi_patch() policy_daemon _install_safety_patches()에 통합
-2. **[DONE]** Step 1 검증 — 탑캠 원본 YOLO + ROI crop 독립 동작 확인 (step1_verify_yolo_roi.py PASS)
-3. **[IN PROGRESS]** policy_daemon phase1 액션 — YOLO 내부 로드 + 감지+IDW이동 + 완료 후 del
-4. **[TODO]** Phase 1 → Phase 2 핸드오프 — phase1 완료 시 자동 run 트리거
-5. **[TODO]** Step 2 좌표 공간 변환 — original ↔ ROI 공간 변환 함수 + 단위 테스트
-6. **[TODO]** 통합 e2e 테스트 — 탑캠 감지 → 접근 → ACT 정밀 조작 전체 흐름
+1. **[DONE]** Bug 017 fix — SHM resource_tracker unregister (shm_transport.py)
+2. **[DONE]** phase1 소켓 액션 — YOLO perception → IDW 보간 → 팔 접근 이동 (PASS)
+3. **[DONE]** phase1_auto 소켓 액션 — 마우스/키보드 자동 감지 → Phase 1 → Phase 2 핸드오프
+4. **[DONE]** perception_history deque — 안정 감지를 위한 최근 10개 스냅샷 이력
+5. **[DONE]** skip_initial_rest_check — approach→ACT 직접 진입 (rest detour 제거)
+6. **[DONE]** policy_daemon 6모듈 분리 (커밋 d9e9b42)
 
-## Next action
+## 미완료 / 재개 시 우선순위
 
-policy_daemon.py에 `"action": "phase1"` 소켓 핸들러 추가:
-- 내부에서 YOLO 로드 (ultralytics lazy import, +45MB)
-- NetworkCameraClient로 탑캠 프레임 취득
-- YOLO 감지 → cam_xy → IDW → _execute_goto
-- 완료 후 del model + gc.collect()
-- 반환: {"status": "done", "detections": [...], "side": "left"|"right"|"both"}
+1. **ACT FPS 병목** — fastpath(n_action_steps=40)는 구현돼 있으나 카메라 파이프라인이 매 스텝 실행됨. 큐 팝 스텝에서 카메라 read 스킵하면 30Hz 가능.
+2. **approach pose → ACT 학습 데이터** — 현재 모델은 rest pose 시작 기준. approach 자세에서 시작하는 에피소드 추가 수집 필요.
+3. **e2e 통합 테스트** — 단일 마우스 한 개 놓고 phase1_auto 전체 파이프라인 검증.
+4. **좌표 정밀도 개선** — lift_offset 튜닝, 접근 정확도 개선.
 
 ## References
 
 - [history.md](./history.md)
-- [기존 계획서](../phase1_phase2_integration_plan.md)
-- [step1_verify_yolo_roi.py](../../scripts/lerobot/runtime/step1_verify_yolo_roi.py)
-- [detect_and_approach.py](../../scripts/lerobot/runtime/detect_and_approach.py)
-- [apply_roi_patch.py](../../scripts/lerobot/runtime/apply_roi_patch.py)
+- [Bug 017](../bug/lerobot/017_shm_color_deleted_by_resource_tracker.md)
+- [6개 모듈](../../scripts/lerobot/runtime/) — daemon_config.py, daemon_state.py, policy_runtime.py, phase1_runner.py, stream_loops.py, policy_daemon.py
+- 복귀 브랜치: jetson2_master (시연/전시회 환경)

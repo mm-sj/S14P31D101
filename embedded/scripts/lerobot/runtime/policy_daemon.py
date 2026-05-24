@@ -33,7 +33,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(level
 logger = logging.getLogger("policy_daemon")
 
 from daemon_state import DaemonState
-from phase1_runner import _run_phase1
+from phase1_runner import _run_phase1, _run_phase1_auto
 from policy_runtime import PolicyRuntime
 from stream_loops import _idle_stream_loop, _joint_stream_loop, _perception_stream_loop
 
@@ -112,6 +112,63 @@ async def _handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWri
                         float(request.get("lift_offset", 15.0)),
                         dry_run,
                     )
+
+        elif action == "phase1_auto":
+            if state.runtime is None:
+                response = {"status": "error", "msg": "runtime not initialized"}
+            elif state.latest_perception is None:
+                response = {"status": "not_found", "msg": "perception 없음 — 1호기 top_yolo_runner 확인"}
+            else:
+                raw_dry_run = request.get("dry_run", False)
+                if isinstance(raw_dry_run, str):
+                    dry_run = raw_dry_run.strip().lower() in {"1", "true", "yes", "y", "on"}
+                else:
+                    dry_run = bool(raw_dry_run)
+
+                perception_snapshot = list(state.latest_perception)
+                history_snapshot = list(state.perception_history)
+
+                async with state._run_lock:
+                    # Phase 1: 접근 이동
+                    phase1_result = await asyncio.to_thread(
+                        _run_phase1_auto,
+                        state.runtime.robot,
+                        perception_snapshot,
+                        history_snapshot,
+                        dry_run,
+                    )
+
+                if phase1_result.get("status") != "done" or dry_run:
+                    response = phase1_result
+                else:
+                    # Phase 2: 접근 완료 → 목표 모델 자동 실행
+                    target_profile = phase1_result.get("target_profile", "")
+                    if not target_profile:
+                        response = {**phase1_result, "run_status": "skipped (no target_profile)"}
+                    else:
+                        swap_result = await state.swap_policy(target_profile)
+                        if swap_result.get("status") != "loaded":
+                            response = {**phase1_result, "run_status": "error", "run_msg": str(swap_result)}
+                        else:
+                            def _on_obs(obs: dict) -> None:
+                                prev = state.latest_obs
+                                state.latest_obs = {**prev, **obs} if prev else dict(obs)
+
+                            async with state._run_lock:
+                                state.is_inferring = True
+                                try:
+                                    run_result = await asyncio.to_thread(
+                                        state.runtime.run, "phase1_auto", _on_obs, True
+                                    )
+                                finally:
+                                    state.is_inferring = False
+                                    state.latest_obs = None
+
+                            response = {
+                                **phase1_result,
+                                "run_status": run_result.get("status"),
+                                "run_result": run_result,
+                            }
 
         elif action == "status":
             if state.runtime is None:
