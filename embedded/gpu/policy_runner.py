@@ -28,7 +28,7 @@ POLICY_MAP: dict[tuple[str, Optional[str]], tuple[str, str]] = {
     ("pick_and_place", "trash"):  ("pick_and_place_trash", "left"),
     ("push", "bottle"):           ("push_bottle", "left"),
     ("mount", "phone"):           ("phone_to_mount", "left"),
-    ("tap", None):                ("tap_desk", "right"),
+    ("tap", None):                ("tap_desk", "left"),
     ("wave_hand", None):          ("wave_hand", "right"),
 }
 

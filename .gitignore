@@ -213,6 +213,9 @@ lib64/
 # 예외: S14P31D101-368 PoC 의 공통 preprocessing 모듈 (Codex 6차 자문)
 !docs/yolo_lerobot/lib/
 !docs/yolo_lerobot/lib/*.py
+# 예외: FE 의 lib/ 는 shadcn cn() 헬퍼 등 정상 소스 디렉터리
+!fe/src/lib/
+!fe/src/lib/**
 parts/
 sdist/
 var/

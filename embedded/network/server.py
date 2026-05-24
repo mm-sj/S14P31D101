@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from gpu.arbiter import GpuArbiter
 from gpu.monitor import GpuMonitor
-from gpu.policy_runner import policy_preload_status, run_policy
+from gpu.policy_runner import policy_preload_status, resolve_policy, run_policy
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -46,9 +46,10 @@ MODE_STEPS: dict[str, list[tuple[str, str]]] = {
         ("코딩키보드 밀기", "kboard_create_bimanual"),
     ],
     # ── 게임 모드 ───────────────────────────────────────────────
+    # 2026-05-21 D-Day: 양팔 통합 1 task 로 단일화 (이전 2-step 은 rollback safe net 으로
+    # kboard_creat / bm_remove eval env 유지 — preload 에서만 제외).
     "game": [
-        ("split 키보드 가져다 놓기", "kboard_creat"),
-        ("검은 마우스 가져오기", "bm_remove"),
+        ("게임 세팅 통합", "game_mode_bimanual"),
     ],
     # ── 집중 모드 ───────────────────────────────────────────────
     # ML 모델 안 씀 — 항목 미정의 = MODE_STEPS.get("focus", []) → [] → 즉시 complete
@@ -208,6 +209,10 @@ class ConnectionManager:
 
 manager = ConnectionManager()
 ESTOP_FILE = Path(__file__).parent.parent.parent / ".estop"
+# 사용자 트리거(웹 버튼 / LCD 터치) 전용 e-stop 플래그.
+# policy_daemon 의 _estop_seen() 은 이 파일만 검사 → watchdog 자동 생성 ESTOP_FILE 의
+# swap pressure / 모드 전환 freeze 오발이 daemon 까지 전파되지 않음.
+USER_ESTOP_FILE = Path("/tmp/.estop_user")
 
 async def watchdog_loop():
     """백그라운드에서 1초마다 실행되는 생명 감시견(Watchdog) 로직"""
@@ -260,17 +265,34 @@ app = FastAPI(title="Jabis Jetson 2 API", version="1.0.0", lifespan=lifespan)
 
 
 async def _execute_policy(task_id: str, action: str, target: str, arm: Optional[str]) -> None:
-    """command 수신 후 LeRobot policy를 백그라운드 실행하고 결과를 broadcast."""
-    # 실행 시작 알림
+    """command 수신 후 policy_daemon socket 으로 라우팅 (legacy bash flow 우회).
+
+    2026-05-21 D-Day: drowsy tap → action=tap 흐름이 32_run_policy.sh subprocess 로
+    빠지면 ROBOT_PORT/TELEOP_PORT 가 없어 rc=2 fail. mode 시퀀스와 동일하게 daemon
+    socket 으로 swap_policy(miss=cold load) 시키면 production 흐름 재사용 가능.
+    """
+    mapping = resolve_policy(action, target)
+    if mapping is None:
+        msg = f"No policy mapping for action={action}, target={target}"
+        logger.warning(msg)
+        await manager.broadcast(json.dumps({
+            "type": "task_status",
+            "data": {"task_id": task_id, "status": "failed", "action": action,
+                     "target": target, "message": msg},
+        }, ensure_ascii=False))
+        return
+
+    policy_name, _default_arm = mapping
+
     await manager.broadcast(json.dumps({
         "type": "task_status",
-        "data": {"task_id": task_id, "status": "executing", "action": action},
+        "data": {"task_id": task_id, "status": "executing", "action": action,
+                 "target": target, "policy_name": policy_name},
     }, ensure_ascii=False))
 
-    result = await run_policy(action=action, target=target, arm=arm, task_id=task_id)
+    success, reason = await _run_policy_step(policy_name, action, task_id)
+    status = "complete" if success else "failed"
 
-    # 완료/실패 알림
-    status = "complete" if result["success"] else "failed"
     await manager.broadcast(json.dumps({
         "type": "task_status",
         "data": {
@@ -278,8 +300,8 @@ async def _execute_policy(task_id: str, action: str, target: str, arm: Optional[
             "status": status,
             "action": action,
             "target": target,
-            "policy_name": result["policy_name"],
-            "message": result["message"],
+            "policy_name": policy_name,
+            "message": reason,
         },
     }, ensure_ascii=False))
 
@@ -358,21 +380,21 @@ async def websocket_endpoint(websocket: WebSocket):
                 elif msg_type == "e_stop":
                     reason = json_data.get("data", {}).get("reason", "Unknown voice trigger")
                     logger.critical(f"🚨 [E-STOP 수신됨] 이유: {reason} 🚨")
-                    
-                    # 파일 기반 페일세이프 발동
-                    ESTOP_FILE.touch()
-                    logger.warning(f"Failsafe file created by command: {ESTOP_FILE}")
-                    
+
+                    # 사용자 트리거 전용 플래그 생성 (daemon 이 이 파일만 검사)
+                    USER_ESTOP_FILE.touch()
+                    logger.warning(f"User e-stop file created by command: {USER_ESTOP_FILE}")
+
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": "Successfully broadcasted E-STOP"}
                 elif msg_type == "e_stop_resume":
                     logger.info("E-Stop 해제 수신 → 전체 broadcast")
-                    
-                    # 파일 기반 페일세이프 해제
-                    if ESTOP_FILE.exists():
-                        ESTOP_FILE.unlink()
-                        logger.warning(f"Failsafe file removed: {ESTOP_FILE}")
-                        
+
+                    # 사용자 트리거 플래그 해제 → daemon 의 다음 inference cycle 재개
+                    if USER_ESTOP_FILE.exists():
+                        USER_ESTOP_FILE.unlink()
+                        logger.warning(f"User e-stop file removed: {USER_ESTOP_FILE}")
+
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
                     response = {"type": "ack", "message": "Successfully broadcasted e_stop_resume"}
                 elif msg_type == "perception":

@@ -199,12 +199,20 @@ async def run_bridge():
                     except json.JSONDecodeError:
                         logger.warning(f"[bridge] JSON 파싱 실패: {raw[:80]}")
 
+        except asyncio.CancelledError:
+            # uvicorn shutdown 시 task.cancel() → 정상 정지 경로.
+            # heartbeat / ws connection 정리 후 raise 로 loop 종료.
+            logger.info("[bridge] run_bridge cancelled — graceful shutdown")
+            if hb_task is not None:
+                hb_task.cancel()
+            _ws_connection = None
+            raise
         except ConnectionClosed as exc:
             close_reason = getattr(exc, "reason", "")
             if not close_reason and hasattr(exc, "rcvd") and exc.rcvd:
                 close_reason = getattr(exc.rcvd, "reason", "")
             close_reason = close_reason or "알 수 없는 연결 종료"
-            
+
             logger.warning(f"[bridge] 2호기 연결 종료 (사유: {close_reason}), 재접속 대기...")
             if hb_task is not None:
                 hb_task.cancel()
@@ -226,4 +234,8 @@ async def run_bridge():
             _seen_first_joint = False
             state_manager.update_state({"connection": "disconnected", "real_connection": False})
 
-        await asyncio.sleep(5)  # 재접속 대기
+        try:
+            await asyncio.sleep(5)  # 재접속 대기
+        except asyncio.CancelledError:
+            logger.info("[bridge] sleep 중 cancelled — graceful shutdown")
+            raise

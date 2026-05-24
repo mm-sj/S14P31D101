@@ -132,7 +132,9 @@ export function useJabisWebSocket() {
           }
 
           // E-Stop 상태 변경
-          // ⚠ Jetson 이 직접 보내는 e_stop 만 도달. BE REST 호출 시엔 미브로드캐스트.
+          // 두 경로 모두 도달:
+          //  1) BE REST(/api/e-stop) → dashboard.broadcast_estop({eStopped})
+          //  2) LCD 터치 → 2호기 server.py broadcast → BE jetson_bridge _relay → FE
           case 'e_stop': {
             const d = msg.data as EStopData | null;
             if (typeof d?.eStopped === 'boolean') {
@@ -266,9 +268,10 @@ export function useJabisWebSocket() {
     // 이미 연결된 상태면 무시
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
 
-    // WebSocket URL (Vite 프록시가 /ws를 백엔드로 전달)
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
+    // 프로덕션(Vercel)은 VITE_WS_URL로 직접 연결, 개발은 Vite 프록시(/ws) 사용
+    const wsUrl = import.meta.env.VITE_WS_URL
+      ? `${import.meta.env.VITE_WS_URL}/ws`
+      : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`;
 
     if (import.meta.env.DEV) {
       console.log('[WS] 연결 시도...', wsUrl);

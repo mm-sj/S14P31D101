@@ -98,11 +98,10 @@ class WSPublisher:
         """
         self._on_task_status = callback
 
-    def send_estop(self, reason: str = "Voice E-Stop") -> None:
-        """E-Stop 이벤트를 2호기로 즉시 발행. 음성 "멈춰" 키워드 핸들러에서 호출.
+    def send_estop(self, reason: str = "LCD Touch E-Stop") -> None:
+        """E-Stop 이벤트를 2호기로 즉시 발행. LCD 터치 핸들러(main.py)에서 호출.
 
         FE useJabisWebSocket 은 data.eStopped(camelCase) 로 게이팅하므로 source 에서 박아둠.
-        BE 의 snakeToCamel 변환은 어차피 통과시키지만, 모든 consumer 에게 self-describing payload 보장.
         """
         msg = {
             "type": "e_stop",
@@ -115,7 +114,7 @@ class WSPublisher:
             logger.warning("ws_publisher queue full, dropping e_stop")
 
     def send_estop_resume(self) -> None:
-        """E-Stop 해제를 2호기로 발행. LCD 터치 Resume에서 호출.
+        """E-Stop 해제를 2호기로 발행. LCD 터치 Resume 핸들러(main.py)에서 호출.
 
         send_estop 과 대칭으로 data.eStopped=False 명시 — FE 가 같은 게이트 사용.
         """

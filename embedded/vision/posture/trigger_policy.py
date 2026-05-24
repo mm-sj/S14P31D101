@@ -61,8 +61,9 @@ _MESSAGES           = _cfg["messages"] or {
 }
 
 
-DROWSY_WARN_SEC = 10.0   # 눈 감김 지속 → 경고
-DROWSY_FIRE_SEC = 10.0   # 경고 후 추가 누적 → tap 트리거
+DROWSY_WARN_SEC = 3.0    # 눈 감김 지속 → 경고 (2026-05-21 D-Day: 10→3 단축)
+DROWSY_FIRE_SEC = 3.0    # 경고 후 추가 누적 → tap 트리거 (총 6초)
+DROWSY_COOLDOWN_SEC = 300.0  # tap 트리거 후 추가 발사 차단 (5분) — 시연용 큐 쌓임 방지
 _DROWSY_MESSAGES = {
     "warn": "졸리시면 잠깐 스트레칭 해보세요!",
     "fire": "졸음이 감지되었어요. 책상을 두드릴게요!",
@@ -116,6 +117,7 @@ class TriggerPolicy:
         self._drowsy_closed_sec: float = 0.0       # 눈 감김 누적 시간
         self._drowsy_last_closed_time: Optional[float] = None
         self._drowsy_warned: bool = False           # 경고 상태 진입 여부
+        self._drowsy_last_fire_time: Optional[float] = None  # 직전 fire 시각 (cooldown 기준)
 
     # ── 외부 인터페이스 ───────────────────────────────────────────────────
 
@@ -145,7 +147,12 @@ class TriggerPolicy:
     # ── 졸음 감지 ──────────────────────────────────────────────────────
 
     def _update_drowsy(self, is_eyes_closed: bool, now: float) -> Optional[AlertEvent]:
-        """눈 감김 누적 → 10초 경고 → 추가 10초 tap 트리거."""
+        """눈 감김 누적 → WARN 경고 → FIRE tap 트리거. fire 후 COOLDOWN_SEC 동안 추가 발사 차단."""
+        # cooldown 중이면 누적/발사 모두 무시
+        if (self._drowsy_last_fire_time is not None
+                and now - self._drowsy_last_fire_time < DROWSY_COOLDOWN_SEC):
+            return None
+
         if is_eyes_closed:
             if self._drowsy_last_closed_time is not None:
                 elapsed = now - self._drowsy_last_closed_time
@@ -155,20 +162,15 @@ class TriggerPolicy:
 
             if not self._drowsy_warned and self._drowsy_closed_sec >= DROWSY_WARN_SEC:
                 self._drowsy_warned = True
+                self._drowsy_closed_sec = 0.0       # 다음 사이클 위해 리셋
+                self._drowsy_last_fire_time = now    # cooldown 시작 (level 1 발화 후)
                 return AlertEvent(
                     level=1,
                     reason="drowsy",
                     message=_DROWSY_MESSAGES["warn"],
                 )
-
-            if self._drowsy_warned and self._drowsy_closed_sec >= DROWSY_WARN_SEC + DROWSY_FIRE_SEC:
-                self._drowsy_closed_sec = 0.0
-                self._drowsy_warned = False
-                return AlertEvent(
-                    level=2,
-                    reason="drowsy",
-                    message=_DROWSY_MESSAGES["fire"],
-                )
+            # level 2 (책상 두드림 발화 + knock trigger) 비활성화 — knock 모델 정확도 부족.
+            # 시연 흐름: 눈 3초 감기 → "스트레칭" TTS 1회 → 5분 cooldown 후 재발화 가능.
         else:
             self._drowsy_closed_sec = 0.0
             self._drowsy_last_closed_time = None
