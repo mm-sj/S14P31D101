@@ -118,7 +118,7 @@ class GpuMonitor:
         arbiter,  # type: ignore[no-untyped-def]  (순환 import 방지)
         *,
         idle_ram_baseline_mb: int = 2600,  # 130 idle 2.5GB
-        peak_ram_limit_mb: int = 6400,  # 297 §10: a1 peak 6306 + safety margin 94
+        peak_ram_limit_mb: int = 7200,  # 297 §10: 6306 + ACT 4-profile cache(+313MB) + margin
         warn_ram_mb: int = 6400,
         warn_swap_mb: int = 500,
         leak_tolerance_mb: int = 150,
@@ -134,6 +134,7 @@ class GpuMonitor:
         self._leak_tolerance = leak_tolerance_mb
         self._interval_s = interval_s
         self._warn_active = False
+        self._leak_active = False  # CRITICAL 중복 출력 방지
         self._task: Optional[asyncio.Task] = None
 
     async def start(self) -> None:
@@ -175,12 +176,20 @@ class GpuMonitor:
                 )
                 self._warn_active = False
 
-            # CRITICAL: IDLE 상태에서 peak_limit 초과 = 모델 누수 의심
-            if sample.ram_used_mb > self._peak_limit and state == GpuState.IDLE:
+            # CRITICAL: IDLE 상태에서 peak_limit 초과 = 모델 누수 의심 (debounce 적용)
+            leak_now = sample.ram_used_mb > self._peak_limit and state == GpuState.IDLE
+            if leak_now and not self._leak_active:
                 logger.critical(
-                    "누수 의심: state=IDLE ram=%dMB models=%d", sample.ram_used_mb, models
+                    "누수 의심: state=IDLE ram=%dMB(>%d) models=%d",
+                    sample.ram_used_mb, self._peak_limit, models,
                 )
+                self._leak_active = True
                 # TODO: ollama stop <model> 호출 (운영 로그만 남기고 arbiter는 유지)
+            elif not leak_now and self._leak_active:
+                logger.info(
+                    "누수 의심 해소: ram=%dMB(<=%d)", sample.ram_used_mb, self._peak_limit
+                )
+                self._leak_active = False
 
     async def ram_used_mb(self) -> Optional[int]:
         s = self._tegra.latest()

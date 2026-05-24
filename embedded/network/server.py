@@ -210,8 +210,8 @@ class ConnectionManager:
 manager = ConnectionManager()
 ESTOP_FILE = Path(__file__).parent.parent.parent / ".estop"
 # 사용자 트리거(웹 버튼 / LCD 터치) 전용 e-stop 플래그.
-# policy_daemon 의 _estop_seen() 은 이 파일만 검사 → watchdog 자동 생성 ESTOP_FILE 의
-# swap pressure / 모드 전환 freeze 오발이 daemon 까지 전파되지 않음.
+# daemon _estop_seen() 은 이 파일과 ESTOP_FILE(watchdog) 양쪽을 검사하므로,
+# e_stop_resume 시 둘 다 제거해야 arm 미동작 상태에서 벗어날 수 있음.
 USER_ESTOP_FILE = Path("/tmp/.estop_user")
 
 async def watchdog_loop():
@@ -237,9 +237,36 @@ async def watchdog_loop():
                 except Exception:
                     pass
 
+async def _goto_rest_via_daemon(duration_s: float = 3.0) -> None:
+    """daemon socket 으로 goto_rest 명령 전송 (fire-and-forget, 오류 무시)."""
+    if not POLICY_DAEMON_SOCKET.exists():
+        logger.warning("goto_rest: daemon socket 없음 — 스킵")
+        return
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_unix_connection(str(POLICY_DAEMON_SOCKET)),
+            timeout=2.0,
+        )
+        writer.write(json.dumps({"action": "goto_rest", "duration_s": duration_s}, ensure_ascii=False).encode() + b"\n")
+        await writer.drain()
+        raw = await asyncio.wait_for(reader.readline(), timeout=30.0)
+        writer.close()
+        await writer.wait_closed()
+        logger.info("goto_rest 응답: %s", raw.decode().strip())
+    except Exception as exc:
+        logger.warning("goto_rest daemon 호출 실패: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global gpu_monitor
+
+    # 이전 세션 stale estop 파일 제거 — 재시작 후 daemon 이 계속 estop 로 인식하는 현상 방지
+    for stale in [USER_ESTOP_FILE, ESTOP_FILE]:
+        if stale.exists():
+            stale.unlink()
+            logger.warning("Startup: stale estop 파일 제거: %s", stale)
+
     logger.info("Starting Watchdog background task...")
     watchdog = asyncio.create_task(watchdog_loop())
 
@@ -390,12 +417,21 @@ async def websocket_endpoint(websocket: WebSocket):
                 elif msg_type == "e_stop_resume":
                     logger.info("E-Stop 해제 수신 → 전체 broadcast")
 
-                    # 사용자 트리거 플래그 해제 → daemon 의 다음 inference cycle 재개
+                    # 사용자 트리거 플래그 해제
                     if USER_ESTOP_FILE.exists():
                         USER_ESTOP_FILE.unlink()
                         logger.warning(f"User e-stop file removed: {USER_ESTOP_FILE}")
 
+                    # 워치독이 생성한 파일도 함께 해제 (미제거 시 daemon 이 계속 estop 로 인식)
+                    if ESTOP_FILE.exists():
+                        ESTOP_FILE.unlink()
+                        logger.warning(f"Watchdog e-stop file removed: {ESTOP_FILE}")
+
                     await manager.broadcast(json.dumps(json_data, ensure_ascii=False))
+
+                    # rest pose 복귀 (백그라운드 — WS 응답은 즉시 반환)
+                    asyncio.create_task(_goto_rest_via_daemon())
+
                     response = {"type": "ack", "message": "Successfully broadcasted e_stop_resume"}
                 elif msg_type == "perception":
                     # 통신망(BE 포함)에 있는 모든 인원에게 정보를 브로드캐스트 (릴레이 역할)

@@ -170,6 +170,29 @@ async def _handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWri
                                 "run_result": run_result,
                             }
 
+        elif action == "goto_rest":
+            if state.runtime is None:
+                response = {"status": "error", "msg": "runtime not initialized"}
+            else:
+                duration_s = float(request.get("duration_s", 3.0))
+
+                def _on_obs_rest(obs: dict) -> None:
+                    prev = state.latest_obs
+                    state.latest_obs = {**prev, **obs} if prev else dict(obs)
+
+                async with state._run_lock:
+                    state.is_inferring = True
+                    try:
+                        await asyncio.to_thread(
+                            state.runtime._goto_follower_rest, duration_s, _on_obs_rest
+                        )
+                        response = {"status": "done"}
+                    except Exception as exc:
+                        response = {"status": "error", "msg": f"{type(exc).__name__}: {exc}"}
+                    finally:
+                        state.is_inferring = False
+                        state.latest_obs = None
+
         elif action == "status":
             if state.runtime is None:
                 response = {
