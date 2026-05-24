@@ -247,6 +247,14 @@ def main() -> int:
             on_mode_change=_on_be_mode_change,
         )
         lcd_bridge.start()
+
+        # j2 task_status broadcast → LCD 연동: executing=E-Stop 화면, 그 외=메뉴 복귀
+        ws_publisher.set_on_task_status(
+            lambda status, target: lcd_bridge.send_robot_signal(
+                "moving" if status == "executing" else "idle"
+            )
+        )
+
         be_ws_client.start()
     else:
         log.info("LCD 비활성화 (--lcd-port=none)")
