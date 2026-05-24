@@ -3,14 +3,17 @@ from __future__ import annotations
 import asyncio
 import collections
 import logging
+import os
 import time
 
 from daemon_config import (
     ArmSideMismatch,
+    _auto_derive_roi_env_from_model,
     _config_args,
     _load_runtime_env,
     _make_dataset_repo_id,
     _parse_record_config,
+    _validate_roi_env_guard,
     validate_arm_side,
 )
 from policy_runtime import PolicyRuntime
@@ -104,6 +107,8 @@ class DaemonState:
 
         # Step 1. 새 profile env 로드
         new_env = _load_runtime_env(profile)
+        _auto_derive_roi_env_from_model(new_env, profile)
+        _validate_roi_env_guard(new_env, profile)
         # Step 2. 신규 cfg 파싱 (robot 재빌드 X — CLI 인자만 만듦)
         warm_repo_id = _make_dataset_repo_id(new_env, "daemon_warm_cache")
         new_cfg = _parse_record_config(_config_args(new_env, warm_repo_id))
@@ -273,6 +278,11 @@ class DaemonState:
                 original_arm_side = runtime.env["ARM_SIDE"]
                 if original_profile not in self.policy_cache:
                     self.policy_cache[original_profile] = self._snapshot_runtime()
+
+                # process env 동기화 (boot 시 PolicyRuntime.__init__ 와 같은 갱신).
+                # apply_roi_patch 의 dynamic _is_enabled()/_cam_mode() 가 os.environ 참조하므로
+                # swap 시 LEROBOT_ROI_ENABLE/LEROBOT_CAM_MODE 가 새 profile 값으로 반영되어야 함.
+                os.environ.update(cached["env"])
 
                 # atomic pointer rebind (robot 그대로!)
                 runtime.policy = cached["policy"]

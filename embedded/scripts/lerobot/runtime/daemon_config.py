@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
@@ -78,6 +79,11 @@ def _load_runtime_env(profile: str) -> dict[str, str]:
 set -euo pipefail
 cd "$ROOT_DIR"
 export HF_LEROBOT_CALIBRATION="${HF_LEROBOT_CALIBRATION:-$ROOT_DIR/calibration/lerobot/shared}"
+# Reset ROI env so prior profile's auto-derived values don't leak (bug/camera/005).
+# kboard (roi-center) 박힌 후 wm_remove preload 시 subprocess 가 그 값 상속 → auto_derive
+# "cam_already" 판단 → no-op → halfR vs roi-center mismatch raise.
+# host.local.env / eval_*.env 의 명시는 아래 source 가 다시 박으므로 leak 차단 전용.
+unset LEROBOT_ROI_ENABLE LEROBOT_CAM_MODE LEROBOT_ROI_FRONT_KEYS
 if [[ -f "$HOST_ENV" ]]; then
   set -a
   # shellcheck disable=SC1090
@@ -126,6 +132,126 @@ env -0
         key, value = item.split(b"=", 1)
         values[key.decode()] = value.decode()
     return values
+
+
+_ROI_FALSE_VALUES = {"", "0", "false", "no", "n", "off"}
+
+
+def _auto_derive_roi_env_from_model(env: dict[str, str], profile: str) -> None:
+    """POLICY_REPO_ID 모델 이름 토큰 보고 LEROBOT_ROI_ENABLE/LEROBOT_CAM_MODE 자동 setdefault.
+
+    팀원 production/eval_*.env 가 halfL/halfR 모델만 가리키고 ROI env 안 박은 케이스 대응.
+    평소대로 run 명령 돌리면 daemon 이 모델 이름 토큰 보고 알맞은 ROI 모드로 자동 활성.
+
+    env 에 이미 명시되어있으면 건드리지 않음 (사용자/팀원 명시 우선 — 검증은 _validate 가).
+    토큰 없으면 (masked_act / 일반 act) 안 건드림 (raw frame 유지).
+    ambiguous (halfL+halfR 동시) / unknown half* 는 _validate 가 raise.
+    """
+    policy_repo_id = env.get("POLICY_REPO_ID", "").strip()
+    if not policy_repo_id:
+        return
+
+    policy_name = policy_repo_id.rsplit("/", 1)[-1].lower()
+    has_half_l = re.search(r"(^|_)halfl(?=_|$)", policy_name) is not None
+    has_half_r = re.search(r"(^|_)halfr(?=_|$)", policy_name) is not None
+    has_roi = re.search(r"(^|_)roi(?=_|$)", policy_name) is not None
+
+    derived_mode: str | None = None
+    if has_half_l and not has_half_r:
+        derived_mode = "roi-half-left"
+    elif has_half_r and not has_half_l:
+        derived_mode = "roi-half-right"
+    elif has_roi:
+        derived_mode = "roi-center"
+
+    if derived_mode is None:
+        return
+
+    roi_already = "LEROBOT_ROI_ENABLE" in env and env["LEROBOT_ROI_ENABLE"].strip() != ""
+    cam_already = "LEROBOT_CAM_MODE" in env and env["LEROBOT_CAM_MODE"].strip() != ""
+
+    derived: list[str] = []
+    if not roi_already:
+        env["LEROBOT_ROI_ENABLE"] = "true"
+        derived.append("LEROBOT_ROI_ENABLE=true")
+    if not cam_already:
+        env["LEROBOT_CAM_MODE"] = derived_mode
+        derived.append(f"LEROBOT_CAM_MODE={derived_mode}")
+
+    if derived:
+        print(
+            f"[roi_auto] profile={profile!r} model={policy_repo_id!r}: "
+            f"auto-derived {', '.join(derived)} from model name token",
+            flush=True,
+        )
+
+
+def _validate_roi_env_guard(env: dict[str, str], profile: str) -> None:
+    """POLICY_REPO_ID 모델 이름 토큰 ↔ LEROBOT_ROI_ENABLE / LEROBOT_CAM_MODE 정합성 검증.
+
+    halfL/halfR/roi 토큰 ↔ roi-half-left/roi-half-right/roi-center + ROI_ENABLE=true 강제.
+    토큰 없는 모델 (예: masked_act / 비-ROI) 은 ROI_ENABLE unset/false 만 허용.
+    cross-wire (halfL 모델 + roi-half-right env) 는 좌우 뒤집힘 사고 직결 → RuntimeError.
+    """
+    policy_repo_id = env.get("POLICY_REPO_ID", "").strip()
+    if not policy_repo_id:
+        raise RuntimeError(f"[roi_guard] missing POLICY_REPO_ID for profile={profile!r}")
+
+    policy_name = policy_repo_id.rsplit("/", 1)[-1].lower()
+    has_half_l = re.search(r"(^|_)halfl(?=_|$)", policy_name) is not None
+    has_half_r = re.search(r"(^|_)halfr(?=_|$)", policy_name) is not None
+    has_roi = re.search(r"(^|_)roi(?=_|$)", policy_name) is not None
+    has_unknown_half = re.search(r"(^|_)half[a-z0-9]*(?=_|$)", policy_name) is not None
+
+    if has_half_l and has_half_r:
+        raise RuntimeError(
+            f"[roi_guard] ambiguous ROI model tokens: profile={profile!r} "
+            f"model={policy_repo_id!r} contains both halfL and halfR"
+        )
+
+    expected_mode: str | None = None
+    expected_enabled = False
+    expected_label = "non-ROI model"
+    if has_half_l:
+        expected_mode = "roi-half-left"
+        expected_enabled = True
+        expected_label = "user-left ROI model"
+    elif has_half_r:
+        expected_mode = "roi-half-right"
+        expected_enabled = True
+        expected_label = "user-right ROI model"
+    elif has_roi:
+        expected_mode = "roi-center"
+        expected_enabled = True
+        expected_label = "center ROI model"
+    elif has_unknown_half:
+        raise RuntimeError(
+            f"[roi_guard] unsupported ROI model token: profile={profile!r} "
+            f"model={policy_repo_id!r}; expected token halfL, halfR, or roi"
+        )
+
+    roi_raw = env.get("LEROBOT_ROI_ENABLE")
+    roi_text = "" if roi_raw is None else roi_raw.strip().lower()
+    cam_raw = env.get("LEROBOT_CAM_MODE")
+    cam_mode = "" if cam_raw is None else cam_raw.strip().lower()
+    roi_enabled = roi_text == "true"
+    roi_disabled = roi_raw is None or roi_text in _ROI_FALSE_VALUES
+
+    if expected_enabled:
+        if not roi_enabled or cam_mode != expected_mode:
+            raise RuntimeError(
+                f"[roi_guard] ROI/model env mismatch: profile={profile!r} "
+                f"model={policy_repo_id!r}; got LEROBOT_ROI_ENABLE={roi_raw!r}, "
+                f"LEROBOT_CAM_MODE={cam_raw!r}; expected LEROBOT_ROI_ENABLE='true', "
+                f"LEROBOT_CAM_MODE='{expected_mode}' ({expected_label})"
+            )
+    elif not roi_disabled:
+        raise RuntimeError(
+            f"[roi_guard] ROI/model env mismatch: profile={profile!r} "
+            f"model={policy_repo_id!r}; got LEROBOT_ROI_ENABLE={roi_raw!r}, "
+            f"LEROBOT_CAM_MODE={cam_raw!r}; expected LEROBOT_ROI_ENABLE unset/false "
+            f"for {expected_label} (LEROBOT_CAM_MODE ignored)"
+        )
 
 
 def _bool_text(value: str | None, default: bool = False) -> str:
@@ -416,5 +542,9 @@ def _install_safety_patches() -> None:
     apply_camera_daemon_patch()
     apply_frame_upload_patch()
     # ROI crop+resize — LEROBOT_ROI_ENABLE=true 일 때만 활성 (no-op otherwise).
-    from apply_roi_patch import apply_roi_patch
-    apply_roi_patch()
+    try:
+        from apply_roi_patch import apply_roi_patch
+    except ImportError:
+        apply_roi_patch = None
+    if apply_roi_patch is not None:
+        apply_roi_patch()

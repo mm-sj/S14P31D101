@@ -11,11 +11,13 @@ from daemon_config import (
     EstopError,
     RestPoseError,
     ROOT_DIR,
+    _auto_derive_roi_env_from_model,
     _config_args,
     _estop_seen,
     _load_runtime_env,
     _make_dataset_repo_id,
     _parse_record_config,
+    _validate_roi_env_guard,
     validate_arm_side,
 )
 
@@ -27,6 +29,8 @@ class PolicyRuntime:
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
         self.profile = profile
         self.env = _load_runtime_env(profile)
+        _auto_derive_roi_env_from_model(self.env, profile)
+        _validate_roi_env_guard(self.env, profile)
         # Q1+Q2: daemon 은 항상 bi_so_follower 사용 → _config_args 가 내부에서
         # _build_bi_so_cameras 호출. 기존 ROBOT_CAMERAS env 할당은 제거 (불필요).
         os.environ.update(self.env)
