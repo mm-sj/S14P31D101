@@ -267,8 +267,8 @@ export default function DashboardPage() {
           /* ── 기본모드(idle): 카메라 + 텔레메트리 ── */
           <>
             <div className="sc-panel flex-[3] min-h-0 grid grid-cols-2 gap-3" style={{ animationDelay: '0ms' }}>
-              <CameraStreamBbox src="/api/vision/stream/top" label="Top View" />
-              <CameraStream src="/api/vision/stream/front" label="Front (D456)" />
+              <CameraStreamBbox src="/api/vision/stream/top" label="Top (D456)" />
+              <CameraStream src="/api/vision/stream/front" label="Front (D405)" />
             </div>
             <div className="sc-panel flex-[2] min-h-0 grid grid-cols-2 gap-3" style={{ animationDelay: '65ms' }}>
               <CameraStream src="/api/vision/stream/arm-left" label="Left Wrist" />
