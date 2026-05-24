@@ -11,6 +11,7 @@ os.environ["LEROBOT_AUTO_STOP_ENABLE"] = "true"
 
 SOCKET_PATH = Path(os.environ.get("POLICY_DAEMON_SOCKET", "/tmp/policy_daemon.sock"))
 ESTOP_FILE = Path("/tmp/.estop")
+USER_ESTOP_FILE = Path("/tmp/.estop_user")
 ROOT_DIR = Path(__file__).resolve().parents[3]  # embedded/
 LEGACY_ESTOP_FILE = ROOT_DIR.parent / ".estop"
 RUNTIME_DIR = Path(__file__).resolve().parent
@@ -34,7 +35,7 @@ logger = logging.getLogger("policy_daemon")
 
 
 class EstopError(RuntimeError):
-    """Raised when /tmp/.estop is observed during policy execution."""
+    """Raised when /tmp/.estop_user is observed during policy execution."""
 
 
 class RestPoseError(RuntimeError):
@@ -54,9 +55,7 @@ def _env_flag(name: str, default: bool) -> bool:
 
 
 def _estop_seen() -> bool:
-    # 시연용 임시 — watchdog 의 .estop 자동 생성을 daemon 이 무시
-    # return ESTOP_FILE.exists() or LEGACY_ESTOP_FILE.exists()
-    return False
+    return USER_ESTOP_FILE.exists() or LEGACY_ESTOP_FILE.exists()
 
 
 def _resolve_profile(profile: str) -> Path:
