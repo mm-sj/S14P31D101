@@ -139,13 +139,31 @@ def main():
     except KeyboardInterrupt:
         print("\n🛑 종료 중...")
     finally:
-        for p in processes:
-            try:
-                if os.name == 'nt':
+        if os.name == 'nt':
+            for p in processes:
+                try:
                     subprocess.run(['taskkill', '/F', '/T', '/PID', str(p.pid)], capture_output=True)
-                else:
+                except Exception:
+                    pass
+        else:
+            for p in processes:
+                try:
                     os.killpg(os.getpgid(p.pid), signal.SIGTERM)
-            except Exception: pass
+                except Exception:
+                    pass
+            # 최대 8초 대기 (policy_daemon 로봇 disconnect 포함)
+            deadline = time.time() + 8
+            alive = list(processes)
+            while alive and time.time() < deadline:
+                alive = [p for p in alive if p.poll() is None]
+                if alive:
+                    time.sleep(0.2)
+            # 잔존 프로세스 강제 종료
+            for p in alive:
+                try:
+                    os.killpg(os.getpgid(p.pid), signal.SIGKILL)
+                except Exception:
+                    pass
         print("👋 정리 완료.")
 
 if __name__ == "__main__":

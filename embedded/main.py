@@ -246,7 +246,6 @@ def main() -> int:
             ),
             on_mode_change=_on_be_mode_change,
         )
-        lcd_bridge.start()
         be_ws_client.start()
     else:
         log.info("LCD 비활성화 (--lcd-port=none)")
