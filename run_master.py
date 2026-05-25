@@ -35,7 +35,7 @@ def main():
     parser.add_argument("--backend-ip", default="127.0.0.1", help="백엔드 IP")
     
     # 🔌 1호기 장비 제어
-    parser.add_argument("--top-cam", choices=["on", "off"], default="on")
+    parser.add_argument("--top-cam", choices=["on", "off"], default="off")
     parser.add_argument("--front-cam", choices=["on", "off"], default="on")
     parser.add_argument("--touch-panel", choices=["on", "off"], default="on")
     parser.add_argument("--speaker-and-mic", choices=["on", "off"], default="on")
@@ -62,6 +62,9 @@ def main():
 
     # camera_daemon 이 wrist/D456 을 점유하고 SHM 으로 모든 소비자에 배포하므로
     # POLICY_DAEMON=on 이어도 wrist_to_server 는 공존 가능 — 강제 off 잔재 제거.
+
+    # 2호기의 D456 YOLO 는 1호기 top_yolo_runner 가 담당하므로 top_cam 은 항상 off.
+    args.top_cam = "off"
 
     # 백엔드 시뮬레이터에 전달할 환경 변수
     # MOCK_MODE: m.sh 만 true. j1/j2.sh 운영 실행에선 false → BE mock_generator 전체 비활성화.

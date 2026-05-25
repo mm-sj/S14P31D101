@@ -14,7 +14,7 @@
 #   uv run python -m vision.camera_daemon --config config/cameras/cameras_jetson_two.yaml
 
 ws_port: 8001
-jpeg_quality: 90
+jpeg_quality: 75
 
 cameras:
   - id: top

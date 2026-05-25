@@ -228,6 +228,7 @@ class V4L2Source(CameraSource):
                     cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
                     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
                     cap.set(cv2.CAP_PROP_FPS, self.fps)
+                    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # 버퍼 1프레임 → 최신 프레임 즉시 반환, 딜레이 감소
                     self._cap = cap
                     logger.info("[%s] V4L2 시작 (%s, %s, %dx%d@%d)",
                                 self.camera_id, self._device, self._fourcc,

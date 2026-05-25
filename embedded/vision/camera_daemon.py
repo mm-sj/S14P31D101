@@ -93,11 +93,14 @@ class _CameraInstance:
 
         frame_count = 0
         last_log = time.monotonic()
+        _min_interval = 1.0 / max(1, self._source.fps)
+        _last_frame_t = time.monotonic()
 
         try:
             while self._running.is_set():
                 frame = self._source.read()
                 if frame is None:
+                    time.sleep(0.005)  # busy-wait 방지 (카메라 일시 실패 시 spin 차단)
                     continue
 
                 try:
@@ -110,6 +113,13 @@ class _CameraInstance:
 
                 frame_count += 1
                 now = time.monotonic()
+
+                # fps throttle: 하드웨어 fps 초과 방지
+                elapsed = now - _last_frame_t
+                if elapsed < _min_interval:
+                    time.sleep(_min_interval - elapsed)
+                _last_frame_t = time.monotonic()
+
                 if now - last_log >= 5.0:
                     logger.info("[%s] 캡처 %.1f fps", cam_id, frame_count / (now - last_log))
                     frame_count = 0
